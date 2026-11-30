@@ -21,7 +21,8 @@ ACL-Kontaktpakete werden übersprungen. Der Zustand wird in `/filter_prefs` gesp
 - `filter hops <type> <max_hops>` (Typ `00`-`11`, Hops `0`-`64`)
 - `filter rate <type> <limit> <seconds> [soft]` (`soft` = probabilistische weiche Kappung,
   muss kleiner als `limit` sein; `0` = harte Kappung)
-- `filter channel list|add|remove <#name|Public>` (bis zu 16, nur GRP_TXT)
+- `filter channel list|add|remove <#name|Public>` (bis zu 16, nur GRP_TXT; `add` prüft den Schlüssel über den MAC)
+- `filter channel add hash <#name|Public>` (nur Hash-Byte, blockt auch andere Kanäle mit demselben Byte)
 - `filter hash <min_bytes>` (1-3, minimale Path-Hash-Größe)
 - `filter malformed on|off` (UTF-8-/Strukturvalidierung von öffentlichem GRP_TXT)
 - `filter advert <stunden>` (0-720; das Advert jedes Knotens höchstens einmal pro Fenster

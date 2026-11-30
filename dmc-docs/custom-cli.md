@@ -21,7 +21,8 @@ ACL-contactpakketten worden overgeslagen. De status wordt bewaard in `/filter_pr
 - `filter hops <type> <max_hops>` (type `00`-`11`, hops `0`-`64`)
 - `filter rate <type> <limit> <seconds> [soft]` (`soft` = probabilistische zachte afkap,
   moet kleiner zijn dan `limit`; `0` = harde afkap)
-- `filter channel list|add|remove <#naam|Public>` (max. 16, alleen GRP_TXT)
+- `filter channel list|add|remove <#naam|Public>` (max. 16, alleen GRP_TXT; `add` controleert de sleutel via de MAC)
+- `filter channel add hash <#naam|Public>` (alleen op de hash-byte, blokkeert ook andere kanalen met dezelfde byte)
 - `filter hash <min_bytes>` (1-3, minimale path-hashgrootte)
 - `filter malformed on|off` (UTF-8-/structuurvalidatie van publieke GRP_TXT)
 - `filter advert <uren>` (0-720; elke node's advert hooguit één keer per venster doorgestuurd,

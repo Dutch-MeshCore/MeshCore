@@ -20,7 +20,8 @@ packets bypass it. State is persisted to `/filter_prefs`.
 - `filter hops <type> <max_hops>` (type `00`-`11`, hops `0`-`64`)
 - `filter rate <type> <limit> <seconds> [soft]` (`soft` = probabilistic soft cutoff, must be
   less than `limit`; `0` = hard cutoff)
-- `filter channel list|add|remove <#name|Public>` (up to 16, GRP_TXT only)
+- `filter channel list|add|remove <#name|Public>` (up to 16, GRP_TXT only; `add` checks the key via the MAC)
+- `filter channel add hash <#name|Public>` (hash byte only, also blocks other channels sharing that byte)
 - `filter hash <min_bytes>` (1-3, minimum path-hash size)
 - `filter malformed on|off` (UTF-8 / structure validation of public GRP_TXT)
 - `filter advert <hours>` (0-720; each node's advert forwarded at most once per window,
