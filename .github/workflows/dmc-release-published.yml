@@ -1,0 +1,10 @@
+name: DMC Release Published
+on:
+  release:
+    types: [published]
+permissions: {}
+jobs:
+  toolbox:
+    uses: Dutch-MeshCore/MeshCore/.github/workflows/dmc-release-published.yml@main
+    secrets:
+      TOOLBOX_DISPATCH_TOKEN: ${{ secrets.TOOLBOX_DISPATCH_TOKEN }}
