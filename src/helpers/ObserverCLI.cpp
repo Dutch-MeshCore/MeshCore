@@ -607,13 +607,19 @@ bool ObserverConfig::handleSetCmd(uint32_t sender_timestamp, const char* config,
     if (!persistObserverPrefs(reply)) return true;
     strcpy(reply, "OK");
   } else if (memcmp(config, "timezone.offset ", 16) == 0) {
-    int8_t offset = _atoi(&config[16]);
-    if (offset >= -12 && offset <= 14) {
-      _mqtt_prefs.timezone_offset = offset;
-      if (!persistObserverPrefs(reply)) return true;
-      strcpy(reply, "OK");
-    } else {
-      strcpy(reply, "Error: timezone offset must be between -12 and +14");
+    int8_t offset = 0;
+    switch (mqttParseTimezoneOffset(&config[16], &offset)) {
+      case MQTTOffsetParse::Ok:
+        _mqtt_prefs.timezone_offset = offset;
+        if (!persistObserverPrefs(reply)) return true;
+        strcpy(reply, "OK");
+        break;
+      case MQTTOffsetParse::OutOfRange:
+        strcpy(reply, "Error: timezone offset must be between -12 and +14");
+        break;
+      case MQTTOffsetParse::NotANumber:
+        strcpy(reply, "Error: timezone offset must be a whole number of hours");
+        break;
     }
   } else if (config[0] == 'm' && config[1] == 'q' && config[2] == 't' && config[3] == 't' &&
              config[4] >= '1' && config[4] <= ('0' + MAX_MQTT_SLOTS) && config[5] == '.') {

@@ -416,7 +416,7 @@ quotes are stored literally. New credentials are used on the next reconnect, no 
 | Command | Purpose |
 |---------|---------|
 | `get/set timezone <tz>` | IANA name (`America/Los_Angeles`), abbreviation (`PST`, `CET`, `BST`, ...), or offset (`UTC-8`, `+5`) |
-| `get/set timezone.offset <-12..14>` | Fallback hours when `timezone` is blank |
+| `get/set timezone.offset <-12..14>` | Whole hours, `-5` or `+5`. Stored and reported in the MQTT config; not applied to any clock |
 
 The timezone affects local display only. Published timestamps are always UTC.
 
