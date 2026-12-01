@@ -729,7 +729,7 @@ void Filter::listChannelNames(char *out_buf, size_t out_size, bool with_counts) 
         mesh::Utils::toHex(channel_hex, _prefs.filter_channels[i].channel.hash, 1);
         const char *mode = _prefs.channel_hash_only[i] ? " hash" : "";
         if (with_counts) {
-          b.add(listed > 0 ? ",%s (%s%s): %lu" : "%s (%s%s): %lu",
+          b.add(listed > 0 ? ", %s (%s%s): %lu" : "%s (%s%s): %lu",
                 name, channel_hex, mode, (unsigned long)_cnt.channel_slot[i]);
         } else {
           b.add(listed > 0 ? ",%s (%s%s)" : "%s (%s%s)", name, channel_hex, mode);

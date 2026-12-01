@@ -261,7 +261,11 @@ namespace FilterStat {
     return (a > 0xFFFFFFFFu - b) ? 0xFFFFFFFFu : a + b;
   }
 
-  // ---- `filter` and `filter count`: unchanged shapes, now bounded ------------
+  // ---- `filter` and `filter count`: bounded -----------------------------------
+  //
+  // Statistics replies separate entries with ", " so they read easily. The setting
+  // views (`filter rate`, `filter ... list`) keep a bare ",": clients parse those
+  // back, and the reply size caps how many entries they can show.
 
   inline void formatSummary(char* out, size_t cap, const Counters& c, bool enabled, bool dryrun = false) {
     uint32_t hops_total = 0;
@@ -284,9 +288,9 @@ namespace FilterStat {
   inline void formatCount(char* out, size_t cap, const Counters& c) {
     Buf b(out, cap);
 
-    b.add("[TYPE: HOPS,RATE]");
+    b.add("[TYPE: HOPS, RATE]");
     for (uint8_t i = 0; i < PAYLOAD_TYPE_COUNT; i++) {
-      b.add("\n%02u: %lu,%lu", (unsigned)i, (unsigned long)c.hops[i], (unsigned long)c.rate[i]);
+      b.add("\n%02u: %lu, %lu", (unsigned)i, (unsigned long)c.hops[i], (unsigned long)c.rate[i]);
     }
     b.markTruncated("..");
   }
@@ -434,7 +438,7 @@ namespace FilterStat {
       if (list[i].len == 0) continue;
       FilterPath::format(hex, sizeof(hex), list[i]);
       if (counts != nullptr) {
-        b.add(listed > 0 ? ",%s: %lu" : "%s: %lu", hex, (unsigned long)counts->path_slot[i]);
+        b.add(listed > 0 ? ", %s: %lu" : "%s: %lu", hex, (unsigned long)counts->path_slot[i]);
       } else {
         b.add(listed > 0 ? ",%s" : "%s", hex);
       }
@@ -483,7 +487,7 @@ namespace FilterStat {
     for (int i = 0; i < count; i++) {
       const char* pat = FilterRules::patternOf(rules[i]);
       if (pat[0] == '\0') continue;
-      if (listed > 0) b.add(",");
+      if (listed > 0) b.add(drops != nullptr ? ", " : ",");
       if (drops != nullptr) {
         b.add("%s: %lu", pat, (unsigned long)drops[i]);
         if (passes != nullptr && passes[i] > 0) b.add(" (pass %lu)", (unsigned long)passes[i]);
