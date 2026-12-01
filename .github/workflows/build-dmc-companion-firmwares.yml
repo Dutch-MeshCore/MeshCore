@@ -5,14 +5,11 @@ permissions:
 
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - 'dmc-companion-*'
 
 jobs:
   build:
     # Build every companion board (usb + ble variants) via the shared matrix
-    # builder. Draft release on tag push.
+    # builder. Run by hand only.
     uses: ./.github/workflows/firmware-builder.yml
     with:
       firmware_type: 'companion'

@@ -10,9 +10,6 @@ on:
         description: 'Firmware version, e.g. v1.16.0 (used as FIRMWARE_VERSION and release name)'
         required: true
         type: string
-  push:
-    tags:
-      - 'dmc-room-server-mqtt-*'
 
 jobs:
 

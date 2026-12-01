@@ -28,11 +28,17 @@ name: DMC Firmware Release
 # channel=release  creates a DRAFT prerelease dmc-<firmware>-<version> on the built commit.
 #                  Review it on GitHub and publish it by hand. Refuses an existing tag.
 #
-# One runner per board. A board that fails to build is listed in the run summary and
-# left out of the release; the rest still publish.
+# Boards are built in batches of up to 12 that share a runner and one toolchain restore,
+# and only one release run is active at a time; further runs wait in line. This keeps the
+# number of jobs and cache downloads low: Actions was switched off for this repository
+# after days with one runner per board (532 jobs on 2026-10-19, 1055 on 2026-11-23).
+# A board that fails to build is listed in the run summary and left out of the release;
+# the rest still publish.
 
+# Only the jobs that talk to the Releases API (guard, publish) get write access. The jobs
+# that run repository code or third-party libraries do not.
 permissions:
-  contents: write
+  contents: read
 
 on:
   workflow_dispatch:
@@ -68,8 +74,11 @@ on:
         required: false
 
 concurrency:
-  group: dmc-firmware-release-${{ inputs.firmware }}-${{ inputs.channel }}
+  # One group for every firmware set. queue: max keeps all waiting runs; the default
+  # would cancel the waiting run whenever another one is started.
+  group: dmc-firmware-release
   cancel-in-progress: false
+  queue: max
 
 jobs:
 
@@ -141,19 +150,6 @@ jobs:
             echo "fw_version=$FW_VERSION"; echo "dmc_channel=$DMC_CHANNEL"; echo "variant_tag=$VARIANT_TAG"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Refuse an existing release tag
-        if: inputs.channel == 'release'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.cfg.outputs.tag }}
-        run: |
-          set -euo pipefail
-          # Drafts have no git tag yet, so check the release list as well as the tags.
-          hit=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate -q ".[] | select(.tag_name == \"$TAG\") | .html_url")
-          if [ -n "$hit" ] || gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
-            echo "::error::release or tag '$TAG' already exists ${hit}"; exit 1
-          fi
-
       - name: Clone Repo
         uses: actions/checkout@v6
         with:
@@ -205,26 +201,60 @@ jobs:
           rows.sort(key=lambda r: r["env"].lower())
           if not rows:
               sys.exit("no envs match " + os.environ["PATTERN"])
-          if len(rows) > 256:
-              sys.exit(f"{len(rows)} envs exceeds the 256-job matrix limit")
           groups = {}
           for r in rows:
               groups.setdefault(r["toolchain"], []).append(r["env"])
           toolchains = [{"toolchain": k, "envs": " ".join(v)} for k, v in sorted(groups.items())]
+          # Split each toolchain's envs into even batches of at most BATCH, so a batch
+          # needs a single toolchain restore.
+          BATCH = 12
+          batches = []
+          for k, v in sorted(groups.items()):
+              n = -(-len(v) // BATCH)
+              for i in range(n):
+                  part = v[len(v) * i // n : len(v) * (i + 1) // n]
+                  batches.append({"batch": len(batches) + 1, "toolchain": k, "envs": " ".join(part)})
+          if len(batches) > 256:
+              sys.exit(f"{len(batches)} batches exceeds the 256-job matrix limit")
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              out.write("matrix=" + json.dumps(rows, separators=(",", ":")) + "\n")
+              out.write("matrix=" + json.dumps(batches, separators=(",", ":")) + "\n")
               out.write("envs=" + json.dumps([r["env"] for r in rows], separators=(",", ":")) + "\n")
               out.write("toolchains=" + json.dumps(toolchains, separators=(",", ":")) + "\n")
-          print(f"{len(rows)} envs:")
+          print(f"{len(rows)} envs in {len(batches)} batches:")
           print("\n".join(r["env"] for r in rows))
           PY
 
+  # Drafts are only listed for a token with write access, so this check cannot live in
+  # plan. It runs no repository code.
+  guard:
+    needs: plan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Nothing to check on the dev channel
+        if: inputs.channel != 'release'
+        run: echo "rolling release, replaced in place"
+
+      - name: Refuse an existing release tag
+        if: inputs.channel == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # Drafts have no git tag yet, so check the release list as well as the tags.
+          hit=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate -q ".[] | select(.tag_name == \"$TAG\") | .html_url")
+          if [ -n "$hit" ] || gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::release or tag '$TAG' already exists ${hit}"; exit 1
+          fi
+
   # One job per platform/packages combination fills the toolchain cache with the
   # packages of EVERY env on it (an ESP32 and an ESP32-S3 board share the platform
-  # but need different compilers), so the per-board jobs only ever restore it.
+  # but need different compilers), so the build jobs only ever restore it.
   toolchains:
     name: toolchain ${{ matrix.toolchain }}
-    needs: plan
+    needs: [plan, guard]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -236,8 +266,20 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.sha }}
 
-      - name: Cache PlatformIO toolchains
+      # Look only, so an up-to-date cache is not downloaded just to find that out.
+      - name: Look up the toolchain cache
         id: cache
+        uses: actions/cache/restore@v5
+        with:
+          lookup-only: true
+          path: |
+            ~/.platformio/packages
+            ~/.platformio/platforms
+            ~/.platformio/.cache
+          key: pio-toolchain-${{ runner.os }}-${{ matrix.toolchain }}-${{ hashFiles('platformio.ini', 'variants/*/platformio.ini') }}
+
+      - name: Cache PlatformIO toolchains
+        if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache@v5
         with:
           path: |
@@ -266,10 +308,10 @@ jobs:
           pio pkg install "${args[@]}"
 
   build:
-    name: ${{ matrix.env }}
+    name: batch ${{ matrix.batch }}
     needs: [plan, toolchains]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -303,39 +345,74 @@ jobs:
           restore-keys: |
             pio-toolchain-${{ runner.os }}-${{ matrix.toolchain }}-
 
-      # Per-env library downloads. Compiled objects are not cached: build.sh injects a
-      # changing FIRMWARE_VERSION/BUILD_DATE that invalidates every object anyway.
-      - name: Cache env libraries
+      # Library downloads for this batch's envs. Compiled objects are not cached: build.sh
+      # injects a changing FIRMWARE_VERSION/BUILD_DATE that invalidates every object anyway.
+      - name: Cache batch libraries
         uses: actions/cache@v5
         with:
-          path: .pio/libdeps/${{ matrix.env }}
-          key: pio-libdeps-${{ runner.os }}-${{ matrix.env }}-${{ hashFiles('platformio.ini', 'variants/*/platformio.ini') }}
+          path: .pio/libdeps
+          key: pio-libdeps-${{ runner.os }}-${{ inputs.firmware }}-${{ matrix.batch }}-${{ hashFiles('platformio.ini', 'variants/*/platformio.ini') }}
           restore-keys: |
-            pio-libdeps-${{ runner.os }}-${{ matrix.env }}-
+            pio-libdeps-${{ runner.os }}-${{ inputs.firmware }}-${{ matrix.batch }}-
 
       - name: Install PlatformIO
         run: pip install --upgrade platformio
 
-      - name: Build ${{ matrix.env }}
+      # Boards are built one by one: build.sh empties out/ on every call, and a board
+      # that fails must not take the rest of the batch down with it. Failures are
+      # reported in the last step, after the upload.
+      - name: Build boards
+        id: boards
         env:
           FIRMWARE_VERSION: ${{ needs.plan.outputs.fw_version }}
           DMC_CHANNEL: ${{ needs.plan.outputs.dmc_channel }}
-          ENV_NAME: ${{ matrix.env }}
-        run: /usr/bin/env bash build.sh build-firmware "$ENV_NAME"
+          ENVS: ${{ matrix.envs }}
+        run: |
+          failed=""
+          mkdir -p collected
+          for env in $ENVS; do
+            echo "::group::$env"
+            rc=0
+            timeout 30m /usr/bin/env bash build.sh build-firmware "$env" || rc=$?
+            echo "::endgroup::"
+            if [ "$rc" -eq 0 ] && [ -n "$(ls -A out 2>/dev/null)" ]; then
+              mkdir -p "collected/$env"
+              cp -p out/* "collected/$env/"
+              echo "$env: ok"
+            else
+              failed="$failed $env"
+              echo "::error title=$env::build failed (exit $rc)"
+            fi
+            rm -rf .pio/build
+          done
+          echo "failed=${failed# }" >> "$GITHUB_OUTPUT"
 
       - name: Upload firmware
+        if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: fw-${{ matrix.env }}
-          path: out
-          if-no-files-found: error
+          name: fw-batch-${{ matrix.batch }}
+          path: collected
+          if-no-files-found: warn
+          overwrite: true
           retention-days: 7
 
+      - name: Fail if a board failed
+        if: steps.boards.outputs.failed != ''
+        env:
+          FAILED: ${{ steps.boards.outputs.failed }}
+        run: |
+          echo "::error::failed boards: $FAILED"
+          exit 1
+
   publish:
-    needs: [plan, build]
-    # Publish whatever built; a single failing board must not block the release.
-    if: always() && needs.plan.result == 'success'
+    needs: [plan, guard, build]
+    # Publish whatever built; a single failing board must not block the release. A run
+    # that was cancelled by hand publishes nothing.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.guard.result == 'success' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       CHANNEL: ${{ inputs.channel }}
@@ -353,8 +430,9 @@ jobs:
       - name: Download firmware
         uses: actions/download-artifact@v8
         with:
-          pattern: fw-*
+          pattern: fw-batch-*
           path: artifacts
+          merge-multiple: true
 
       - name: Collect assets and missing boards
         id: collect
@@ -366,7 +444,7 @@ jobs:
           envs = json.loads(os.environ["ENVS"])
           built, missing = [], []
           for env in envs:
-              d = pathlib.Path("artifacts") / f"fw-{env}"
+              d = pathlib.Path("artifacts") / env
               files = [p for p in d.glob("*") if p.is_file()] if d.is_dir() else []
               (built if files else missing).append(env)
               for p in files:
