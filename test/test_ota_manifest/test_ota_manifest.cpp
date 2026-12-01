@@ -138,6 +138,23 @@ TEST(OtaUrl, FirmwareElsewhereIsRefused) {
   EXPECT_FALSE(ota_firmware_url_allowed(nullptr, BASE));
 }
 
+// The observer pull-OTA applies the same rule to its own channels. These are the
+// layouts the live stable and dev manifests use (checked 2026-12-01).
+TEST(OtaUrl, ObserverChannelsAllowOnlyTheirOwnFwPath) {
+  const char* stable = "https://ota.dutchmeshcore.nl/mqtt/v";
+  const char* dev = "https://ota.dutchmeshcore.nl/mqtt/dev/v";
+  const char* stable_fw =
+      "https://ota.dutchmeshcore.nl/mqtt/fw/dmc-repeater-mqtt-v1.18.0.1/heltec_v4_repeater_observer_mqtt-v1.18.0.1-f314fba.bin";
+  const char* dev_fw =
+      "https://ota.dutchmeshcore.nl/mqtt/dev/fw/observer-mqtt-dev/heltec_v4_repeater_observer_mqtt-v1.18.0.1-f314fba.bin";
+  EXPECT_TRUE(ota_firmware_url_allowed(stable_fw, stable));
+  EXPECT_TRUE(ota_firmware_url_allowed(dev_fw, dev));
+  // a channel's manifest cannot hand out the other channel's images, or another product's
+  EXPECT_FALSE(ota_firmware_url_allowed(stable_fw, dev));
+  EXPECT_FALSE(ota_firmware_url_allowed(dev_fw, stable));
+  EXPECT_FALSE(ota_firmware_url_allowed("https://ota.dutchmeshcore.nl/meshcomod/fw/a/b.bin", stable));
+}
+
 TEST(OtaUrl, BaseWithoutTrailingVAllowsNothing) {
   EXPECT_FALSE(ota_firmware_url_allowed("https://ota.dutchmeshcore.nl/meshcomod/fw/a.bin",
                                         "https://ota.dutchmeshcore.nl/meshcomod"));

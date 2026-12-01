@@ -27,6 +27,7 @@
 #include <esp_image_format.h>
 #include "OtaChannel.h"
 #include "OtaCheckPolicy.h"
+#include "OtaManifest.h"
 #include <atomic>
 
 static portMUX_TYPE ota_check_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -361,6 +362,13 @@ bool ESP32Board::otaFromManifestImpl(const char* manifest_base, const char* curr
 
   if (!file_url[0]) {
     strcpy(reply, "ERR: manifest missing file");
+    return false;
+  }
+  // Only flash an image from this channel's firmware path on the same server,
+  // over TLS (".../mqtt/v" -> ".../mqtt/fw/", ".../mqtt/dev/v" -> ".../mqtt/dev/fw/"),
+  // so a tampered or mistaken manifest cannot point the device at another host.
+  if (!ota_url_is_https(file_url) || !ota_firmware_url_allowed(file_url, manifest_base)) {
+    strcpy(reply, "ERR: manifest file URL not allowed");
     return false;
   }
 
