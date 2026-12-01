@@ -9,8 +9,9 @@
 // distinguishable results for packets with different payloads.
 // Pointer params are void* to match the real Crypto library signatures, so this
 // mock also backs TransportKeyStore.cpp (which hashes into non-uint8_t* dests);
-// the region-gating tests exercise pure hierarchy logic and never rely on the
-// HMAC output, so resetHMAC/finalizeHMAC stay inert.
+// The HMAC is the same mixing with the key folded in first: not a real HMAC,
+// but deterministic and key-dependent, so a MAC made under one key fails the
+// check under another (the repeater channel-filter tests rely on that).
 class SHA256 {
   uint8_t _state[32];
   size_t _len;
@@ -34,8 +35,13 @@ public:
     }
   }
 
-  void resetHMAC(const void* key, size_t keyLen) { (void)key; (void)keyLen; }
+  void resetHMAC(const void* key, size_t keyLen) {
+    memset(_state, 0, sizeof(_state));
+    _len = 0;
+    update(key, keyLen);
+  }
   void finalizeHMAC(const void* key, size_t keyLen, void* hash, size_t hashLen) {
-    (void)key; (void)keyLen; (void)hash; (void)hashLen;
+    (void)key; (void)keyLen;
+    finalize(hash, hashLen);
   }
 };

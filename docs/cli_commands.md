@@ -333,12 +333,13 @@ filter stats hops
 **Usage:**
 - `filter channel list`
 - `filter channel add <#name | Public>`
+- `filter channel add hash <#name | Public>`
 - `filter channel remove <#name | Public>`
 
 **Parameters:**
 - `name`: Channel name to block, or `Public` for the public channel. Group-text packets on a blocked channel are dropped.
 
-**Note:** Up to 16 channels can be blocked. The value in brackets is the channel hash byte the filter matches on. Drops per channel are reported by `filter stats channel`.
+**Note:** Up to 16 channels can be blocked. The value in brackets is the channel hash byte. A plain `add` drops a packet only when its MAC also checks out under the channel's key, so other channels sharing the hash byte (about one in 256) are still forwarded. `add hash` drops on the hash byte alone and is listed with `hash`; adding a listed channel again switches its mode. Drops per channel are reported by `filter stats channel`.
 
 ---
 
