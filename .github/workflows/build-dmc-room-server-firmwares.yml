@@ -5,18 +5,11 @@ permissions:
 
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - 'dmc-room-server-*'
-      # Exclude the observer MQTT room-server tags (they have their own
-      # workflow). 'dmc-room-server-*' otherwise also matches
-      # 'dmc-room-server-mqtt-*'.
-      - '!dmc-room-server-mqtt-*'
 
 jobs:
   build:
-    # Build every room-server board via the shared matrix builder. Draft
-    # release on tag push.
+    # Build every room-server board via the shared matrix builder. Run
+    # by hand only.
     uses: ./.github/workflows/firmware-builder.yml
     with:
       firmware_type: 'room-server'
