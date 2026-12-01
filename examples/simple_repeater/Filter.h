@@ -26,11 +26,11 @@ static const uint8_t PUBLIC_CHANNEL_SECRET[PUB_KEY_SIZE] = { 0x8B, 0x33, 0x87, 0
                                                              0,    0,    0,    0,    0,    0,    0,    0 };
 static const uint8_t PUBLIC_CHANNEL_HASH = 0x11;
 
-struct ChannelDetails {
+struct FilterChannel {
   mesh::GroupChannel channel;
   char name[32];
 
-  ChannelDetails() {
+  FilterChannel() {
     name[0] = '\0';
     memset(channel.hash, 0, sizeof(channel.hash));
     memset(channel.secret, 0, sizeof(channel.secret));
@@ -53,7 +53,7 @@ struct FilterPrefs {
     [PAYLOAD_TYPE_MULTIPART] = { .hops_max = 8, .rate_limit = 5, .rate_secs = 60 },
     [PAYLOAD_TYPE_CONTROL] = { .hops_max = 8, .rate_limit = 5, .rate_secs = 60 },
   };
-  ChannelDetails filter_channels[FILTER_CHANNEL_COUNT];
+  FilterChannel filter_channels[FILTER_CHANNEL_COUNT];
   uint8_t minimal_hash_bytes = 1;
   uint8_t filter_malformed = false;
   // Appended at the end of the struct so older /filter_prefs files (which lack
@@ -66,7 +66,7 @@ struct FilterPrefs {
   PathPrefix path_block[FILTER_PATH_COUNT] = {};   // blocked path-ID prefixes
   SenderRule sender_rules[FILTER_RULE_COUNT] = {};  // group-text sender rules (ordered)
   TextRule text_rules[FILTER_RULE_COUNT] = {};      // group-text text rules (ordered)
-  ChannelDetails watch_channels[FILTER_WATCH_COUNT]; // channels decrypted for the rules, besides Public
+  FilterChannel watch_channels[FILTER_WATCH_COUNT]; // channels decrypted for the rules, besides Public
   uint16_t age_mins = 0;                           // drop group text older than this, 0 = off
   // Per filter_channels slot: 1 = match on the channel hash byte alone, 0 = the
   // MAC must also check out under the channel's key. Files without this field
@@ -90,6 +90,9 @@ class Filter {
   // Every drop funnels through here so dry-run and the airtime estimate apply
   // to every reason alike. Returns the forwarding verdict.
   bool drop(const mesh::Packet *packet);
+
+  // Consumes one slot of this payload type's rate budget; true when over it.
+  bool overRateLimit(uint8_t type);
 
   // Rebuild the per-type rate limiters from _prefs. Every path that replaces
   // the prefs (defaults, reset, load) must end here, or the limiters keep
