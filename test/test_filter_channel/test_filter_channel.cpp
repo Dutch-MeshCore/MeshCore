@@ -120,6 +120,22 @@ TEST_F(ChannelFilterTest, ChannelNamedHashIsStillAKeyEntry) {
   EXPECT_EQ(nullptr, strstr(reply, " hash)")) << reply;
 }
 
+TEST_F(ChannelFilterTest, StatsSeparatesEntriesWithCommaAndSpace) {
+  command(filter, fs, "filter channel add #nl", reply);
+  command(filter, fs, "filter channel add hash #bot", reply);
+  command(filter, fs, "filter stats channel", reply);
+  EXPECT_STREQ("#nl (23): 0, #bot (23 hash): 0", reply);
+}
+
+// The toolbox reads this list back, so it keeps the compact form: every byte
+// spent on a separator is one less for a channel name.
+TEST_F(ChannelFilterTest, ListStaysCompact) {
+  command(filter, fs, "filter channel add #nl", reply);
+  command(filter, fs, "filter channel add hash #bot", reply);
+  command(filter, fs, "filter channel list", reply);
+  EXPECT_STREQ("#nl (23),#bot (23 hash)", reply);
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

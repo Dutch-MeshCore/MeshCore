@@ -688,19 +688,19 @@ Display per-packet-type statistics:
 
 ```text
 filter count
-[TYPE: HOPS,RATE]
-00: 0,0
-01: 0,0
-02: 0,0
-03: 0,0
-04: 0,0
-05: 2,10
-06: 0,0
-07: 0,0
-08: 0,0
-09: 0,0
-10: 0,0
-11: 0,0
+[TYPE: HOPS, RATE]
+00: 0, 0
+01: 0, 0
+02: 0, 0
+03: 0, 0
+04: 0, 0
+05: 2, 10
+06: 0, 0
+07: 0, 0
+08: 0, 0
+09: 0, 0
+10: 0, 0
+11: 0, 0
 ```
 
 Meaning:
@@ -778,7 +778,7 @@ rather than abuse — nodes flood with 1-byte path hashes by default.
 
 ```text
 filter stats channel
-#bot (a3): 412,#test (5c): 0
+#bot (a3): 412, #test (5c): 0
 ```
 
 ### malformed
@@ -833,7 +833,7 @@ the line ends in `(clock not set, inactive)`.
 
 ```text
 filter stats path
-A1B2: 412,C3: 0
+A1B2: 412, C3: 0
 ```
 
 Drops per blocked prefix, so you can tell which entry is doing the work.
@@ -845,7 +845,7 @@ filter sender list
 Bob throttle 60s,Bot* block 50%,SpamBot block
 
 filter stats sender
-Bob: 12 (pass 3),Bot*: 40,SpamBot: 5
+Bob: 12 (pass 3), Bot*: 40, SpamBot: 5
 ```
 
 The setting view shows each rule's mode; the stats view shows the drops it
