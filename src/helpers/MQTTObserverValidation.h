@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 
 // Pure, dependency-free validators for the observer's CLI/web configuration
@@ -74,4 +75,27 @@ static inline int mqttAssignedPresetSlot(
     }
   }
   return -1;
+}
+
+enum class MQTTOffsetParse : uint8_t { Ok, NotANumber, OutOfRange };
+
+// timezone.offset: whole hours, -12..+14, with an optional '-' or '+'. Trailing
+// spaces and line ends are ignored; anything else after the digits is rejected.
+// *out is written only on Ok. The digits saturate instead of wrapping, so no
+// amount of them can come back around into range.
+static inline MQTTOffsetParse mqttParseTimezoneOffset(const char* s, int8_t* out) {
+  if (!s || !out) return MQTTOffsetParse::NotANumber;
+  const bool negative = *s == '-';
+  if (*s == '-' || *s == '+') s++;
+  if (*s < '0' || *s > '9') return MQTTOffsetParse::NotANumber;
+  int hours = 0;
+  for (; *s >= '0' && *s <= '9'; s++) {
+    if (hours < 100) hours = hours * 10 + (*s - '0');
+  }
+  while (*s == ' ' || *s == '\r' || *s == '\n') s++;
+  if (*s != '\0') return MQTTOffsetParse::NotANumber;
+  if (negative) hours = -hours;
+  if (hours < -12 || hours > 14) return MQTTOffsetParse::OutOfRange;
+  *out = static_cast<int8_t>(hours);
+  return MQTTOffsetParse::Ok;
 }

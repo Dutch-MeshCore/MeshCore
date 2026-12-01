@@ -395,6 +395,27 @@ TEST(MQTTPrefsSerializer, SaveNormalizationIsIdempotentAgainstKnownDefaults) {
   EXPECT_FALSE(repaired) << output.text();
 }
 
+TEST(MQTTPrefsSerializer, TimezoneOffsetRoundTripsEveryHourIncludingNegatives) {
+  for (int hours = -12; hours <= 14; hours++) {
+    MQTTPrefs source = defaults();
+    source.timezone_offset = static_cast<int8_t>(hours);
+
+    OutputStream output;
+    MQTTPrefsSerializer writer(&source);
+    ASSERT_TRUE(writer.saveSerial(output)) << hours;
+
+    MQTTPrefs loaded = defaults();
+    loaded.timezone_offset = 3;  // in range, so a dropped value cannot pass for a repair
+    InputStream input(output.text());
+    MQTTPrefsSerializer reader(&loaded);
+    ASSERT_TRUE(reader.loadSerial(input)) << output.text();
+    bool repaired = true;
+    ASSERT_TRUE(reader.apply(&repaired)) << hours;
+    EXPECT_FALSE(repaired) << hours;
+    EXPECT_EQ(hours, loaded.timezone_offset);
+  }
+}
+
 TEST(MQTTPrefsSerializer, DisplayTimeoutRoundTrips) {
   for (uint16_t secs : {(uint16_t)0, (uint16_t)45, DISPLAY_TIMEOUT_MAX_SECS}) {
     MQTTPrefs source = defaults();

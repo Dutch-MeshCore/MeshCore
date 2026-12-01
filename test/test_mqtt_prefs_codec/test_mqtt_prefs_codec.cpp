@@ -154,6 +154,29 @@ TEST(MQTTPrefsCodec, DetectsPreWifiPowerFixtureWithOnlyUtcOffsetConfigured) {
   EXPECT_TRUE(Codec::looksLikePreWifiPower(bytes.data(), bytes.size()));
 }
 
+TEST(MQTTPrefsCodec, NegativeUtcOffsetSurvivesBothPreSlotLayouts) {
+  const uint8_t minus_five = 0xfb;
+  std::vector<uint8_t> post(472, 0);
+  post[177] = minus_five;
+  ASSERT_FALSE(Codec::looksLikePreWifiPower(post.data(), post.size()));
+  ASSERT_TRUE(Codec::isPlausibleLegacy(Codec::Source::LegacyPreSlot, post.data(), post.size()));
+  OldMQTTPrefs post_prefs = {};
+  memcpy(&post_prefs, post.data(), sizeof(post_prefs));
+  MQTTPrefs prefs = defaults();
+  Codec::migratePreSlot(post_prefs, &prefs);
+  EXPECT_EQ(-5, prefs.timezone_offset);
+
+  std::vector<uint8_t> pre(472, 0);
+  pre[176] = minus_five;
+  ASSERT_TRUE(Codec::looksLikePreWifiPower(pre.data(), pre.size()));
+  ASSERT_TRUE(Codec::isPlausibleLegacy(Codec::Source::LegacyPreSlot, pre.data(), pre.size()));
+  PreWifiPowerOldMQTTPrefs pre_prefs = {};
+  memcpy(&pre_prefs, pre.data(), sizeof(pre_prefs));
+  prefs = defaults();
+  Codec::migratePreWifiPower(pre_prefs, &prefs);
+  EXPECT_EQ(-5, prefs.timezone_offset);
+}
+
 TEST(MQTTPrefsCodec, MigratesThreeSlotBaseAndExtendedFixtures) {
   // Frozen 3-slot offsets: presets=178, hosts=250, ports=442, users=448,
   // passwords=544, owner=736, tokens=1030, topics=1174. The base file has

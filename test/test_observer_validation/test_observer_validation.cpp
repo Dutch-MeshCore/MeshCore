@@ -141,6 +141,98 @@ TEST(AssignedPresetSlot, FindsDuplicatesOutsideTheTargetSlot) {
   EXPECT_EQ(-1, mqttAssignedPresetSlot(presets, nullptr, 0));
 }
 
+// ---- timezone.offset: whole hours, -12..+14 ------------------------------
+
+// Starts from a sentinel, so "left unchanged" is visible on every rejection.
+static const int8_t kStoredOffset = 7;
+
+static void expectOffset(const char* input, int expected) {
+  int8_t value = kStoredOffset;
+  EXPECT_EQ(MQTTOffsetParse::Ok, mqttParseTimezoneOffset(input, &value)) << '"' << input << '"';
+  EXPECT_EQ(expected, value) << '"' << input << '"';
+}
+
+static void expectOffsetRejected(const char* input, MQTTOffsetParse why) {
+  int8_t value = kStoredOffset;
+  const std::string shown = input ? input : "(null)";
+  EXPECT_EQ(why, mqttParseTimezoneOffset(input, &value)) << '"' << shown << '"';
+  EXPECT_EQ(kStoredOffset, value) << '"' << shown << "\" must not touch the stored value";
+}
+
+TEST(TimezoneOffset, AcceptsTheWholeRange) {
+  for (int hours = -12; hours <= 14; hours++) {
+    expectOffset(std::to_string(hours).c_str(), hours);
+  }
+}
+
+TEST(TimezoneOffset, AcceptsLeadingPlus) {
+  expectOffset("+5", 5);
+  expectOffset("+14", 14);
+}
+
+TEST(TimezoneOffset, AcceptsZeroForms) {
+  expectOffset("-0", 0);
+  expectOffset("+0", 0);
+  expectOffset("-05", -5);
+}
+
+// Invisible in a terminal, and a CR can ride along on a serial line.
+TEST(TimezoneOffset, IgnoresTrailingWhitespace) {
+  expectOffset("-5 ", -5);
+  expectOffset("-5\r", -5);
+  expectOffset("5\r\n", 5);
+}
+
+TEST(TimezoneOffset, RejectsJustOutsideTheRange) {
+  expectOffsetRejected("-13", MQTTOffsetParse::OutOfRange);
+  expectOffsetRejected("15", MQTTOffsetParse::OutOfRange);
+  expectOffsetRejected("+15", MQTTOffsetParse::OutOfRange);
+}
+
+// Each of these lands inside -12..14 once narrowed to 8 or 32 bits.
+TEST(TimezoneOffset, RejectsValuesThatWouldWrapIntoRange) {
+  expectOffsetRejected("268", MQTTOffsetParse::OutOfRange);          // 12 as int8_t
+  expectOffsetRejected("256", MQTTOffsetParse::OutOfRange);          // 0
+  expectOffsetRejected("255", MQTTOffsetParse::OutOfRange);          // -1
+  expectOffsetRejected("-268", MQTTOffsetParse::OutOfRange);         // -12
+  expectOffsetRejected("4294967301", MQTTOffsetParse::OutOfRange);   // 5 as uint32_t
+  expectOffsetRejected("-4294967301", MQTTOffsetParse::OutOfRange);  // -5
+  expectOffsetRejected("18446744073709551621", MQTTOffsetParse::OutOfRange);  // 5 as uint64_t
+}
+
+TEST(TimezoneOffset, RejectsEmpty) {
+  expectOffsetRejected("", MQTTOffsetParse::NotANumber);
+  expectOffsetRejected(" ", MQTTOffsetParse::NotANumber);
+  expectOffsetRejected("\r", MQTTOffsetParse::NotANumber);
+}
+
+TEST(TimezoneOffset, RejectsBareOrRepeatedSign) {
+  expectOffsetRejected("-", MQTTOffsetParse::NotANumber);
+  expectOffsetRejected("+", MQTTOffsetParse::NotANumber);
+  expectOffsetRejected("--5", MQTTOffsetParse::NotANumber);
+  expectOffsetRejected("+-5", MQTTOffsetParse::NotANumber);
+  expectOffsetRejected("- 5", MQTTOffsetParse::NotANumber);
+}
+
+TEST(TimezoneOffset, RejectsNonNumeric) {
+  expectOffsetRejected("abc", MQTTOffsetParse::NotANumber);
+  expectOffsetRejected("UTC-5", MQTTOffsetParse::NotANumber);
+}
+
+TEST(TimezoneOffset, RejectsTrailingGarbage) {
+  expectOffsetRejected("5x", MQTTOffsetParse::NotANumber);
+  expectOffsetRejected("-5x", MQTTOffsetParse::NotANumber);
+  expectOffsetRejected("5 x", MQTTOffsetParse::NotANumber);
+  expectOffsetRejected("5.5", MQTTOffsetParse::NotANumber);   // no half hours
+  expectOffsetRejected("268x", MQTTOffsetParse::NotANumber);  // malformed beats out of range
+}
+
+TEST(TimezoneOffset, RejectsNull) {
+  expectOffsetRejected(nullptr, MQTTOffsetParse::NotANumber);
+
+  EXPECT_EQ(MQTTOffsetParse::NotANumber, mqttParseTimezoneOffset("5", nullptr));
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
