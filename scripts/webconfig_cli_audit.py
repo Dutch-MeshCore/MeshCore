@@ -181,15 +181,23 @@ BOARD_ROUND_TRIPS = {
 # Board commands with no getter to read back, so a round-trip cannot reach them.
 # Run in order, and drive the rejection path too: a set-only key that silently
 # accepted anything would look identical to one that works.
+# The two bounds check each other, so the order matters: a real T-Beam 1W starts
+# at fan.lo 30 / fan.hi 36 (FAN_DEFAULT_*_C in its variant.h) and rejects a
+# `set fan.lo 40` there because 40 is not below 36. The upper bound is therefore
+# raised first, which works from the defaults and from any earlier audit's
+# leftovers; the rejections then run against a known 40 / 70 window, and the
+# last two put the defaults back so a board is left as it was found.
 # [(command, should_succeed, expected substring of the reply)]
 BOARD_SET_PROBES = {
     "fan": [
-        ("set fan.lo 40", True, "OK"),
-        ("set fan.hi 70", True, "OK"),
+        ("set fan.hi 70", True, "OK"),                # > fan.lo from the defaults
+        ("set fan.lo 40", True, "OK"),                # < the 70 just set
         ("set fan.lo 200", False, "0..100"),          # out of range
         ("set fan.lo 90", False, "< fan.hi"),         # crosses the upper bound
         ("set fan.hi 10", False, "> fan.lo"),         # crosses the lower bound
         ("set fan.hi 130", False, "<= 120"),          # out of range
+        ("set fan.lo 30", True, "OK"),                # restore the defaults,
+        ("set fan.hi 36", True, "OK"),                # lower bound first
     ],
 }
 
