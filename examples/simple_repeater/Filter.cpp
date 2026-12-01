@@ -96,14 +96,16 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
 
     uint8_t channel_hash = packet->payload[0];
 
-    // blocked
+    // blocked; about one channel in 256 shares a hash byte, so an entry drops
+    // only when the MAC also checks out under its key, unless it was added as
+    // hash only. The MAC is computed only on a hash match.
     for (int i=0; i<FILTER_CHANNEL_COUNT; i++) {
       ChannelDetails &ch = _prefs.filter_channels[i];
       if (ch.name[0] == '\0') continue;
-      if (channel_hash == ch.channel.hash[0]) {
-        FilterStat::recordChannel(_cnt, i);
-        return drop(packet);
-      }
+      if (channel_hash != ch.channel.hash[0]) continue;
+      if (!_prefs.channel_hash_only[i] && !channelKeyMatch(packet, ch.channel.secret)) continue;
+      FilterStat::recordChannel(_cnt, i);
+      return drop(packet);
     }
 
     // Content checks need the plaintext: the malformed scan (Public only), and
@@ -162,6 +164,14 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
 
   // allowed
   return true;
+}
+
+// True if the MAC of a group packet checks out under `secret`, i.e. the packet
+// really is on that channel and does not just share its hash byte.
+bool Filter::channelKeyMatch(const mesh::Packet* packet, const uint8_t* secret) {
+  uint8_t data[MAX_PACKET_PAYLOAD + 1];
+  return mesh::Utils::MACThenDecrypt(secret, data, &packet->payload[PATH_HASH_SIZE],
+                                     packet->payload_len - PATH_HASH_SIZE) > 0;
 }
 
 // The 1-byte identity hash of whoever originated the packet, where the payload
@@ -243,7 +253,7 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
     } else if (strcmp(parts[1], "rate") == 0) {
       formatResponse(reply, ResponseType::RATE);
     } else if (strcmp(parts[1], "channel") == 0) {
-      strcpy(reply, "> filter channel [list | add | remove] <#name | Public>");
+      strcpy(reply, "> filter channel [list | add [hash] | remove] <#name | Public>");
     } else if (strcmp(parts[1], "hash") == 0) {
       sprintf(reply, "> Filter: minimal %d bytes path hash size", _prefs.minimal_hash_bytes);
     } else if (strcmp(parts[1], "malformed") == 0) {
@@ -351,6 +361,13 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
 
       if (strcmp(parts[2], "list") == 0) {
         listChannelNames(reply, FILTER_REPLY_SIZE);
+      } else if (n >= 5 && strcmp(parts[2], "add") == 0 && strcmp(parts[3], "hash") == 0) {
+        if (addChannel(parts[4], true)) {
+          snprintf(reply, FILTER_REPLY_SIZE, "> Filter: channel %s added (hash only)", parts[4]);
+          save(fs);
+        } else {
+          strcpy(reply, "Failed");
+        }
       } else if (n >= 4 && strcmp(parts[2], "add") == 0) {
         if (addChannel(parts[3])) {
           sprintf(reply, "> Filter: channel %s added", parts[3]);
@@ -366,7 +383,7 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
           strcpy(reply, "Failed");
         }
       } else {
-        strcpy(reply, "> Filter: syntax error 'filter channel [list | add | remove] <#name | Public>'");
+        strcpy(reply, "> Filter: syntax error 'filter channel [list | add [hash] | remove] <#name | Public>'");
       }
 
     // hash
@@ -635,18 +652,27 @@ void Filter::formatResponse(char *reply, ResponseType rtype) {
   b.markTruncated("..");
 }
 
-bool Filter::addChannel(const char* name) {
+// Adding a channel that is already on the list switches its match mode.
+bool Filter::addChannel(const char* name, bool hash_only) {
   if (name == nullptr || name[0] == '\0') return false;
 
+  int free_slot = -1;
   for (int i=0; i<FILTER_CHANNEL_COUNT; i++) {
     ChannelDetails &ch = _prefs.filter_channels[i];
     if (ch.name[0] == '\0') {
-      strncpy(ch.name, name, sizeof(ch.name)-1);
-      getChannelHash(name, &ch.channel);
+      if (free_slot < 0) free_slot = i;
+    } else if (strncmp(ch.name, name, sizeof(ch.name)-1) == 0) {
+      _prefs.channel_hash_only[i] = hash_only;
       return true;
     }
   }
-  return false;
+  if (free_slot < 0) return false;
+
+  ChannelDetails &ch = _prefs.filter_channels[free_slot];
+  strncpy(ch.name, name, sizeof(ch.name)-1);
+  getChannelHash(name, &ch.channel);
+  _prefs.channel_hash_only[free_slot] = hash_only;
+  return true;
 }
 
 bool Filter::removeChannel(const char* name) {
@@ -656,6 +682,7 @@ bool Filter::removeChannel(const char* name) {
     ChannelDetails &ch = _prefs.filter_channels[i];
     if (strcmp(ch.name, name) == 0) {
       ch.name[0] = '\0';
+      _prefs.channel_hash_only[i] = 0;
       return true;
     }
   }
@@ -700,11 +727,12 @@ void Filter::listChannelNames(char *out_buf, size_t out_size, bool with_counts) 
         if (name[0] == '\0') continue;
 
         mesh::Utils::toHex(channel_hex, _prefs.filter_channels[i].channel.hash, 1);
+        const char *mode = _prefs.channel_hash_only[i] ? " hash" : "";
         if (with_counts) {
-          b.add(listed > 0 ? ",%s (%s): %lu" : "%s (%s): %lu",
-                name, channel_hex, (unsigned long)_cnt.channel_slot[i]);
+          b.add(listed > 0 ? ", %s (%s%s): %lu" : "%s (%s%s): %lu",
+                name, channel_hex, mode, (unsigned long)_cnt.channel_slot[i]);
         } else {
-          b.add(listed > 0 ? ",%s (%s)" : "%s (%s)", name, channel_hex);
+          b.add(listed > 0 ? ",%s (%s%s)" : "%s (%s%s)", name, channel_hex, mode);
         }
         listed++;
     }
@@ -768,6 +796,9 @@ bool Filter::load(FILESYSTEM* fs) {
   if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, age_mins), sizeof(_prefs.age_mins))) {
     _prefs.age_mins = 0;
   }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, channel_hash_only), sizeof(_prefs.channel_hash_only))) {
+    memset(_prefs.channel_hash_only, 0, sizeof(_prefs.channel_hash_only));
+  }
 
   _prefs.filter_enabled = constrain(_prefs.filter_enabled, 0, 1);
 
@@ -793,6 +824,12 @@ bool Filter::load(FILESYSTEM* fs) {
     TextRule& tr = _prefs.text_rules[i];
     tr.text[FILTER_TEXT_LEN - 1] = '\0';
     if (tr.prob == 0 || tr.prob > 100) tr.prob = 100;
+  }
+  for (int i = 0; i < FILTER_CHANNEL_COUNT; i++) {
+    ChannelDetails& ch = _prefs.filter_channels[i];
+    ch.name[sizeof(ch.name) - 1] = '\0';
+    if (ch.name[0] != '\0') getChannelHash(ch.name, &ch.channel);   // the MAC check needs the right key
+    _prefs.channel_hash_only[i] = constrain(_prefs.channel_hash_only[i], 0, 1);
   }
   for (int i = 0; i < FILTER_WATCH_COUNT; i++) {
     ChannelDetails& ch = _prefs.watch_channels[i];
