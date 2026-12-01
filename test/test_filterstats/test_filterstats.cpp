@@ -385,7 +385,7 @@ TEST(FilterStatsCount, KeepsListingEveryPayloadType) {
 
   FilterStat::formatCount(out, sizeof(out), c);
 
-  EXPECT_EQ(0u, strncmp(out, "[TYPE: HOPS,RATE]\n00: 0,0\n01: 0,0\n02: 0,4\n03: 0,0\n04: 300,0", 59)) << "got: " << out;
+  EXPECT_EQ(0u, strncmp(out, "[TYPE: HOPS, RATE]\n00: 0, 0\n01: 0, 0\n02: 0, 4\n03: 0, 0\n04: 300, 0", 65)) << "got: " << out;
 }
 
 TEST(FilterStatsCount, MarksClippedOutputInsteadOfDroppingRowsSilently) {
@@ -701,7 +701,7 @@ TEST(FilterStatsPath, ListsEveryPrefixWithItsDrops) {
 
   FilterStat::formatPathList(out, sizeof(out), list, &c);
 
-  EXPECT_STREQ("A1: 5,B2C3: 0", out);
+  EXPECT_STREQ("A1: 5, B2C3: 0", out);
 }
 
 TEST(FilterStatsPath, ListsPrefixesWithoutCountsForTheSettingView) {
@@ -800,7 +800,7 @@ TEST(FilterStatsRules, ListsDropsAndPassesForTheStatsView) {
 
   FilterStat::formatRuleList(out, sizeof(out), rules, FILTER_RULE_COUNT, drops, passes);
 
-  EXPECT_STREQ("Bot*: 12 (pass 3),Spam: 5", out);
+  EXPECT_STREQ("Bot*: 12 (pass 3), Spam: 5", out);
 }
 
 TEST(FilterStatsRules, SaysNoneWhenNoRuleIsSet) {
