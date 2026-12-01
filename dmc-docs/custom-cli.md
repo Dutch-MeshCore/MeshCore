@@ -21,7 +21,8 @@ ACL-contactpakketten worden overgeslagen. De status wordt bewaard in `/filter_pr
 - `filter hops <type> <max_hops>` (type `00`-`11`, hops `0`-`64`)
 - `filter rate <type> <limit> <seconds> [soft]` (`soft` = probabilistische zachte afkap,
   moet kleiner zijn dan `limit`; `0` = harde afkap)
-- `filter channel list|add|remove <#naam|Public>` (max. 16, alleen GRP_TXT)
+- `filter channel list|add|remove <#naam|Public>` (max. 16, alleen GRP_TXT; `add` controleert de sleutel via de MAC)
+- `filter channel add hash <#naam|Public>` (alleen op de hash-byte, blokkeert ook andere kanalen met dezelfde byte)
 - `filter hash <min_bytes>` (1-3, minimale path-hashgrootte)
 - `filter malformed on|off` (UTF-8-/structuurvalidatie van publieke GRP_TXT)
 - `filter advert <uren>` (0-720; elke node's advert hooguit één keer per venster doorgestuurd,
@@ -120,13 +121,21 @@ Alleen op ESP32 observer-builds.
 
 - **Wifi**: `set wifi.ssid <ssid>`, `set wifi.pwd <pwd>`, `set wifi.powersave ...`,
   `set wifi.ipv6 <on|off>` (IPv6 met MQTT eerst via IPv6 en terugval op IPv4; standaard `on`),
-  `get wifi.status`
+  `set wifi.txpower <2-20|default>` (limiet wifi-zendvermogen in dBm), `get wifi.status`
 - **MQTT-identiteit en -routing**: `set mqtt.iata <code>`, `set mqtt.email <email>`,
   `set mqtt.owner <64-hex>`, `set mqtt<N>.preset <naam>` / `set mqtt<N>.server <...>`,
+  `set mqtt<N>.iata <code>` (regiocode voor dat slot; leeg = `mqtt.iata`),
   `set mqtt.rx|tx <on|off|advert>`, `get mqtt.status`
 - **MQTT extra**: `set mqtt.config <on|off>` (publiceert niet-gevoelige node-config naar het
   `config`-topic, opgeslagen in `/mqtt.json`), `set mqtt.filter.interval <60-600>`,
-  `set mqtt.neighbors <on|off>` + `set mqtt.neighbors.interval <uren>` (alleen met PSRAM)
+  `set mqtt.neighbors <auto|on|off>` (standaard `auto`: alleen naar slots waarvan de preset
+  erom vraagt), `set mqtt<N>.neighbors <auto|on|off>` (per slot) en
+  `set mqtt.neighbors.interval <uren>` (alleen met PSRAM)
+- **Herverbinden en self-heal**: `set mqtt.breaker.interval <10-30>` (minuten tussen pogingen
+  zodra een slot niet meer herverbindt; standaard 30), `set mqtt.selfheal <on|off>` (herstart
+  als MQTT vastzit in een toestand die alleen een herstart oplost; standaard `off`)
+- **Diagnose**: `get crash` / `clear crash` (laatste crash uit de core dump in flash; het
+  volgende statusbericht draagt hem één keer mee), `get mqtt.stacks` (vrije stack per MQTT-taak)
 - **NTP**: `set mqtt.ntp <host|none>`, `get mqtt.ntp.diag`
 - **Netwerkverbinding**: `get link.status` (medium, verbinding, IP, signaal en uptime;
   vervangt `get wifi.status`; toont ook het IPv6-adres als de node er een heeft), `get link.diag` (waarom Ethernet of wifi is gekozen,
@@ -138,3 +147,11 @@ Alleen op ESP32 observer-builds.
 
 Gepubliceerde topics (suffixen op een gemeenschappelijk prefix): `status`, `packets`,
 `filter`, `neighbors`, `config`.
+
+### Companion Observer
+
+De [Companion Observer](releases.md#companion-observer) kent dezelfde wifi-, MQTT-, NTP-,
+netwerk- en diagnose-opdrachten, via de seriële USB-console, de opdrachtregel in de app en
+remote admin, plus het [companionfilter](#companion-filter). Hij weigert `ota ...` en
+`set mqtt.selfheal`; SNMP, storingsmeldingen, het webportaal en buurpublicatie zitten er niet
+in.
