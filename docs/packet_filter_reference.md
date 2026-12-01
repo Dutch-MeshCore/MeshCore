@@ -262,6 +262,10 @@ This allows up to **20 Group Text packets every 60 seconds**.
 
 Setting the limit to **0** disables rate limiting for that packet type.
 
+Group Text (type 05) is counted last: after the channel block list, the
+malformed scan, the age limit and the sender/text rules. Traffic those already
+drop never uses up the group-text budget that the remaining channels share.
+
 ## Soft cutoff
 
 By default a rate limit is a hard cutoff: once a type reaches its limit inside
@@ -513,6 +517,9 @@ The channel hash is one byte, so about one channel in 256 shares it with
 MAC also checks out under the key of `#bot` (the key the apps derive from the
 name). Other channels with the same hash byte are still forwarded.
 
+A channel name is at most 31 characters, including the `#`. A longer name is
+refused with `Failed`.
+
 Block on the hash byte alone, including every other channel that shares it:
 
 ```text
@@ -625,7 +632,9 @@ When enabled, Group Text packets are checked for:
 
 The ±1 week check is skipped while the repeater's clock has not been set (see
 [Message age limit](#message-age-limit)); a zero timestamp is always rejected.
-The malformed scan reads the Public channel only.
+The malformed scan reads the Public channel only. A packet the Public key cannot
+open (a private channel whose hash byte happens to equal Public's, `11`) is not
+judged and passes.
 
 Default:
 
@@ -1112,16 +1121,19 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 | `> Filter: command error` | Unrecognised subcommand |
 | `> Filter: error <type> range is 0-11` | Packet type outside `00`–`11` |
 | `> Filter: error <max_hops> range is 0-64` | Hop limit outside `0`–`64` |
+| `> Filter: error <limit> and <soft> range is 0-65535` | Rate limit or soft cutoff out of range |
+| `> Filter: error <secs> must not be negative` | Negative rate window |
 | `> Filter: error hash bytes range is 1-3` | Minimum path hash size outside `1`–`3` |
 | `> Filter: error <hours> range is 0-720` | Advert window outside `0`–`720` |
 | `> Filter: error <minutes> range is 1-10080, or off` | Message age limit out of range or not a number |
 | `> Filter: error path prefix is 2-8 hex digits` | Path prefix empty, odd-length, longer than 4 bytes, or not hex |
 | `> Filter: error <secs> range is 0-65535, <prob> range is 1-100` | Sender/text rule argument out of range or not a number |
 | `> Filter: error <pattern> max 15 chars` / `max 23 chars` | Sender name or text pattern too long |
+| `> Filter: syntax error 'filter malformed <on \| off>'` | Wrong argument |
 | `> Filter: syntax error 'filter dryrun <on \| off>'` | Wrong argument |
 | `> Filter: syntax error 'filter hops <type> <max_hops>'` | Wrong number of arguments |
 | `> Filter: syntax error 'filter rate <type> <limit> <secs>'` | Wrong number of arguments |
 | `> Filter: syntax error 'filter channel [list \| add [hash] \| remove] <#name \| Public>'` | Wrong number of arguments |
-| `Failed` | `filter channel add` with the list full, or `remove` with no such channel; `filter path add` with the list full or the prefix already blocked, or `remove` with no such prefix; the same for `filter sender`, `filter text` and `filter watch` (`watch add Public` also fails: it is always watched) |
+| `Failed` | `filter channel add` with the list full or a name over 31 characters, or `remove` with no such channel; `filter path add` with the list full or the prefix already blocked, or `remove` with no such prefix; the same for `filter sender`, `filter text` and `filter watch` (`watch add Public` also fails: it is always watched) |
 
 An unknown `filter stats` topic is not an error: it returns the list of topics.
