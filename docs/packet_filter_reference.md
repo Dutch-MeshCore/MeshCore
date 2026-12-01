@@ -45,7 +45,7 @@ that setting actually dropped. See [Statistics](#statistics).
 | `filter rate` | Current rate limits (incl. soft cutoff) |
 | `filter rate <type> <limit> <secs> [soft]` | Set a rate limit (optional soft cutoff) |
 | `filter channel list` | Blocked channels |
-| `filter channel add` / `filter channel remove` | Block or unblock a channel |
+| `filter channel add [hash]` / `filter channel remove` | Block or unblock a channel (by key, or by hash byte only) |
 | `filter hash` | Current minimum path hash size |
 | `filter hash <bytes>` | Set the minimum path hash size |
 | `filter malformed` | Current malformed scan state |
@@ -487,8 +487,10 @@ List blocked channels, with the channel hash byte the filter matches on:
 
 ```text
 filter channel list
-#bot (a3),#test (5c)
+#bot (a3),#test (5c hash)
 ```
+
+`hash` marks an entry added with `filter channel add hash` (see below).
 
 With nothing blocked the reply is `None`. Drops per channel are reported by
 `filter stats channel`.
@@ -505,6 +507,27 @@ Examples:
 filter channel add #bot
 > Filter: channel #bot added
 ```
+
+The channel hash is one byte, so about one channel in 256 shares it with
+`#bot`. A packet with a matching hash byte is therefore only dropped when its
+MAC also checks out under the key of `#bot` (the key the apps derive from the
+name). Other channels with the same hash byte are still forwarded.
+
+Block on the hash byte alone, including every other channel that shares it:
+
+```text
+filter channel add hash <channel_name>
+```
+
+Example:
+
+```text
+filter channel add hash #test
+> Filter: channel #test added (hash only)
+```
+
+Adding a channel that is already on the list switches it between the two
+modes. Entries saved by older firmware load as key entries.
 
 Remove a blocked channel:
 
@@ -1001,7 +1024,7 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 | `> Filter: syntax error 'filter dryrun <on \| off>'` | Wrong argument |
 | `> Filter: syntax error 'filter hops <type> <max_hops>'` | Wrong number of arguments |
 | `> Filter: syntax error 'filter rate <type> <limit> <secs>'` | Wrong number of arguments |
-| `> Filter: syntax error 'filter channel [list \| add \| remove] <#name \| Public>'` | Wrong number of arguments |
+| `> Filter: syntax error 'filter channel [list \| add [hash] \| remove] <#name \| Public>'` | Wrong number of arguments |
 | `Failed` | `filter channel add` with the list full, or `remove` with no such channel; `filter path add` with the list full or the prefix already blocked, or `remove` with no such prefix; the same for `filter sender`, `filter text` and `filter watch` (`watch add Public` also fails: it is always watched) |
 
 An unknown `filter stats` topic is not an error: it returns the list of topics.

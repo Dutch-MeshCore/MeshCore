@@ -68,6 +68,11 @@ struct FilterPrefs {
   TextRule text_rules[FILTER_RULE_COUNT] = {};      // group-text text rules (ordered)
   ChannelDetails watch_channels[FILTER_WATCH_COUNT]; // channels decrypted for the rules, besides Public
   uint16_t age_mins = 0;                           // drop group text older than this, 0 = off
+  // Per filter_channels slot: 1 = match on the channel hash byte alone, 0 = the
+  // MAC must also check out under the channel's key. Files without this field
+  // load as 0, so existing entries no longer drop the ~1 in 256 other channels
+  // that share their hash byte.
+  uint8_t channel_hash_only[FILTER_CHANNEL_COUNT] = {};
 };
 
 class Filter {
@@ -130,9 +135,10 @@ public:
   bool allowPacketForward(const mesh::Packet *packet);
   bool hasPriority(const mesh::Packet *packet);
   static bool srcHash(const mesh::Packet *packet, uint8_t *out);
+  static bool channelKeyMatch(const mesh::Packet *packet, const uint8_t *secret);
   void handleCommand(FILESYSTEM *fs, char *command, char *reply);
   void formatResponse(char *reply, ResponseType rtype);
-  bool addChannel(const char *name);
+  bool addChannel(const char *name, bool hash_only = false);
   bool removeChannel(const char *name);
   static bool getChannelHash(const char *name, mesh::GroupChannel *gc);
   void listChannelNames(char *out_buf, size_t out_size, bool with_counts = false);
