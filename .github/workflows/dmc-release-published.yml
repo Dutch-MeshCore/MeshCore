@@ -1,0 +1,58 @@
+name: DMC Release Published
+
+# Tells the Toolbox to rebuild its firmware lists when a DMC release is published by hand
+# (repository_dispatch "dmc-firmware-released"). Rolling dev builds are announced by
+# dmc-firmware-release.yml itself: a release made with GITHUB_TOKEN triggers nothing here.
+#
+# GitHub runs the copy of a release workflow that is in the TAGGED commit, not the one on
+# the default branch. DMC tags sit on dmc-dev, dmc-dev-packetlog and dmc-observer-dev, so
+# each of those needs a .github/workflows/dmc-release-published.yml that calls this one:
+#
+#   name: DMC Release Published
+#   on:
+#     release:
+#       types: [published]
+#   permissions: {}
+#   jobs:
+#     toolbox:
+#       uses: Dutch-MeshCore/MeshCore/.github/workflows/dmc-release-published.yml@main
+#       secrets:
+#         TOOLBOX_DISPATCH_TOKEN: ${{ secrets.TOOLBOX_DISPATCH_TOKEN }}
+#
+# The release trigger below only covers tags on main itself.
+#
+# Needs the repository secret TOOLBOX_DISPATCH_TOKEN, see dmc-firmware-release.yml.
+
+on:
+  release:
+    types: [published]
+  workflow_call:
+    secrets:
+      TOOLBOX_DISPATCH_TOKEN:
+        required: false
+
+permissions: {}
+
+jobs:
+  toolbox:
+    # DMC tags only; upstream-style tags (repeater-v*, companion-v*, ...) are skipped.
+    if: startsWith(github.event.release.tag_name, 'dmc-') || startsWith(github.event.release.tag_name, 'observer-mqtt-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Tell the Toolbox to refresh its firmware lists
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.TOOLBOX_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            msg="Toolbox not told to refresh: secret TOOLBOX_DISPATCH_TOKEN is not set. Its lists update on its own schedule."
+            echo "::notice::$msg"
+          elif err=$(gh api -X POST repos/Dutch-MeshCore/Dutch-Meshcore-Toolbox/dispatches \
+                       -f event_type=dmc-firmware-released 2>&1); then
+            msg="Toolbox told to refresh its firmware lists."
+          else
+            msg="Toolbox could not be told to refresh; the release itself is not affected."
+            echo "::warning::$msg ${err//$'\n'/ }"
+          fi
+          echo "$msg" | tee -a "$GITHUB_STEP_SUMMARY"
