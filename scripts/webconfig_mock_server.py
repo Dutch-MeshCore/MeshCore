@@ -409,7 +409,7 @@ BOARD_CMD_GATE = {
     "fan.lo": "fan",
     "fan.hi": "fan",
 }
-BOARD_STATE = {"fan": "auto", "fan.lo": 45, "fan.hi": 60}
+BOARD_STATE = {"fan": "auto", "fan.lo": 30, "fan.hi": 36}
 FEM_FIELD = {"radio.fem.rxgain": "fem_rxgain", "radio.fem.txgain": "fem_txgain"}
 
 
