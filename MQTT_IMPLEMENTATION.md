@@ -842,6 +842,19 @@ set wifi.txpower 20        # raise the TX power cap; `default` reverts
 
 Most builds, the Station G3 included, start at the 11 dBm build default (`MQTT_WIFI_TX_POWER`).
 
+**WiFi never stays up, the log repeats `WiFi disconnected: reason 2`:** reason 2 is
+`WIFI_REASON_AUTH_EXPIRE` (`get link.status` shows `auth expired (reason: 2)`). The access point
+did not answer the authentication in time, often because it cannot hear the node at the 11 dBm
+build default even though the node hears the access point well. Raise the cap first:
+
+```bash
+set wifi.txpower 20        # raise the TX power cap; `default` reverts
+get link.status            # should now report the connection instead of reason 2
+```
+
+If the node still drops with reason 2, try `set wifi.powersave none` and plain WPA2 on the access
+point, without WPA3 transition mode or band steering.
+
 ## Fault Alerts
 
 The node can post a message on a LoRa group channel when WiFi or a broker stays down. See
