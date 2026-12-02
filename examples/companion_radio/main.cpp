@@ -286,6 +286,9 @@ void setup() {
   the_mesh.setListener(&ui_task);
 #endif
 
+#if defined(NRF52_PLATFORM)
+  board.startWatchdog(NRF52_WATCHDOG_SECS);
+#endif
   board.onBootComplete();
 }
 
@@ -298,6 +301,9 @@ void loop() {
 #endif
   rtc_clock.tick();
   board.loop();
+#if defined(NRF52_PLATFORM)
+  board.feedWatchdog();
+#endif
 #ifdef HAS_EXTERNAL_WATCHDOG
   external_watchdog.loop();
 #endif
