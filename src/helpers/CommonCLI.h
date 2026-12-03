@@ -440,6 +440,21 @@ public:
   virtual bool resolveAlertScope(TransportKey& /*dest*/) {
     return false; // no op by default
   }
+
+  // Repeater-poll CLI. The poller overrides this on builds that include it.
+  virtual bool supportsRepeaterPoll() { return false; }
+  // `set poll on`: create the polling key if there is none (only the device key when local); false refuses the switch.
+  virtual bool ensureRepeaterPollKey(bool /*local*/) { return false; }
+  // A poll setting was saved; the poller applies it before the reply goes out.
+  virtual void onRepeaterPollSettingsChanged() {}
+  // `poll add <prefix>`: heard neighbors whose key starts with hex; pub_out set when exactly one.
+  virtual int resolveRepeaterPollPrefix(const char* /*hex*/, uint8_t* /*pub_out*/) { return 0; }
+  // `poll add`: false when adding pub would leave no room for a removed target's admin stop.
+  virtual bool repeaterPollRoomFor(const uint8_t* /*pub*/) { return true; }
+  // `get mqtt.status`: append the poll summary when polling is on and it fits.
+  virtual void appendRepeaterPollStatus(char* /*reply*/, size_t /*reply_size*/) {}
+  // The poller is waiting on a CoreScope control session it filed (the bench command stays out).
+  virtual bool repeaterPollControlPending() { return false; }
 };
 
 class CommonCLI {
@@ -484,6 +499,18 @@ class CommonCLI {
     }
     void onAlertConfigChanged() override { _cli->_callbacks->onAlertConfigChanged(); }
     bool sendAlertText(const char* text) override { return _cli->_callbacks->sendAlertText(text); }
+    const uint8_t* getSelfPubKey() override { return _cli->_callbacks->getSelfId().pub_key; }
+    bool supportsRepeaterPoll() override { return _cli->_callbacks->supportsRepeaterPoll(); }
+    bool ensureRepeaterPollKey(bool local) override { return _cli->_callbacks->ensureRepeaterPollKey(local); }
+    void onRepeaterPollSettingsChanged() override { _cli->_callbacks->onRepeaterPollSettingsChanged(); }
+    int resolveRepeaterPollPrefix(const char* hex, uint8_t* pub_out) override {
+      return _cli->_callbacks->resolveRepeaterPollPrefix(hex, pub_out);
+    }
+    bool repeaterPollRoomFor(const uint8_t* pub) override { return _cli->_callbacks->repeaterPollRoomFor(pub); }
+    void appendRepeaterPollStatus(char* reply, size_t reply_size) override {
+      _cli->_callbacks->appendRepeaterPollStatus(reply, reply_size);
+    }
+    bool repeaterPollControlPending() override { return _cli->_callbacks->repeaterPollControlPending(); }
   };
   ObserverHost _observer_host;
   ObserverConfig _observer;
