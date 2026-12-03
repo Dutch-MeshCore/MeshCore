@@ -211,6 +211,18 @@ class HomeScreen : public UIScreen {
       display.drawXbm(iconX - (charging ? 18 : 9), iconY + 1, muted_icon, 8, 8);
     }
 #endif
+
+#if UI_HAS_JOYSTICK
+    // show lock icon left of the other icons when buttons are locked
+    if (_task->isLocked()) {
+      int x = iconX - (charging ? 18 : 9);
+  #ifdef PIN_BUZZER
+      if (_task->isBuzzerQuiet()) x -= 9;
+  #endif
+      display.setColor(UIColor::title_txt);
+      display.drawXbm(x, iconY + 1, lock_icon, 8, 8);
+    }
+#endif
   }
 
   CayenneLPP sensors_lpp;
@@ -252,7 +264,7 @@ public:
     auto p = &recent[recent_next_idx];
     recent_next_idx = (recent_next_idx + 1) % UI_RECENT_LIST_SIZE;
 
-    strcpy(p->name, contact.name);
+    StrHelper::strncpy(p->name, contact.name, sizeof(p->name));
     p->recv_timestamp = _rtc->getCurrentTime();
   }
 
@@ -328,57 +340,106 @@ public:
     }
 
     if (_page == HomePage::FIRST) {
-      display.setColor(UIColor::primary_txt);
-      #ifdef ENABLE_WIFI_INTERFACE
-      // smaller unread message ui for wifi variants
-      display.setTextSize(1);
-      sprintf(tmp, "Unread Msg: %d", _task->getMsgCount());
-      display.drawTextCentered(display.width() / 2, 22, tmp);
-      #else
-      // larger unread message ui for non wifi variants
-      display.setTextSize(2);
-      sprintf(tmp, "MSG: %d", _task->getMsgCount());
-      display.drawTextCentered(display.width() / 2, 22, tmp);
-      #endif
+      static constexpr uint32_t MIN_VALID_RTC_EPOCH = 1735689600UL; // 2025-01-01 00:00:00 UTC
+      uint32_t raw_now = _rtc->getCurrentTime();
+      bool rtc_valid = (raw_now >= MIN_VALID_RTC_EPOCH);
+      const bool compact_screen = (display.height() < 120);
+
+      char time_str[8] = "--:--";
+      char date_str[12] = "";
       if (_node_prefs->ui_show_clock) {
-        display.setTextSize(3);
-        uint32_t now = _rtc->getCurrentTime();
-        now += (int32_t)(_node_prefs->tz_offset * 3600);
-        DateTime dt (now);
-        sprintf(tmp, "%02d:%02d", dt.hour(), dt.minute());
-        display.drawTextCentered(display.width() / 2, 60, tmp);
-        display.setTextSize(1);
-        sprintf(tmp, "%02d/%02d/%d", dt.day(), dt.month(), dt.year());
-        display.drawTextCentered(display.width() / 2, 80, tmp);
+        if (rtc_valid) {
+          uint32_t local_now = (uint32_t)((int64_t)raw_now + (int64_t)(_node_prefs->tz_offset * 3600.0f));
+          DateTime dt (local_now);
+          snprintf(time_str, sizeof(time_str), "%02d:%02d", dt.hour(), dt.minute());
+          if (compact_screen) {
+            snprintf(date_str, sizeof(date_str), "%02d/%02d/%02d", dt.day(), dt.month(), dt.year() % 100);
+          } else {
+            snprintf(date_str, sizeof(date_str), "%02d/%02d/%d", dt.day(), dt.month(), dt.year());
+          }
+        } else {
+          strcpy(date_str, compact_screen ? "--/--/--" : "--/--/----");
+        }
       }
-      #ifdef ENABLE_WIFI_INTERFACE
+
+      if (_node_prefs->ui_show_clock && compact_screen) {
+        display.setColor(UIColor::primary_txt);
+        display.setTextSize(1);
+        snprintf(tmp, sizeof(tmp), "MSG:%d", _task->getMsgCount());
+        display.drawTextLeftAlign(0, 19, tmp);
+        display.setColor(UIColor::secondary_txt);
+        display.drawTextRightAlign(display.width() - 1, 19, date_str);
+
+        display.setColor(UIColor::primary_txt);
+        #ifdef ENABLE_WIFI_INTERFACE
+        display.setTextSize(1);
+        display.drawTextCentered(display.width() / 2, 29, time_str);
         IPAddress ip = WiFi.localIP();
         snprintf(tmp, sizeof(tmp), "IP: %d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
-        display.setTextSize(1);
-        display.drawTextCentered(display.width() / 2, 32, tmp);
-      #endif
-      if (_task->hasConnection()) {
-        display.setColor(UIColor::warning_txt);
-        display.setTextSize(1);
-        if (_node_prefs->ui_show_clock)
-          display.drawTextCentered(display.width() / 2, 110, "< Connected >");
-        else
-          display.drawTextCentered(display.width() / 2, 43, "< Connected >");
-      } else if (_task->getBLEPin() != 0) { // BT pin
-        display.setColor(UIColor::warning_txt);
-        sprintf(tmp, "Pin:%d", _task->getBLEPin());
-        if (_node_prefs->ui_show_clock) {
+        display.drawTextCentered(display.width() / 2, 40, tmp);
+        #else
+        display.setTextSize(2);
+        display.drawTextCentered(display.width() / 2, 30, time_str);
+        #endif
+
+        if (_task->hasConnection()) {
+          display.setColor(UIColor::warning_txt);
           display.setTextSize(1);
-          display.drawTextCentered(display.width() / 2, 110, tmp);
-        } else {
-          display.setTextSize(2);
-          display.drawTextCentered(display.width() / 2, 43, tmp);
+          display.drawTextCentered(display.width() / 2, 51, "< Connected >");
+        } else if (_task->getBLEPin() != 0) { // BT pin
+          display.setColor(UIColor::warning_txt);
+          display.setTextSize(1);
+          snprintf(tmp, sizeof(tmp), "Pin:%lu", (unsigned long)_task->getBLEPin());
+          display.drawTextCentered(display.width() / 2, 51, tmp);
+        }
+      } else {
+        display.setColor(UIColor::primary_txt);
+        #ifdef ENABLE_WIFI_INTERFACE
+        // smaller unread message ui for wifi variants
+        display.setTextSize(1);
+        sprintf(tmp, "Unread Msg: %d", _task->getMsgCount());
+        display.drawTextCentered(display.width() / 2, 22, tmp);
+        #else
+        // larger unread message ui for non wifi variants
+        display.setTextSize(2);
+        sprintf(tmp, "MSG: %d", _task->getMsgCount());
+        display.drawTextCentered(display.width() / 2, 22, tmp);
+        #endif
+        if (_node_prefs->ui_show_clock) {
+          display.setTextSize(3);
+          display.drawTextCentered(display.width() / 2, 60, time_str);
+          display.setTextSize(1);
+          display.drawTextCentered(display.width() / 2, 80, date_str);
+        }
+        #ifdef ENABLE_WIFI_INTERFACE
+          IPAddress ip = WiFi.localIP();
+          snprintf(tmp, sizeof(tmp), "IP: %d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
+          display.setTextSize(1);
+          display.drawTextCentered(display.width() / 2, 32, tmp);
+        #endif
+        if (_task->hasConnection()) {
+          display.setColor(UIColor::warning_txt);
+          display.setTextSize(1);
+          if (_node_prefs->ui_show_clock)
+            display.drawTextCentered(display.width() / 2, 110, "< Connected >");
+          else
+            display.drawTextCentered(display.width() / 2, 43, "< Connected >");
+        } else if (_task->getBLEPin() != 0) { // BT pin
+          display.setColor(UIColor::warning_txt);
+          sprintf(tmp, "Pin:%lu", (unsigned long)_task->getBLEPin());
+          if (_node_prefs->ui_show_clock) {
+            display.setTextSize(1);
+            display.drawTextCentered(display.width() / 2, 110, tmp);
+          } else {
+            display.setTextSize(2);
+            display.drawTextCentered(display.width() / 2, 43, tmp);
+          }
         }
       }
     } else if (_page == HomePage::RECENT) {
       display.setColor(UIColor::primary_txt);
       int y = 20;
-      for (int i = 0, k = recent_next_idx; i < UI_RECENT_LIST_SIZE; i++, y += 11, k = (k + 1) % UI_RECENT_LIST_SIZE) {
+      for (int i = 0, k = recent_next_idx; i < UI_RECENT_LIST_SIZE; i++, k = (k + 1) % UI_RECENT_LIST_SIZE) {
         auto a = &recent[k];
         if (a->name[0] == 0) continue;  // empty slot
         int secs = _rtc->getCurrentTime() - a->recv_timestamp;
@@ -398,6 +459,10 @@ public:
         display.drawTextEllipsized(0, y, max_name_width, filtered_recent_name);
         display.setCursor(display.width() - timestamp_width - 1, y);
         display.print(tmp);
+        y += 11;
+      }
+      if (y == 20) {
+        display.drawTextCentered(display.width() / 2, 32, "No recent adverts");
       }
     } else if (_page == HomePage::RADIO) {
       display.setColor(UIColor::primary_txt);
@@ -442,12 +507,14 @@ public:
       bool hw_gps_state = nmea != NULL && nmea->isHardwareEnabled();
       uint32_t period = nmea != NULL ? nmea->getGpsPeriod() : 0;
       char fix_buf[12] = "";
+      bool hasFix = false;
       if (nmea != NULL) {
         uint32_t fix_age = nmea->getLastFixAge();
         if (fix_age == UINT32_MAX) {
           strcpy(fix_buf, "no fix");
         } else {
           formatFixAge(fix_buf, sizeof(fix_buf), fix_age);
+          hasFix = true;
         }
       }
       if (nmea != NULL && nmea->hasHardwareEnableState() && gps_state != hw_gps_state) {
@@ -476,6 +543,7 @@ public:
         display.setColor(UIColor::primary_txt);
         sprintf(buf, "%d", nmea->satellitesCount());
         display.drawTextRightAlign(display.width()-1, y, buf);
+        if (!hasFix) return 5000;
         y = y + 12;
         display.setColor(UIColor::secondary_txt);
         display.drawTextLeftAlign(0, y, "pos");
@@ -496,6 +564,11 @@ public:
     } else if (_page == HomePage::SENSORS) {
       int y = 18;
       refresh_sensors();
+      if (sensors_nb == 0) {
+        display.setColor(UIColor::primary_txt);
+        display.drawTextCentered(display.width() / 2, 32, "No sensor readings");
+        return 5000;
+      }
       char buf[30];
       char name[30];
       LPPReader r(sensors_lpp.getBuffer(), sensors_lpp.getSize());
@@ -717,16 +790,16 @@ class MsgPreviewScreen : public UIScreen {
 public:
   MsgPreviewScreen(UITask* task, mesh::RTCClock* rtc) : _task(task), _rtc(rtc) { num_unread = 0; }
 
-  void addPreview(uint8_t path_len, const char* from_name, const char* msg) {
+  void addPreview(uint8_t path_count, const char* from_name, const char* msg) {
     head = (head + 1) % MAX_UNREAD_MSGS;
     if (num_unread < MAX_UNREAD_MSGS) num_unread++;
 
     auto p = &unread[head];
     p->timestamp = _rtc->getCurrentTime();
-    if (path_len == 0xFF) {
-      sprintf(p->origin, "(D) %s:", from_name);
+    if (path_count == 0xFF) {
+      snprintf(p->origin, sizeof(p->origin), "(D) %s:", from_name);
     } else {
-      sprintf(p->origin, "(%d) %s:", (uint32_t) path_len, from_name);
+      snprintf(p->origin, sizeof(p->origin), "(%d) %s:", (uint32_t) path_count, from_name);
     }
     StrHelper::strncpy(p->msg, msg, sizeof(p->msg));
   }
@@ -871,8 +944,8 @@ void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t t
   // we only want to show text messages on display, not cli data
   if (!(txt_type == TXT_TYPE_PLAIN || txt_type == TXT_TYPE_SIGNED_PLAIN)) return;
 
-  uint8_t path_len = pkt->isRouteFlood() ? pkt->path_len : 0xFF;
-  ((MsgPreviewScreen *) msg_preview)->addPreview(path_len, from.name, text);
+  uint8_t path_count = pkt->isRouteFlood() ? pkt->getPathHashCount() : 0xFF;
+  ((MsgPreviewScreen *) msg_preview)->addPreview(path_count, from.name, text);
   setCurrScreen(msg_preview);
 
   if (_display != NULL) {
@@ -894,8 +967,8 @@ void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t t
 }
 
 void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_details, const char* text) {
-  uint8_t path_len = pkt->isRouteFlood() ? pkt->path_len : 0xFF;
-  ((MsgPreviewScreen *) msg_preview)->addPreview(path_len, channel_details.name, text);
+  uint8_t path_count = pkt->isRouteFlood() ? pkt->getPathHashCount() : 0xFF;
+  ((MsgPreviewScreen *) msg_preview)->addPreview(path_count, channel_details.name, text);
   setCurrScreen(msg_preview);
 
   if (_display != NULL) {
@@ -1003,25 +1076,39 @@ void UITask::loop() {
   char c = 0;
 #if UI_HAS_JOYSTICK
   int ev = user_btn.check();
+  if (_locked) ev = handleLocked(ev, KEY_ENTER);
   if (ev == BUTTON_EVENT_CLICK) {
     c = checkDisplayOn(KEY_ENTER);
   } else if (ev == BUTTON_EVENT_LONG_PRESS) {
     c = handleLongPress(KEY_ENTER);  // REVISIT: could be mapped to different key code
   }
   ev = joystick_left.check();
+  if (_locked) ev = handleLocked(ev, KEY_LEFT);
   if (ev == BUTTON_EVENT_CLICK) {
     c = checkDisplayOn(KEY_LEFT);
   } else if (ev == BUTTON_EVENT_LONG_PRESS) {
     c = handleLongPress(KEY_LEFT);
   }
   ev = joystick_right.check();
+  if (_locked) ev = handleLocked(ev, KEY_RIGHT);
   if (ev == BUTTON_EVENT_CLICK) {
     c = checkDisplayOn(KEY_RIGHT);
   } else if (ev == BUTTON_EVENT_LONG_PRESS) {
     c = handleLongPress(KEY_RIGHT);
   }
   ev = back_btn.check();
-  if (ev == BUTTON_EVENT_TRIPLE_CLICK) {
+  if (_locked && ev != BUTTON_EVENT_NONE
+      && ev != BUTTON_EVENT_TRIPLE_CLICK) {   // buzzer toggle still works while locked
+    checkDisplayOn(0);
+    if (ev == BUTTON_EVENT_DOUBLE_CLICK) {   // unlock needs a joystick press within 3 sec
+      _unlock_until = millis() + 3000;
+      showAlert("Now press joystick", 3000);
+    } else {
+      showAlert("Locked: Menu x2", 1200);
+    }
+  } else if (ev == BUTTON_EVENT_DOUBLE_CLICK) {
+    lockButtons(true);
+  } else if (ev == BUTTON_EVENT_TRIPLE_CLICK) {
     c = handleTripleClick(KEY_SELECT);
   }
 #elif defined(PIN_USER_BTN)
@@ -1235,6 +1322,31 @@ char UITask::handleTripleClick(char c) {
   c = 0;
   return c;
 }
+
+#if UI_HAS_JOYSTICK
+// buttons locked: ignore the joystick, except a press just after Menu double-click (unlock)
+int UITask::handleLocked(int ev, char key) {
+  if (ev == BUTTON_EVENT_NONE) return ev;
+  if (ev == BUTTON_EVENT_LONG_PRESS && millis() - ui_started_at < 8000) return ev;  // keep CLI/rescue
+
+  if (_display != NULL && _display->isOn()) {   // if screen is off, leave it off
+    if (key == KEY_ENTER && ev == BUTTON_EVENT_CLICK && millis() < _unlock_until) {
+      lockButtons(false);
+    } else {
+      checkDisplayOn(0);
+      showAlert("Locked: Menu x2", 1200);
+    }
+  }
+  return BUTTON_EVENT_NONE;
+}
+
+void UITask::lockButtons(bool lock) {
+  _locked = lock;
+  _unlock_until = 0;
+  checkDisplayOn(0);
+  showAlert(lock ? "Keys locked" : "Unlocked", 800);
+}
+#endif
 
 bool UITask::getGPSState() {
   if (_sensors != NULL) {
