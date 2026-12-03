@@ -4,9 +4,9 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../RadioActivityWindow.h"
-#include "DisplayDriver.h"
-#include "DisplayFrameSignature.h"
+#include "../../RadioActivityWindow.h"
+#include "../DisplayDriver.h"
+#include "../DisplayFrameSignature.h"
 
 // Observer analytics dashboard for the Heltec V4 R8 TFT targets.
 //

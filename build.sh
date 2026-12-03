@@ -264,11 +264,22 @@ build_firmware() {
   # paths DutchMeshCore-OTA serves (feat/dev-stable-ota-channels): /mqtt/v + /mqtt/dev/v.
   OTA_MANIFEST_BASE_STABLE_URL="${OTA_MANIFEST_BASE_STABLE_URL:-https://ota.dutchmeshcore.nl/mqtt/v}"
   OTA_MANIFEST_BASE_DEV_URL="${OTA_MANIFEST_BASE_DEV_URL:-https://ota.dutchmeshcore.nl/mqtt/dev/v}"
+  # Repeater polling channel (agessaman's `ota branch poll`). DMC devices only ever
+  # talk to the DMC OTA server, so the poll base lives next to the others; it is only
+  # live once DutchMeshCore-OTA serves /mqtt/poll/v. Envs not listed in
+  # scripts/poll-ota-variants.txt get OTA_POLL_UNAVAILABLE and refuse `ota branch poll`.
+  OTA_MANIFEST_BASE_POLL_URL="${OTA_MANIFEST_BASE_POLL_URL:-https://ota.dutchmeshcore.nl/mqtt/poll/v}"
+
+  local poll_availability_flag=""
+  # tr strips CRs: a Windows checkout (autocrlf) has CRLF lines, which -x would never match.
+  if ! tr -d '\r' < scripts/poll-ota-variants.txt | grep -Fxq -- "$1"; then
+    poll_availability_flag=" -DOTA_POLL_UNAVAILABLE"
+  fi
 
   # add firmware version info to end of existing platformio build flags in environment vars.
   # OTA_VARIANT is the env name ($1) — it selects this build's slim per-variant manifest
   # (<OTA_MANIFEST_BASE>/<OTA_VARIANT>.json) that the observer pull-OTA fetches.
-  export PLATFORMIO_BUILD_FLAGS="${PLATFORMIO_BUILD_FLAGS} -DFIRMWARE_BUILD_DATE='\"${FIRMWARE_BUILD_DATE}\"' -DFIRMWARE_VERSION='\"${EMBEDDED_VERSION_STRING}\"' -DOTA_VARIANT='\"$1\"' -DOTA_MANIFEST_BASE='\"${OTA_MANIFEST_BASE_URL}\"' -DOTA_MANIFEST_BASE_STABLE='\"${OTA_MANIFEST_BASE_STABLE_URL}\"' -DOTA_MANIFEST_BASE_DEV='\"${OTA_MANIFEST_BASE_DEV_URL}\"'"
+  export PLATFORMIO_BUILD_FLAGS="${PLATFORMIO_BUILD_FLAGS} -DFIRMWARE_BUILD_DATE='\"${FIRMWARE_BUILD_DATE}\"' -DFIRMWARE_VERSION='\"${EMBEDDED_VERSION_STRING}\"' -DOTA_VARIANT='\"$1\"' -DOTA_MANIFEST_BASE='\"${OTA_MANIFEST_BASE_URL}\"' -DOTA_MANIFEST_BASE_STABLE='\"${OTA_MANIFEST_BASE_STABLE_URL}\"' -DOTA_MANIFEST_BASE_DEV='\"${OTA_MANIFEST_BASE_DEV_URL}\"' -DOTA_MANIFEST_BASE_POLL='\"${OTA_MANIFEST_BASE_POLL_URL}\"'${poll_availability_flag}"
 
   # DMC companion pull OTA (`ota check` / `ota update` / `ota branch`): the device reads
   # <base>/<env>.json from the DutchMeshCore OTA server, which mirrors the dmc-companion-*
