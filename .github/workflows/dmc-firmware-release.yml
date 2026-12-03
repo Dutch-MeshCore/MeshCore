@@ -14,6 +14,13 @@ name: DMC Firmware Release
 #   observer-mqtt       dmc-observer-dev     *_observer_mqtt               DMC MQTT Observer Firmware
 #   companion           dmc-dev              *_companion_radio_ble/_wifi   DMC Companion Filter Firmware
 #   companion-observer  dmc-observer-dev     *_companion_observer_wifi     DMC Companion Observer Firmware
+#   observer-mqtt-poll  dmc-observer-poll-dev  scripts/poll-ota-variants.txt  DMC MQTT Observer Poll Firmware
+#
+# observer-mqtt-poll is agessaman's repeater-polling firmware (dmc-observer-poll-dev). It
+# is dev-channel only: built with DMC_CHANNEL=poll into the rolling observer-mqtt-poll
+# release, which the OTA server serves at /mqtt/poll/v (`ota branch poll`). Only the envs
+# in the built commit's scripts/poll-ota-variants.txt are built, and every binary must
+# carry the DMC OTA bases with poll as its native channel (scripts/verify_ota_channel.py).
 #
 # companion-observer is a Wi-Fi companion radio + MQTT observer in one image; it reports
 # vX.Y.Z[-dev]-dutchmeshcore.nl-comp-obs-<hash>. It has no pull OTA, so its rolling
@@ -25,6 +32,7 @@ name: DMC Firmware Release
 #                  line, which is rewritten. MQTT dev builds go out as observer-mqtt only
 #                  (the OTA dev channel reads that release); repeater-mqtt and
 #                  room-server-mqtt are release-channel only and are refused on dev.
+#                  observer-mqtt-poll uses observer-mqtt-poll and DMC_CHANNEL=poll.
 # channel=release  creates a DRAFT prerelease dmc-<firmware>-<version> on the built commit.
 #                  Review it on GitHub and publish it by hand. Refuses an existing tag.
 #
@@ -71,8 +79,9 @@ on:
           - observer-mqtt
           - companion
           - companion-observer
+          - observer-mqtt-poll
       channel:
-        description: "dev = refresh the rolling prerelease (MQTT: observer-mqtt only); release = new versioned draft"
+        description: "dev = refresh the rolling prerelease (MQTT: observer-mqtt only; observer-mqtt-poll is dev only); release = new versioned draft"
         type: choice
         required: true
         default: dev
@@ -112,6 +121,7 @@ jobs:
       fw_version: ${{ steps.cfg.outputs.fw_version }}
       dmc_channel: ${{ steps.cfg.outputs.dmc_channel }}
       variant_tag: ${{ steps.cfg.outputs.variant_tag }}
+      verify_channel: ${{ steps.cfg.outputs.verify_channel }}
     steps:
       - name: Resolve firmware set
         id: cfg
@@ -127,6 +137,7 @@ jobs:
             echo "::error::version '$VERSION' must look like v1.18.0 (no '-')"; exit 1
           fi
           VARIANT_TAG=""
+          ENV_LIST=""
           case "$FIRMWARE" in
             repeater)           REF=dmc-dev;           PATTERN='_repeater$';                  TITLE='DMC Repeater Firmware' ;;
             room-server)        REF=dmc-dev;           PATTERN='_room_server$';               TITLE='DMC Room Server Firmware' ;;
@@ -136,6 +147,7 @@ jobs:
             observer-mqtt)      REF=dmc-observer-dev;  PATTERN='_observer_mqtt$';             TITLE='DMC MQTT Observer Firmware';    VARIANT_TAG='-observer-mqtt' ;;
             companion)          REF=dmc-dev;           PATTERN='_companion_radio_(ble|wifi)$'; TITLE='DMC Companion Filter Firmware' ;;
             companion-observer) REF=dmc-observer-dev;  PATTERN='_companion_observer_wifi$';   TITLE='DMC Companion Observer Firmware'; VARIANT_TAG='-comp-obs' ;;
+            observer-mqtt-poll) REF=dmc-observer-poll-dev; PATTERN='_observer_mqtt$';     TITLE='DMC MQTT Observer Poll Firmware'; VARIANT_TAG='-observer-mqtt'; ENV_LIST=scripts/poll-ota-variants.txt ;;
             *) echo "::error::unknown firmware '$FIRMWARE'"; exit 1 ;;
           esac
           if [ -n "$REF_OVERRIDE" ]; then REF="$REF_OVERRIDE"; fi
@@ -148,11 +160,24 @@ jobs:
             exit 1
           fi
 
+          # The poll firmware is a test channel with no versioned releases: the OTA server
+          # serves /mqtt/poll/v from the rolling observer-mqtt-poll release only.
+          if [ "$FIRMWARE" = observer-mqtt-poll ] && [ "$CHANNEL" != dev ]; then
+            echo "::error::'observer-mqtt-poll' is dev-channel only: run it with channel=dev."
+            exit 1
+          fi
+
           # Packetlog builds carry the suffix in the version (same as the local builds).
           FW_VERSION="$VERSION"
           if [ "$FIRMWARE" = repeater-packetlog ]; then FW_VERSION="${VERSION}-packetlog"; fi
 
-          if [ "$CHANNEL" = dev ]; then
+          VERIFY_CHANNEL=""
+          if [ "$FIRMWARE" = observer-mqtt-poll ]; then
+            DMC_CHANNEL=poll
+            TAG=observer-mqtt-poll
+            TITLE="${TITLE}s (poll)"
+            VERIFY_CHANNEL=poll
+          elif [ "$CHANNEL" = dev ]; then
             DMC_CHANNEL=dev
             if [ "$FIRMWARE" = observer-mqtt ]; then TAG=observer-mqtt-dev; else TAG="dmc-${FIRMWARE}-dev"; fi
             TITLE="${TITLE}s (dev)"
@@ -164,6 +189,7 @@ jobs:
           {
             echo "ref=$REF"; echo "pattern=$PATTERN"; echo "tag=$TAG"; echo "title=$TITLE"
             echo "fw_version=$FW_VERSION"; echo "dmc_channel=$DMC_CHANNEL"; echo "variant_tag=$VARIANT_TAG"
+            echo "env_list=$ENV_LIST"; echo "verify_channel=$VERIFY_CHANNEL"
           } >> "$GITHUB_OUTPUT"
 
       - name: Clone Repo
@@ -189,6 +215,7 @@ jobs:
         id: envs
         env:
           PATTERN: ${{ steps.cfg.outputs.pattern }}
+          ENV_LIST: ${{ steps.cfg.outputs.env_list }}
         run: |
           set -euo pipefail
           # Same shallow clone + command as build.sh, so the hash matches the filenames.
@@ -204,6 +231,15 @@ jobs:
           #   LilyGo_T3_STM32_*: 224 KB app flash; upstream's repeater already uses
           #   94.7% and the DMC features push it 3.2 KB over (2026-11-23).
           skip = re.compile(r"^LilyGo_T3_STM32_", re.I)
+          # A set with an env list (observer-mqtt-poll) builds only the envs it names, read
+          # from the checked-out commit. A listed env that does not exist fails the run
+          # rather than silently dropping a board.
+          listed = None
+          if os.environ.get("ENV_LIST"):
+              with open(os.environ["ENV_LIST"], encoding="utf-8") as f:
+                  listed = {l.strip() for l in f if l.strip() and not l.lstrip().startswith("#")}
+              if not listed:
+                  sys.exit(os.environ["ENV_LIST"] + " lists no envs")
           platform_id = lambda o: hashlib.sha1(json.dumps(
               [o.get("platform"), o.get("platform_packages")], sort_keys=True).encode()).hexdigest()[:12]
 
@@ -230,9 +266,14 @@ jobs:
               # sets resolve to the same toolchain cache.
               kind = kinds.setdefault(platform_id(opts), {})
               kind[needs(opts)] = min(env, kind.get(needs(opts), env))
-              if pattern.search(env) and not skip.search(env):
+              if pattern.search(env) and not skip.search(env) and (listed is None or env in listed):
                   rows.append({"env": env, "platform": platform_id(opts)})
           rows.sort(key=lambda r: r["env"].lower())
+          if listed is not None:
+              unknown = sorted(listed - {r["env"] for r in rows})
+              if unknown:
+                  sys.exit(f"{os.environ['ENV_LIST']} names envs that do not exist or do not match "
+                           f"{os.environ['PATTERN']}: {' '.join(unknown)}")
           if not rows:
               sys.exit("no envs match " + os.environ["PATTERN"])
           groups = {}
@@ -438,6 +479,12 @@ jobs:
           FIRMWARE_VERSION: ${{ needs.plan.outputs.fw_version }}
           DMC_CHANNEL: ${{ needs.plan.outputs.dmc_channel }}
           ENVS: ${{ matrix.envs }}
+          # Set for observer-mqtt-poll: every binary must default to this OTA channel and
+          # carry all three DMC bases. The URLs are the DMC ones build.sh bakes in.
+          VERIFY_CHANNEL: ${{ needs.plan.outputs.verify_channel }}
+          OTA_CHECK_STABLE_URL: https://ota.dutchmeshcore.nl/mqtt/v
+          OTA_CHECK_DEV_URL: https://ota.dutchmeshcore.nl/mqtt/dev/v
+          OTA_CHECK_POLL_URL: https://ota.dutchmeshcore.nl/mqtt/poll/v
         run: |
           failed=""
           mkdir -p collected
@@ -445,6 +492,13 @@ jobs:
             echo "::group::$env"
             rc=0
             timeout 30m /usr/bin/env bash build.sh build-firmware "$env" || rc=$?
+            if [ "$rc" -eq 0 ] && [ "$VERIFY_CHANNEL" = poll ]; then
+              # The app image only: the merged image holds the same app partition.
+              mkdir -p verify && rm -f verify/* && find out -maxdepth 1 -name '*.bin' ! -name '*-merged.bin' -exec cp {} verify/ \;
+              python3 scripts/verify_ota_channel.py --expect poll --bin-dir verify \
+                --native-url "$OTA_CHECK_POLL_URL" --stable-url "$OTA_CHECK_STABLE_URL" \
+                --dev-url "$OTA_CHECK_DEV_URL" --poll-url "$OTA_CHECK_POLL_URL" || rc=$?
+            fi
             echo "::endgroup::"
             if [ "$rc" -eq 0 ] && [ -n "$(ls -A out 2>/dev/null)" ]; then
               mkdir -p "collected/$env"
@@ -556,8 +610,12 @@ jobs:
           current="**Current build:** \`${SHORT}\` ($(date -u '+%-d %b %Y')) — reports \`${reported}\`."
 
           if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            banner="⚠️ **DEV CHANNEL — pre-release firmware.** Built from \`${REF}\`."
+            if [ "$DMC_CHANNEL" = poll ]; then
+              banner="⚠️ **POLL TEST CHANNEL — agessaman's repeater polling on the DMC observer firmware.** Built from \`${REF}\`. A node on this firmware gets OTA updates from the poll channel; \`ota branch stable\` or \`ota branch dev\` and \`ota update\` switch back."
+            fi
             printf '%s\n\n%s\n\nThis is a **rolling** release: assets are replaced in place, the tag is never moved.\n' \
-              "⚠️ **DEV CHANNEL — pre-release firmware.** Built from \`${REF}\`." "$current" > notes.md
+              "$banner" "$current" > notes.md
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --prerelease --target "$SHA" \
               --title "$TITLE" --notes-file notes.md
           else
