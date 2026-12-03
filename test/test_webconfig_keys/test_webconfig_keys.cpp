@@ -94,6 +94,27 @@ TEST(WebConfigKeys, SlotPrefixDigitRange) {
   EXPECT_FALSE(wcIsSlotKeyPrefix("mqttA.x"));  // non-digit
 }
 
+// ---- read-only password (upstream v1.19 `set ro.password`) ----------------
+
+TEST(WebConfigKeys, ReadOnlyPasswordIsAnAllowlistedSecret) {
+  EXPECT_TRUE(wcIsAllowedSetKey("ro.password"));   // CLI setter, not a top-level command
+  EXPECT_TRUE(wcIsSecretKey("ro.password"));       // masked in GET, sentinel = unchanged
+  EXPECT_FALSE(wcIsAdminPasswordKey("ro.password"));
+  EXPECT_FALSE(wcIsSecretKey("ro.pass"));
+}
+
+TEST(WebConfigKeys, ReadOnlyPasswordFitsNodePrefsAndMayBeBlank) {
+  EXPECT_TRUE(wcIsReadOnlyPasswordKey("ro.password"));
+  EXPECT_FALSE(wcIsReadOnlyPasswordKey("password"));
+  EXPECT_FALSE(wcIsValidReadOnlyPassword(NULL));
+  EXPECT_TRUE(wcIsValidReadOnlyPassword(""));      // blank disables read-only logins
+  EXPECT_TRUE(wcIsValidReadOnlyPassword("viewer"));
+  EXPECT_TRUE(wcIsValidReadOnlyPassword("123456789012345"));
+  EXPECT_FALSE(wcIsValidReadOnlyPassword("1234567890123456"));  // CLI would truncate silently
+  EXPECT_FALSE(wcIsValidReadOnlyPassword("line\nbreak"));
+  EXPECT_FALSE(wcIsValidReadOnlyPassword("line\rbreak"));
+}
+
 // ---- secret classification ------------------------------------------------
 
 TEST(WebConfigKeys, SecretKeysDetected) {
@@ -115,7 +136,7 @@ TEST(WebConfigKeys, NonSecretKeysNotFlagged) {
 
 TEST(WebConfigKeys, EverySecretKeyIsAlsoAllowed) {
   // A secret key must be one the portal can actually set, or the masking is moot.
-  const char* secrets[] = {"wifi.pwd", "mqtt1.password", "mqtt1.token",
+  const char* secrets[] = {"wifi.pwd", "ro.password", "mqtt1.password", "mqtt1.token",
                            "mqtt6.password", "mqtt6.token"};
   for (const char* k : secrets) {
     EXPECT_TRUE(wcIsSecretKey(k)) << k;
@@ -133,6 +154,7 @@ TEST(WebConfigKeys, MasksEverySecretReadTheCliCanReach) {
     "get prv.key",           // this node's identity — the worst one to leak
     "get wifi.pwd",          // grants the operator's LAN, not just the node
     "get guest.password",
+    "get ro.password",
     "get alert.psk",
     "get bridge.secret",
     "get mqtt1.password", "get mqtt1.token",
