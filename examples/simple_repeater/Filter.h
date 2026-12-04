@@ -7,6 +7,7 @@
 #include <helpers/TxtDataHelpers.h>
 
 #include "AdvertLimiter.h"
+#include "ChannelKey.h"
 #include "FilterStats.h"
 #include "Limiter.h"
 #include "MessageAge.h"
@@ -73,6 +74,11 @@ struct FilterPrefs {
   // load as 0, so existing entries no longer drop the ~1 in 256 other channels
   // that share their hash byte.
   uint8_t channel_hash_only[FILTER_CHANNEL_COUNT] = {};
+  // Per watch_channels slot: 0 = the key is derived from the #name, 16 or 32 =
+  // a private channel whose PSK of that length is kept in channel.secret.
+  uint8_t watch_keylen[FILTER_WATCH_COUNT] = {};
+  AllowRule allow_rules[FILTER_ALLOW_COUNT] = {};   // senders the sender/text rules let through
+  int8_t snr_min = FILTER_SNR_OFF;                  // quarter dB; flood packets heard below are not relayed
 };
 
 class Filter {
@@ -157,9 +163,13 @@ public:
   bool removeSenderRule(const char *name);
   bool addTextRule(const char *text, uint16_t secs, uint8_t prob);
   bool removeTextRule(const char *text);
-  bool addWatch(const char *name);
+  bool addWatch(const char *name, const uint8_t *key = nullptr, int key_len = 0);
   bool removeWatch(const char *name);
   void listWatchNames(char *out_buf, size_t out_size);
+  bool resolveChannel(const char *name, uint8_t *hash) const;
+  bool addAllow(const char *sender, const char *channel);
+  bool removeAllow(const char *sender, const char *channel);
+  void listAllow(char *out_buf, size_t out_size, bool with_counts);
   bool hasContentRules(void) const;
   const uint8_t *watchedSecret(uint8_t channel_hash) const;
   bool validMessageContent(const uint8_t *data, uint8_t len, uint8_t *reason);

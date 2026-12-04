@@ -60,6 +60,8 @@ public:
   virtual void onBootComplete() { /* no op */ }
   virtual uint32_t getIRQGpio() { return -1; } // not supported. Returns DIO1 (SX1262) and DIO0 (SX127x)
   virtual void sleep(uint32_t secs)  { /* no op */ }
+  virtual uint16_t getCpuFreqMHz() { return 0; }              // 0 = no runtime CPU clock control
+  virtual bool setCpuFreqMHz(uint16_t mhz) { return false; }  // 0 = back to the build default
   virtual uint32_t getGpio() { return 0; }
   virtual void setGpio(uint32_t values) {}
   virtual uint8_t getStartupReason() const = 0;

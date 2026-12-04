@@ -92,6 +92,8 @@ static void fillNtpServerList(const MQTTPrefs* prefs, const char* servers[], int
   }
 }
 
+volatile uint32_t MQTTBridge::s_ntp_server_syncs = 0;
+
 const char* MQTTBridge::effectiveNtpPrimary(const MQTTPrefs* obs) {
   if (obs && obs->mqtt_ntp_server[0] != '\0') {
     return obs->mqtt_ntp_server;
@@ -4962,6 +4964,19 @@ void MQTTBridge::requestPublishFilterStats(const char* json, size_t len) {
   _filter_publish_pending.store(true, std::memory_order_release);
 }
 
+char* MQTTBridge::acquireFilterStatsBuffer(size_t* cap) {
+  // The MQTT task only reads the buffer while a snapshot is pending.
+  if (_filter_publish_pending.load(std::memory_order_acquire)) return nullptr;
+  if (cap) *cap = FILTER_JSON_BUFFER_SIZE;
+  return _filter_json_buffer;
+}
+
+void MQTTBridge::commitFilterStats(size_t len) {
+  if (len == 0 || len >= FILTER_JSON_BUFFER_SIZE) return;   // nothing built / did not fit
+  _filter_publish_len = len;
+  _filter_publish_pending.store(true, std::memory_order_release);
+}
+
 bool MQTTBridge::publishFilterStats() {
   if (_filter_publish_len == 0) return false;
   if (!_cached_has_connected_slots) return false;
@@ -4995,6 +5010,19 @@ void MQTTBridge::requestPublishConfig(const char* json, size_t len) {
   }
   memcpy(_config_json_buffer, json, len);
   _config_json_buffer[len] = '\0';
+  _config_publish_len = len;
+  _config_publish_pending.store(true, std::memory_order_release);
+}
+
+char* MQTTBridge::acquireConfigBuffer(size_t* cap) {
+  // The MQTT task only reads the buffer while a snapshot is pending.
+  if (_config_publish_pending.load(std::memory_order_acquire)) return nullptr;
+  if (cap) *cap = CONFIG_JSON_BUFFER_SIZE;
+  return _config_json_buffer;
+}
+
+void MQTTBridge::commitConfig(size_t len) {
+  if (len == 0 || len >= CONFIG_JSON_BUFFER_SIZE) return;   // nothing built / did not fit
   _config_publish_len = len;
   _config_publish_pending.store(true, std::memory_order_release);
 }
@@ -5412,6 +5440,7 @@ bool MQTTBridge::syncTimeWithNTP(bool force, bool primary_only, int attempts_per
 
     bool was_ntp_synced = _ntp_synced;
     _ntp_synced = true;
+    if (ntp_server_used) s_ntp_server_syncs = s_ntp_server_syncs + 1;
     _last_ntp_sync = millis();
     sync_in_progress = false;
 
