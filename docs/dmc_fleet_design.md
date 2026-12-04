@@ -312,3 +312,30 @@ Ed25519 code so they don't depend on it.
 * **Later, separate work in the DMC Toolbox repo:** a Toolbox page using
   browser WebCrypto Ed25519 + Web Serial/BLE to a companion, producing the
   same wire format.
+
+## 14. Implementation notes (as built)
+
+Differences from or additions to the sections above, decided while building:
+
+* **Ack format** carries the node's public-key prefix so the signing tool
+  knows which key to check the tag against:
+  `#<counter> <status> <pk6> <tag8> <reply>`. The tag is
+  HMAC-SHA256(ECDH(node, signer), `"DMCFACK1"` ‖ the line without the tag
+  token), first 4 bytes.
+* **Base64 public keys** are accepted by `fleet key set`: with hex the
+  rotation command (16 + 64 + 6 chars) does not fit the 82-byte budget; with
+  base64 (43 chars) it does.
+* **Clock plausible** = later than 2025-01-01 (a fixed constant rather than the
+  build date, so test builds and old builds behave the same).
+* **Counters are sequential** per key; `tools/dmc_fleet.py` keeps the last one
+  in `<key>.counter`. Time-based counters would push older jobs out of the
+  64-job window and break re-sends.
+* Jobs run with **remote-admin rights** (non-zero sender timestamp), so
+  serial-only commands (`erase`, `prv.key`, log dump, `freq` via serial path)
+  stay out of reach even if a classification slipped.
+* Commands containing `|` are refused (the companion CLI prefix `xx|` would
+  otherwise hide the real command from the classifier).
+* `noclock` has no own counter; `region load` is `never` (it switches the CLI
+  into multi-line mode).
+* Low-battery gate: `MyMesh::fleetAckAllowed()` is the hook; today it only
+  checks the duty-cycle gate.

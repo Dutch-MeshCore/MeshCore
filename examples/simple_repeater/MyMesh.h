@@ -39,6 +39,7 @@
 #include <helpers/RoutingPolicy.h>
 #include "RateLimiter.h"
 #include "Filter.h"
+#include "Fleet.h"
 
 #ifdef WITH_BRIDGE
 extern AbstractBridge* bridge;
@@ -79,7 +80,7 @@ struct NeighbourInfo {
 
 #define PACKET_LOG_FILE  "/packet_log"
 
-class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
+class MyMesh : public mesh::Mesh, public CommonCLICallbacks, public FleetHost {
   FILESYSTEM* _fs;
   uint32_t last_millis;
   uint64_t uptime_millis;
@@ -104,6 +105,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   bool region_load_active;
   unsigned long dirty_contacts_expiry;
   Filter _filter;
+  Fleet _fleet;
   unsigned long next_dc_gate_check;   // duty-cycle region gating: next evaluation time
   uint8_t dc_gate_level;              // current number of outer layers gated (0 = none)
 #if MAX_NEIGHBOURS
@@ -189,6 +191,22 @@ protected:
   void onControlDataRecv(mesh::Packet* packet) override;
 
   void sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, uint8_t path_hash_size);
+
+  // fleet jobs (see Fleet.h)
+  int searchChannelsByHash(const uint8_t* hash, mesh::GroupChannel channels[], int max_matches) override;
+  void onGroupDataRecv(mesh::Packet* packet, uint8_t type, const mesh::GroupChannel& channel, uint8_t* data, size_t len) override;
+  void loadFleet();
+  bool saveFleetFile(const char* filename, ConfigSerializer& obj);
+
+  bool fleetVerify(const uint8_t* pub, const uint8_t* sig, const uint8_t* msg, size_t len) override;
+  void fleetExec(char* cmd, char* reply) override;
+  bool fleetAckAllowed() override;
+  void fleetSendAck(const char* line, const uint8_t* path, uint8_t path_len) override;
+  void fleetAckTag(const uint8_t* signer_pub, const uint8_t* msg, size_t len, uint8_t tag[FLEET_ACK_TAG_LEN]) override;
+  void fleetSha256(uint8_t* out, size_t out_len, const uint8_t* data, size_t len) override;
+  uint32_t fleetRandom(uint32_t max) override;
+  void fleetSavePrefs() override;
+  void fleetSaveReplay() override;
 
 public:
   MyMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh::MillisecondClock& ms, mesh::RNG& rng, mesh::RTCClock& rtc, mesh::MeshTables& tables);

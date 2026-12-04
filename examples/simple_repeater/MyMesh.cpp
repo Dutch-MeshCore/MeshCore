@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <helpers/sensors/LPPDataHelpers.h>
 #include <helpers/UTF8Helpers.h>
+#include <SHA256.h>
 
 /* ------------------------------ Config -------------------------------- */
 
@@ -1105,6 +1106,7 @@ void MyMesh::begin(FILESYSTEM *fs) {
   region_map.load(_fs);
   _filter.setRadio(_radio);   // for the saved-airtime estimate on drops
   _filter.load(_fs);
+  loadFleet();
 
   // establish default-scope
   {
@@ -1349,6 +1351,7 @@ void MyMesh::clearStats() {
   resetStats();
   ((SimpleMeshTables *)getTables())->resetStats();
   _filter.resetStats();
+  _fleet.resetStats();
 }
 
 void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply) {
@@ -1437,6 +1440,8 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
       sendNodeDiscoverReq();
       strcpy(reply, "OK - Discover sent");
     }
+  } else if (memcmp(command, "fleet", 5) == 0 && (command[5] == 0 || command[5] == ' ')) {
+    _fleet.handleCommand(command, reply);
   } else if (memcmp(command, "filter", 6) == 0) {
     _filter.handleCommand(_fs, command, reply);
   } else if (strcmp(command, "get dc.gate.status") == 0) {
@@ -1473,6 +1478,8 @@ void MyMesh::loop() {
     radio_driver.setParams(pending_freq, pending_bw, pending_sf, pending_cr);
     MESH_DEBUG_PRINTLN("Temp radio params");
   }
+
+  _fleet.loop(getRTCClock()->getCurrentTime(), millis());
 
   if (revert_radio_at && millisHasNowPassed(revert_radio_at)) { // revert radio params to orig
     revert_radio_at = 0;                                        // clear timer
@@ -1570,4 +1577,133 @@ bool MyMesh::hasPendingWork() const {
   if (bridge.isRunning()) return true;  // bridge needs WiFi radio, can't sleep
 #endif
   return _mgr->getOutboundTotal() > 0;
+}
+
+// ---------------------------------------------------------------------------
+// Fleet jobs
+
+void MyMesh::loadFleet() {
+  if (_fs->exists(FLEET_PREFS_FILE)) {
+#if defined(RP2040_PLATFORM)
+    File file = _fs->open(FLEET_PREFS_FILE, "r");
+#else
+    File file = _fs->open(FLEET_PREFS_FILE);
+#endif
+    if (file) {
+      _fleet.prefs().loadSerial(file);
+      file.close();
+    }
+  }
+  if (_fs->exists(FLEET_REPLAY_FILE)) {
+#if defined(RP2040_PLATFORM)
+    File file = _fs->open(FLEET_REPLAY_FILE, "r");
+#else
+    File file = _fs->open(FLEET_REPLAY_FILE);
+#endif
+    if (file) {
+      FleetReplayPrefs rp(_fleet.replay());
+      rp.loadSerial(file);
+      file.close();
+    }
+  }
+  _fleet.begin(this, self_id.pub_key);
+}
+
+bool MyMesh::saveFleetFile(const char* filename, ConfigSerializer& obj) {
+#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
+  _fs->remove(filename);
+  File file = _fs->open(filename, FILE_O_WRITE);
+#elif defined(RP2040_PLATFORM)
+  File file = _fs->open(filename, "w");
+#else
+  File file = _fs->open(filename, "w", true);
+#endif
+  if (!file) return false;
+  bool ok = obj.saveSerial(file);
+  file.close();
+  return ok;
+}
+
+void MyMesh::fleetSavePrefs() {
+  saveFleetFile(FLEET_PREFS_FILE, _fleet.prefs());
+}
+
+void MyMesh::fleetSaveReplay() {
+  FleetReplayPrefs rp(_fleet.replay());
+  saveFleetFile(FLEET_REPLAY_FILE, rp);
+}
+
+int MyMesh::searchChannelsByHash(const uint8_t* hash, mesh::GroupChannel channels[], int max_matches) {
+  if (max_matches < 1 || !_fleet.channelMatches(hash[0])) return 0;
+  channels[0].hash[0] = _fleet.channelHash();
+  memcpy(channels[0].secret, _fleet.channelSecret(), PUB_KEY_SIZE);
+  return 1;
+}
+
+void MyMesh::onGroupDataRecv(mesh::Packet* packet, uint8_t type, const mesh::GroupChannel& channel, uint8_t* data, size_t len) {
+  // only fleet jobs: GRP_DATA of our data type on the fleet channel (our own acks are GRP_TXT)
+  if (type != PAYLOAD_TYPE_GRP_DATA || !_fleet.channelMatches(channel.hash[0]) || len < 3) return;
+  uint16_t data_type = (uint16_t)data[0] | ((uint16_t)data[1] << 8);
+  size_t blob_len = data[2];
+  if (data_type != FLEET_DATA_TYPE || 3 + blob_len > len) return;
+  _fleet.onJob(&data[3], blob_len, packet->path, (uint8_t)packet->path_len,
+               getRTCClock()->getCurrentTime(), millis());
+}
+
+bool MyMesh::fleetVerify(const uint8_t* pub, const uint8_t* sig, const uint8_t* msg, size_t len) {
+  mesh::Identity id(pub);
+  return id.verify(sig, msg, (int)len);
+}
+
+void MyMesh::fleetExec(char* cmd, char* reply) {
+  // a non-zero sender timestamp: the command is treated like a remote admin's,
+  // never like the serial console (no erase, prv.key, log dump, ...)
+  uint32_t ts = getRTCClock()->getCurrentTime();
+  handleCommand(ts ? ts : 1, cmd, reply);
+}
+
+bool MyMesh::fleetAckAllowed() {
+  // no acks of our own while the duty-cycle gate holds back traffic.
+  // A low-battery forwarding gate should be checked here too once it exists.
+  return dc_gate_level == 0;
+}
+
+void MyMesh::fleetSendAck(const char* line, const uint8_t* path, uint8_t path_len) {
+  mesh::GroupChannel ch;
+  ch.hash[0] = _fleet.channelHash();
+  memcpy(ch.secret, _fleet.channelSecret(), PUB_KEY_SIZE);
+
+  uint8_t data[5 + 32 + 2 + FLEET_ACK_MAX + 1];
+  uint32_t ts = getRTCClock()->getCurrentTimeUnique();
+  memcpy(data, &ts, 4);
+  data[4] = 0;   // TXT_TYPE_PLAIN, attempt 0
+  int n = snprintf((char*)&data[5], sizeof(data) - 5, "%s: %s", _prefs.node_name, line);
+  if (n < 0) return;
+  size_t len = 5 + std::min((size_t)n, sizeof(data) - 6);
+
+  mesh::Packet* pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, ch, data, len);
+  if (pkt == NULL) return;
+  if ((path_len & 63) == 0) {
+    sendZeroHop(pkt);
+  } else {
+    sendDirect(pkt, path, path_len);
+  }
+}
+
+void MyMesh::fleetAckTag(const uint8_t* signer_pub, const uint8_t* msg, size_t len, uint8_t tag[FLEET_ACK_TAG_LEN]) {
+  uint8_t secret[PUB_KEY_SIZE];
+  self_id.calcSharedSecret(secret, signer_pub);
+  SHA256 sha;
+  sha.resetHMAC(secret, PUB_KEY_SIZE);
+  sha.update(msg, len);
+  sha.finalizeHMAC(secret, PUB_KEY_SIZE, tag, FLEET_ACK_TAG_LEN);
+  memset(secret, 0, sizeof(secret));
+}
+
+void MyMesh::fleetSha256(uint8_t* out, size_t out_len, const uint8_t* data, size_t len) {
+  mesh::Utils::sha256(out, out_len, data, (int)len);
+}
+
+uint32_t MyMesh::fleetRandom(uint32_t max) {
+  return max ? getRNG()->nextInt(0, max) : 0;
 }
