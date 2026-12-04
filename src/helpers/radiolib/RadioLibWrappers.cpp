@@ -133,6 +133,9 @@ void RadioLibWrapper::loop() {
 
 bool RadioLibWrapper::tryStartRxDuty() {
   _rx_duty = false;
+#ifdef DMC_NO_RXPS
+  return false;   // receive duty cycle compiled out (flash-tight builds)
+#endif
   if (_rxps_level == RXPS_LEVEL_OFF) return false;
 
   RxDutyTiming t;
@@ -148,6 +151,9 @@ bool RadioLibWrapper::tryStartRxDuty() {
 }
 
 RxDutyResult RadioLibWrapper::getRxPowerSaveTiming(RxDutyTiming* t) {
+#ifdef DMC_NO_RXPS
+  return RXPS_ERR_PARAMS;
+#endif
   uint8_t sf; float bw; uint32_t transition_us;
   if (_rxps_level == RXPS_LEVEL_OFF || !rxDutyInputs(sf, bw, transition_us)) return RXPS_ERR_PARAMS;
   // the preamble every MeshCore node sends at this SF
@@ -155,6 +161,9 @@ RxDutyResult RadioLibWrapper::getRxPowerSaveTiming(RxDutyTiming* t) {
 }
 
 bool RadioLibWrapper::setRxPowerSave(uint8_t level) {
+#ifdef DMC_NO_RXPS
+  return level == RXPS_LEVEL_OFF;
+#endif
   if (level > RXPS_LEVEL_MAX) return false;
   if (level != RXPS_LEVEL_OFF && !supportsRxPowerSave()) return false;
   _rxps_level = level;
@@ -186,6 +195,9 @@ bool RadioLibWrapper::setRxPowerSave(uint8_t level) {
 // in continuous receive until it is done (recvRaw() re-arms afterwards).
 void RadioLibWrapper::rxpsNoiseFloorBurst() {
   _rxps_cal_due = false;
+#ifdef DMC_NO_RXPS
+  return;
+#endif
   if (_radio->startReceive() != RADIOLIB_ERR_NONE) {
     _rx_duty = false;
     state = STATE_IDLE;   // recvRaw() retries
