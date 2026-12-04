@@ -151,6 +151,15 @@ void CommonCLI::loadPrefsInt(FILESYSTEM* fs, const char* filename) {  // Legacy 
     _prefs->dc_gate_threshold = constrain(_prefs->dc_gate_threshold, 1, 100); // true TX duty cycle %
     _prefs->dc_gate_hysteresis = constrain(_prefs->dc_gate_hysteresis, 0, 50);// percent margin
 
+    // battery gate: a hand-edited or corrupt pair that leaves no hysteresis
+    // band (resume <= cut) or is out of range falls back to the defaults
+    _prefs->bat_gate_enabled = constrain(_prefs->bat_gate_enabled, 0, 1);    // boolean
+    if (_prefs->bat_gate_cut_mv < 2000 || _prefs->bat_gate_resume_mv > 30000
+        || _prefs->bat_gate_resume_mv <= _prefs->bat_gate_cut_mv) {
+      _prefs->bat_gate_cut_mv = 3400;
+      _prefs->bat_gate_resume_mv = 3600;
+    }
+
     file.close();
   }
 }

@@ -227,7 +227,7 @@ uint8_t MyMesh::handleAnonClockReq(const mesh::Identity& sender, uint32_t sender
 #elif WITH_ESPNOW_BRIDGE
     reply_data[8] |= 0x03;  // is bridge, type ESP-NOW
 #endif
-    if (_prefs.disable_fwd) {   // is this repeater currently disabled
+    if (_prefs.disable_fwd || bat_gate.isSuspended()) {   // is this repeater currently not relaying
       reply_data[8] |= 0x80;  // is disabled
     }
     // TODO:  add some kind of moving-window utilisation metric, so can query 'how busy' is this repeater
@@ -600,6 +600,15 @@ bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
       MESH_DEBUG_PRINTLN("allowPacketForward: FLOOD packet loop detected!");
       return false;
     }
+  }
+
+  // battery gate: after the checks that would drop the packet anyway (so the
+  // held-back count only holds packets this repeater would have relayed) and
+  // before the packet filter (so a suspended repeater spends no filter rate
+  // budget and its filter stats stay about traffic it actually handled).
+  // Flood and direct traffic alike: the repeater relays nothing while suspended.
+  if (_prefs.bat_gate_enabled && !bat_gate.allowForward()) {
+    return false;
   }
 
   // additional filtering
@@ -1246,6 +1255,7 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
   recv_pkt_region = NULL;
   next_dc_gate_check = 0;
   dc_gate_level = 0;
+  next_bat_gate_check = 0;
   memset(&_r2_stats, 0, sizeof(_r2_stats));
   _r2_reapply = false;
   _r2_alt_max_pkt_ms = 0;
@@ -1283,6 +1293,10 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
   _prefs.dc_gate_threshold = 35;  // start gating above 35% true TX duty cycle
   _prefs.dc_gate_hysteresis = 10; // recover below 25%
 
+  // battery gate defaults (opt-in, off by default); thresholds suit a 1S Li-ion cell
+  _prefs.bat_gate_enabled = 0;
+  _prefs.bat_gate_cut_mv = BatteryGate::DEFAULT_CUT_MV;
+  _prefs.bat_gate_resume_mv = BatteryGate::DEFAULT_RESUME_MV;
   // mesh clock sync defaults (feature is opt-in, off by default)
   _prefs.clock_mesh = 0;
   _prefs.clock_mesh_quorum = MeshClock::QUORUM_DEFAULT;
@@ -1554,6 +1568,13 @@ void MyMesh::onDefaultRegionChanged(const RegionEntry* r) {
 
 void MyMesh::formatStatsReply(char *reply) {
   StatsFormatHelper::formatCoreStats(reply, board, *_ms, _err_flags, _mgr);
+  if (_prefs.bat_gate_enabled) {   // extra fields only when the gate is on: output unchanged otherwise
+    size_t len = strlen(reply);
+    if (len > 0 && reply[len - 1] == '}') {
+      sprintf(&reply[len - 1], ",\"bat_gate\":\"%s\",\"bat_gate_held\":%u}",
+              bat_gate.isSuspended() ? "suspended" : "forwarding", (uint32_t)bat_gate.blockedCount());
+    }
+  }
 }
 
 void MyMesh::formatRadioStatsReply(char *reply) {
@@ -1586,6 +1607,96 @@ void MyMesh::clearStats() {
   memset(&_r2_stats, 0, sizeof(_r2_stats));
   _r2_sched.resetCounters();
   _fleet.resetStats();
+  bat_gate.clearStats();
+}
+
+// Strict millivolt parse: digits only, no sign, no trailing junk, so a typo is
+// rejected instead of silently becoming 0 (the old `set dc.gate on` trap).
+static bool parseMilliVolts(const char* s, uint16_t& mv) {
+  if (*s < '0' || *s > '9') return false;
+  uint32_t v = 0;
+  for (; *s >= '0' && *s <= '9'; s++) {
+    v = v * 10 + (*s - '0');
+    if (v > 65535) return false;
+  }
+  if (*s != 0) return false;
+  mv = (uint16_t)v;
+  return true;
+}
+
+void MyMesh::formatBatGateStatus(char* reply) {
+  if (!_prefs.bat_gate_enabled) {
+    uint16_t mv = board.getBattMilliVolts();
+    if (mv < BatteryGate::MIN_VALID_MV) {
+      sprintf(reply, "> off, no battery reading, cut %u/resume %u mV",
+              (uint32_t)_prefs.bat_gate_cut_mv, (uint32_t)_prefs.bat_gate_resume_mv);
+    } else {
+      sprintf(reply, "> off, %u mV, cut %u/resume %u mV", (uint32_t)mv,
+              (uint32_t)_prefs.bat_gate_cut_mv, (uint32_t)_prefs.bat_gate_resume_mv);
+    }
+    return;
+  }
+  char mv_text[24];
+  if (bat_gate.hasReading()) {
+    sprintf(mv_text, "%u mV", (uint32_t)bat_gate.lastMilliVolts());
+  } else {
+    strcpy(mv_text, "no battery reading");   // unsupported board: never suspends
+  }
+  sprintf(reply, "> on, %s, %s, cut %u/resume %u mV, for %us, suspended %ux, held %u",
+          bat_gate.isSuspended() ? "suspended" : "forwarding", mv_text,
+          (uint32_t)_prefs.bat_gate_cut_mv, (uint32_t)_prefs.bat_gate_resume_mv,
+          bat_gate.secondsInState(getUptimeSecs()), bat_gate.suspendCount(), bat_gate.blockedCount());
+}
+
+bool MyMesh::handleBatGateCommand(const char* command, char* reply) {
+  if (strcmp(command, "get bat.gate.status") == 0) {
+    formatBatGateStatus(reply);
+  } else if (strcmp(command, "get bat.gate.cut") == 0) {
+    sprintf(reply, "> %u", (uint32_t)_prefs.bat_gate_cut_mv);
+  } else if (strcmp(command, "get bat.gate.resume") == 0) {
+    sprintf(reply, "> %u", (uint32_t)_prefs.bat_gate_resume_mv);
+  } else if (strcmp(command, "get bat.gate") == 0) {
+    sprintf(reply, "> %s", _prefs.bat_gate_enabled ? "on" : "off");
+  } else if (memcmp(command, "set bat.gate.cut ", 17) == 0) {
+    uint16_t mv;
+    if (!parseMilliVolts(&command[17], mv) || !BatteryGate::validThresholds(mv, _prefs.bat_gate_resume_mv)) {
+      sprintf(reply, "ERROR: bat.gate.cut must be %u mV or more and below bat.gate.resume (%u)",
+              (uint32_t)BatteryGate::MIN_CUT_MV, (uint32_t)_prefs.bat_gate_resume_mv);
+    } else {
+      _prefs.bat_gate_cut_mv = mv;
+      savePrefs();
+      strcpy(reply, "OK");
+    }
+  } else if (memcmp(command, "set bat.gate.resume ", 20) == 0) {
+    uint16_t mv;
+    if (!parseMilliVolts(&command[20], mv) || !BatteryGate::validThresholds(_prefs.bat_gate_cut_mv, mv)) {
+      sprintf(reply, "ERROR: bat.gate.resume must be above bat.gate.cut (%u) and at most %u mV",
+              (uint32_t)_prefs.bat_gate_cut_mv, (uint32_t)BatteryGate::MAX_RESUME_MV);
+    } else {
+      _prefs.bat_gate_resume_mv = mv;
+      savePrefs();
+      strcpy(reply, "OK");
+    }
+  } else if (memcmp(command, "set bat.gate ", 13) == 0) {
+    // accept on/off as well as 1/0; anything else is rejected instead of silently disabling
+    const char* v = &command[13];
+    bool on = strcmp(v, "on") == 0 || strcmp(v, "1") == 0;
+    bool off = strcmp(v, "off") == 0 || strcmp(v, "0") == 0;
+    if (on || off) {
+      if (on && !_prefs.bat_gate_enabled) {   // start clean: no stale state, first reading right away
+        bat_gate.reset(getUptimeSecs());
+        next_bat_gate_check = 0;
+      }
+      _prefs.bat_gate_enabled = on ? 1 : 0;
+      savePrefs();
+      strcpy(reply, "OK");
+    } else {
+      strcpy(reply, "ERROR: bat.gate must be on/off (or 1/0)");
+    }
+  } else {
+    return false;
+  }
+  return true;
 }
 
 void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply) {
@@ -1682,6 +1793,8 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     handleMeshClockCommand(&command[10], reply);
   } else if (memcmp(command, "filter", 6) == 0) {
     _filter.handleCommand(_fs, command, reply);
+  } else if (handleBatGateCommand(command, reply)) {
+    // battery gate: set/get bat.gate[.cut|.resume|.status]
   } else if (strcmp(command, "get dc.gate.status") == 0) {
     sprintf(reply, "> duty %d%%, gate level %d/%d", (int)getTxDutyCyclePercent(),
             (int)dc_gate_level, (int)region_map.getMaxGateLevel());
@@ -1914,6 +2027,24 @@ void MyMesh::loop() {
     MESH_DEBUG_PRINTLN("duty gate: disabled, gating lifted");
   }
 
+  // battery gate: read the battery every SAMPLE_INTERVAL_MS while enabled. When
+  // off, no extra readings are taken and the repeater relays as normal.
+  if (_prefs.bat_gate_enabled) {
+    if (millisHasNowPassed(next_bat_gate_check)) {
+      BatteryGate::Change ch = bat_gate.sample(board.getBattMilliVolts(), _prefs.bat_gate_cut_mv,
+                                               _prefs.bat_gate_resume_mv, getUptimeSecs());
+      if (ch == BatteryGate::SUSPENDED) {
+        MESH_DEBUG_PRINTLN("battery gate: %u mV, relaying suspended", (uint32_t)bat_gate.lastMilliVolts());
+      } else if (ch == BatteryGate::RESUMED) {
+        MESH_DEBUG_PRINTLN("battery gate: %u mV, relaying resumed", (uint32_t)bat_gate.lastMilliVolts());
+      }
+      next_bat_gate_check = futureMillis(BatteryGate::SAMPLE_INTERVAL_MS);
+    }
+  } else if (bat_gate.isSuspended()) {   // feature was turned off while suspended: relay again
+    bat_gate.reset(getUptimeSecs());
+    MESH_DEBUG_PRINTLN("battery gate: disabled, relaying resumed");
+  }
+
   // update uptime
   uint32_t now = millis();
   uptime_millis += now - last_millis;
@@ -2013,8 +2144,8 @@ void MyMesh::fleetExec(char* cmd, char* reply) {
 }
 
 bool MyMesh::fleetAckAllowed() {
-  // no acks of our own while the duty-cycle gate holds back traffic.
-  // A low-battery forwarding gate should be checked here too once it exists.
+  // no acks of our own while the duty-cycle gate or the battery gate holds back traffic
+  if (_prefs.bat_gate_enabled && bat_gate.isSuspended()) return false;
   return dc_gate_level == 0;
 }
 

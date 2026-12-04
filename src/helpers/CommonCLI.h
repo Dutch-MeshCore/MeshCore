@@ -82,6 +82,9 @@ public:
   uint8_t dc_gate_enabled = 0;    // duty-cycle region gating: 0 = off (opt-in)
   uint8_t dc_gate_threshold = 35; // true TX duty % (60 s window) above which outer regions start being gated
   uint8_t dc_gate_hysteresis = 10;// recover margin in %: re-enable regions below (threshold - hysteresis)
+  uint8_t bat_gate_enabled = 0;       // battery gate: stop relaying on a low battery, 0 = off (opt-in)
+  uint16_t bat_gate_cut_mv = 3400;    // suspend relaying below this battery voltage
+  uint16_t bat_gate_resume_mv = 3600; // resume relaying at or above this voltage (> cut)
   uint8_t dutycycle_auto = 1;   // derive the duty cycle limit from freq (boolean)
   uint8_t extra_sf[4];
   Radio2Prefs radio2;           // second LoRa preset visited in scheduled windows (repeater, off by default)
@@ -254,6 +257,9 @@ private:
       // budget % that would rarely trip.
       def("dc_gate_duty", _parent->dc_gate_threshold); // true TX duty % to start gating outer regions
       def("dc_gate_hyst", _parent->dc_gate_hysteresis);// recover margin %: re-enable below (thr - hyst)
+      def("bat_gate", _parent->bat_gate_enabled);        // battery gate: 0 = off (opt-in)
+      def("bat_cut", _parent->bat_gate_cut_mv);          // mV: suspend relaying below
+      def("bat_resume", _parent->bat_gate_resume_mv);    // mV: resume relaying at or above
     }
   public:
     RepeatPrefs(NodePrefs* parent) : _parent(parent) { }
