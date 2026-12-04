@@ -2462,11 +2462,39 @@ void MyMesh::publishFilterStatsIfDue(uint32_t now) {
     }
   }
   for (int i = 0; i < FILTER_WATCH_COUNT; i++) {
-    if (p.watch_channels[i].name[0] != '\0') v.watch[nw++] = p.watch_channels[i].name;
+    if (p.watch_channels[i].name[0] == '\0') continue;
+    v.watch_private[nw] = p.watch_keylen[i] != 0;   // the key itself is never published
+    v.watch[nw++] = p.watch_channels[i].name;
   }
   v.sender_count = ns;
   v.text_count = ntx;
   v.watch_count = nw;
+
+  // allow exceptions, minimum SNR
+  v.snr_total = c.snr;
+  v.allow_total = c.allow;
+  v.snr_min_q = p.snr_min;
+  int na = 0;
+  for (int i = 0; i < FILTER_ALLOW_COUNT && na < 8; i++) {
+    const AllowRule& r = p.allow_rules[i];
+    if (r.name[0] == '\0') continue;
+    MQTTFilterStatsView::Allow& a = v.allow[na++];
+    a.pattern = r.name;
+    a.hits = c.allow_slot[i];
+    if (r.any) {
+      a.channel = "any";
+      a.hash = -1;
+    } else {
+      a.hash = r.channel;
+      a.channel = nullptr;   // a channel no longer on the watch list
+      if (r.channel == PUBLIC_CHANNEL_HASH) a.channel = "Public";
+      for (int w = 0; w < FILTER_WATCH_COUNT && a.channel == nullptr; w++) {
+        const FilterChannel& ch = p.watch_channels[w];
+        if (ch.name[0] != '\0' && ch.channel.hash[0] == r.channel) a.channel = ch.name;
+      }
+    }
+  }
+  v.allow_count = na;
 
   // duty-cycle region gating state (lets the observer see which repeaters are
   // shedding inter-region traffic, and how hard, across the mesh)
@@ -2487,6 +2515,55 @@ void MyMesh::publishFilterStatsIfDue(uint32_t now) {
   v.bat_gate_suspends = bat_gate.suspendCount();
   v.bat_gate_held = bat_gate.blockedCount();
 
+  // mesh clock sync
+  v.clock_mesh_enabled = _mesh_clock.isEnabled();
+  v.clock_mesh_state = MeshClock::stateName(_mesh_clock.getState());
+  v.clock_mesh_source = _mesh_clock.getState() == MeshClock::STANDBY
+                          ? MeshClock::sourceName(_mesh_clock.getSource()) : nullptr;
+  v.clock_mesh_sources = (uint8_t)_mesh_clock.getSourceCount();
+  v.clock_mesh_quorum = _mesh_clock.getQuorum();
+  v.clock_mesh_syncs = _mesh_clock.getSyncCount();
+  v.clock_mesh_last_sync = _mesh_clock.getLastSyncTime();
+  int64_t step = _mesh_clock.getLastStep();
+  v.clock_mesh_last_step = step > INT32_MAX ? INT32_MAX : (step < INT32_MIN ? INT32_MIN : (int32_t)step);
+  v.clock_mesh_refused = _mesh_clock.getRefusedCount();
+  v.clock_mesh_rejected = _mesh_clock.getRejectedCount();
+
+  // radio2
+  v.radio2_enabled = _prefs.radio2.enabled != 0;
+  switch (_r2_sched.state()) {
+    case Radio2Scheduler::IDLE: v.radio2_state = "off"; break;
+    case Radio2Scheduler::HOME: v.radio2_state = "home"; break;
+    case Radio2Scheduler::WAIT_SAFE: v.radio2_state = "waiting"; break;
+    default: v.radio2_state = "alt"; break;
+  }
+  v.radio2_queue = (uint8_t)_r2_queue.count();
+  v.radio2_queue_size = (uint8_t)_r2_queue.capacity();
+  for (int i = 0; i < 2; i++) {
+    v.radio2_rx[i] = _r2_stats.rx[i];
+    v.radio2_tx[i] = _r2_stats.tx[i];
+    v.radio2_air_s[i] = (uint32_t)(getPresetAirTime(i) / 1000);
+  }
+  v.radio2_cross_in = _r2_stats.cross_in;
+  v.radio2_cross_out = _r2_stats.cross_out;
+  v.radio2_windows_run = _r2_sched.windows_run;
+  v.radio2_windows_skipped = _r2_sched.windows_skipped;
+  v.radio2_windows_cut = _r2_sched.windows_cut;
+  v.radio2_drop_full = _r2_stats.drop_full;
+  v.radio2_drop_expired = _r2_stats.drop_expired;
+  v.radio2_drop_listen = _r2_stats.drop_listen;
+  v.radio2_drop_pool = _r2_stats.drop_pool;
+
+  // fleet jobs
+  const FleetStats& fs = _fleet.stats();
+  v.fleet_enabled = _fleet.isEnabled();
+  v.fleet_busy = _fleet.isBusy();
+  v.fleet_rx = fs.rx; v.fleet_run = fs.run; v.fleet_failed = fs.failed;
+  v.fleet_bad = fs.bad; v.fleet_untargeted = fs.untargeted; v.fleet_dup = fs.dup; v.fleet_stale = fs.stale;
+  v.fleet_bad_sig = fs.bad_sig; v.fleet_denied = fs.denied; v.fleet_expired = fs.expired;
+  v.fleet_rate_limited = fs.rl_verify + fs.rl_exec; v.fleet_busy_refused = fs.busy;
+  v.fleet_acks = fs.acks; v.fleet_ack_suppressed = fs.ack_suppressed;
+
   char origin[32];
   MQTTBridge::getEffectiveMqttOrigin(_prefs.node_name, _cli.getObserverPrefs(), origin, sizeof(origin));
   char self_pubkey_hex[65];
@@ -2505,10 +2582,13 @@ void MyMesh::publishFilterStatsIfDue(uint32_t now) {
   if (s_boot_id == 0) s_boot_id = (uint16_t)((getRTCClock()->getCurrentTime() & 0xFFFF) | 1);
   v.boot_id = s_boot_id;
 
-  static char json_buf[MQTTBridge::FILTER_JSON_BUFFER_SIZE];  // mesh task only
+  // Serialize straight into the bridge's publish buffer (no second 8 KB copy).
+  size_t cap = 0;
+  char* json_buf = bridge->acquireFilterStatsBuffer(&cap);
+  if (!json_buf) return;   // previous snapshot still in flight
   JsonDocument doc;
-  int len = MQTTMessageBuilder::buildFilterStatsMessage(doc, v, json_buf, sizeof(json_buf));
-  if (len > 0) bridge->requestPublishFilterStats(json_buf, (size_t)len);
+  int len = MQTTMessageBuilder::buildFilterStatsMessage(doc, v, json_buf, cap);
+  bridge->commitFilterStats(len > 0 ? (size_t)len : 0);
 }
 
 // publishConfigIfDue publishes the node's non-sensitive config to the `config`
@@ -2543,6 +2623,7 @@ void MyMesh::publishConfigIfDue(uint32_t now) {
   v.agc_reset_interval = (uint16_t)_prefs.agc_reset_interval * 4;  // stored as secs/4
   v.path_hash_mode = _prefs.path_hash_mode; v.multi_acks = _prefs.multi_acks;
   for (int i = 0; i < 4; i++) v.extra_sf[i] = _prefs.extra_sf[i];
+  v.rxps = _prefs.rx_powersave;
 
   // repeat
   v.disable_fwd = _prefs.disable_fwd; v.flood_max = _prefs.flood_max;
@@ -2556,6 +2637,15 @@ void MyMesh::publishConfigIfDue(uint32_t now) {
   // battery gate (config)
   v.bg_enabled = _prefs.bat_gate_enabled != 0;
   v.bg_cut_mv = _prefs.bat_gate_cut_mv; v.bg_resume_mv = _prefs.bat_gate_resume_mv;
+
+  // mesh clock, radio2, fleet (config)
+  v.clock_mesh = _prefs.clock_mesh != 0; v.clock_mesh_quorum = _prefs.clock_mesh_quorum;
+  v.clock_mesh_window = _prefs.clock_mesh_window; v.clock_mesh_timeout = _prefs.clock_mesh_timeout;
+  const Radio2Prefs& r2 = _prefs.radio2;
+  v.r2_enabled = r2.enabled != 0; v.r2_freq = r2.freq; v.r2_bw = r2.bw; v.r2_sf = r2.sf; v.r2_cr = r2.cr;
+  v.r2_period_s = r2.period_s; v.r2_window_ms = r2.window_ms; v.r2_wait_ms = r2.wait_ms; v.r2_ttl_s = r2.ttl_s;
+  v.r2_tx = r2.tx; v.r2_cross = r2.cross; v.r2_dir = r2.dir;
+  v.fleet_enabled = _fleet.isEnabled();
 
   // region scopes tree (from the RegionMap; pointers stay valid for this call)
   const RegionEntry& wc = region_map.getWildcard();
@@ -2595,6 +2685,7 @@ void MyMesh::publishConfigIfDue(uint32_t now) {
 
   // power / room
   v.powersaving = _prefs.powersaving_enabled; v.adc_multiplier = _prefs.adc_multiplier;
+  v.cpu_freq = _prefs.cpu_freq_mhz; v.cpu_mhz = board.getCpuFreqMHz();
   v.allow_read_only = _prefs.allow_read_only;
 
   // mqtt publishing (broker host/port/creds excluded)
@@ -2640,10 +2731,13 @@ void MyMesh::publishConfigIfDue(uint32_t now) {
   if (s_cfg_boot_id == 0) s_cfg_boot_id = (uint16_t)((getRTCClock()->getCurrentTime() & 0xFFFF) | 1);
   v.boot_id = s_cfg_boot_id;
 
-  static char json_buf[MQTTBridge::CONFIG_JSON_BUFFER_SIZE];  // mesh task only
+  // Serialize straight into the bridge's publish buffer (no second copy).
+  size_t cap = 0;
+  char* json_buf = bridge->acquireConfigBuffer(&cap);
+  if (!json_buf) return;   // previous snapshot still in flight
   JsonDocument doc;
-  int len = MQTTMessageBuilder::buildConfigMessage(doc, v, json_buf, sizeof(json_buf));
-  if (len > 0) bridge->requestPublishConfig(json_buf, (size_t)len);
+  int len = MQTTMessageBuilder::buildConfigMessage(doc, v, json_buf, cap);
+  bridge->commitConfig(len > 0 ? (size_t)len : 0);
 }
 #endif
 

@@ -1948,7 +1948,7 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 
 **Default:** `off`
 
-**Description:** Publishes the node's non-sensitive configuration as one JSON message on the `config` topic: identity and advert intervals, the radio block, repeat limits, region-gate state, battery-gate settings, and the region/scope table. No credentials, keys, or WiFi settings are included; `owner_key` is a public key. Opt-in, so a node publishes nothing until this is enabled. Stored in `/mqtt.json`.
+**Description:** Publishes the node's non-sensitive configuration as one JSON message on the `config` topic: identity and advert intervals, the radio block, repeat limits, region-gate state, battery-gate settings, `radio.rxps`, `power.cpu_freq`/`cpu_mhz`, the `clock_mesh` and `radio2` settings, `fleet.enabled`, and the region/scope table. No credentials, keys, or WiFi settings are included; `owner_key` is a public key. Opt-in, so a node publishes nothing until this is enabled. Stored in `/mqtt.json`.
 
 ---
 

@@ -95,16 +95,19 @@ public:
   // Max NTP servers in a try-list: 1 custom primary + the built-in fallbacks.
   static const int kMaxNtpServers = 6;
 
-  // Filter-stats JSON buffer size, shared with the mesh task that builds it.
-  // 4096: a busy repeater with every filter feature in use (all types dropping,
-  // 4 channels, 8 top sources, 8 path prefixes, 8 sender + 8 text rules, 4
-  // watched channels) serializes to ~3.4 KB; the bound is asserted by
-  // test_mqtt_filter_stats_json.
-  static const size_t FILTER_JSON_BUFFER_SIZE = 4096;
+  // Filter-stats JSON buffer size. The mesh task serializes straight into it
+  // (acquireFilterStatsBuffer), so there is one copy only. 8192: the worst case
+  // (every counter saturated, 16 blocked channels and 4 watch channels with
+  // 31-char names, 8 sender/text/allow rules at full length, 8 path prefixes,
+  // plus the battery gate, mesh clock, radio2 and fleet blocks) is ~7.5 KB; the
+  // bound is asserted by test_mqtt_filter_stats_json.
+  static const size_t FILTER_JSON_BUFFER_SIZE = 8192;
 
-  // Node-config JSON buffer size: larger than filter-stats because the grouped
-  // config payload carries many fields.
-  static const size_t CONFIG_JSON_BUFFER_SIZE = 4096;
+  // Node-config JSON buffer size, filled in place like the filter-stats one.
+  // 6144: the worst case (owner_info of 119 characters that all need escaping,
+  // 16 region scopes with parents, 6 slot topics of 95 characters, every number
+  // at its widest) is ~4.8 KB.
+  static const size_t CONFIG_JSON_BUFFER_SIZE = 6144;
 
 private:
   static const size_t AUTH_TOKEN_SIZE = 768;
@@ -732,9 +735,10 @@ private:
   LifecycleOps _lifecycle_ops;
   MQTTLifecycle::Coordinator _lifecycle;
 
-  // Filter-stats publishing. The JSON is small, so a fixed static buffer (no
-  // PSRAM) is handed from the mesh task via requestPublishFilterStats() and
-  // drained on the MQTT task, mirroring the neighbors handoff.
+  // Filter-stats publishing. A fixed buffer (no PSRAM) is filled by the mesh
+  // task via acquireFilterStatsBuffer()/commitFilterStats() (or copied in by
+  // requestPublishFilterStats()) and drained on the MQTT task, mirroring the
+  // neighbors handoff. The MQTT task reads it only while the pending flag is set.
   char _filter_json_buffer[FILTER_JSON_BUFFER_SIZE] = {};
   size_t _filter_publish_len = 0;
   std::atomic<bool> _filter_publish_pending{false};
@@ -855,10 +859,18 @@ public:
   // Filter-stats analog of requestPublishNeighbors: the mesh task hands over the
   // built JSON, the MQTT task publishes it to every slot's filter topic.
   void requestPublishFilterStats(const char* json, size_t len);
+  // Zero-copy form for the mesh task: serialize into the returned buffer (size
+  // *cap), then commitFilterStats(len). nullptr while the previous snapshot is
+  // still in flight; commit with len 0 when nothing was built.
+  char* acquireFilterStatsBuffer(size_t* cap);
+  void commitFilterStats(size_t len);
 
   // Config-topic analog of requestPublishFilterStats: the mesh task hands over
   // the built node-config JSON, the MQTT task publishes it to every slot.
   void requestPublishConfig(const char* json, size_t len);
+  // Zero-copy form, same contract as acquireFilterStatsBuffer/commitFilterStats.
+  char* acquireConfigBuffer(size_t* cap);
+  void commitConfig(size_t len);
 
   int getConnectedBrokers() const;
   int getQueueSize() const;

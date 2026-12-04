@@ -9,7 +9,7 @@
 // and dependent on ArduinoJson alone, so the payload contract and its size are
 // unit-tested on `native` (test_mqtt_filter_stats_json). The caller serializes
 // `root` into the bridge's FILTER_JSON_BUFFER_SIZE buffer; a message that does
-// not fit is dropped whole, which is why the heavy-payload test exists.
+// not fit is dropped whole, which is why the worst-case payload test exists.
 namespace MQTTFilterStatsJson {
 
   inline void addRules(JsonArray arr, const MQTTFilterStatsView::Rule* rules, int count) {
@@ -48,6 +48,8 @@ namespace MQTTFilterStatsJson {
     totals["sender"] = v.sender_total;
     totals["text"] = v.text_total;
     totals["age"] = v.age_total;
+    totals["snr"] = v.snr_total;
+    totals["allow"] = v.allow_total;
     root["air_ms"] = v.air_ms;
 
     char key[4];  // two-digit type id, mutable so ArduinoJson copies it
@@ -136,7 +138,38 @@ namespace MQTTFilterStatsJson {
     if (v.watch_count > 0) {
       JsonArray watch = root["watch"].to<JsonArray>();
       for (int i = 0; i < v.watch_count; i++) watch.add(v.watch[i]);   // persists in prefs
+      // Private watch channels (a stored key) by name; the key itself is never published.
+      bool any_private = false;
+      for (int i = 0; i < v.watch_count; i++) any_private |= v.watch_private[i];
+      if (any_private) {
+        JsonArray priv = root["watch_private"].to<JsonArray>();
+        for (int i = 0; i < v.watch_count; i++) {
+          if (v.watch_private[i]) priv.add(v.watch[i]);
+        }
+      }
     }
+
+    // Allow exceptions with how often each let a message past the rules; omitted when none.
+    if (v.allow_count > 0) {
+      JsonArray allow = root["allow"].to<JsonArray>();
+      char hh[3];
+      for (int i = 0; i < v.allow_count; i++) {
+        JsonObject e = allow.add<JsonObject>();
+        e["pattern"] = v.allow[i].pattern;    // persists in filter prefs
+        if (v.allow[i].channel) e["channel"] = v.allow[i].channel;
+        else e["channel"] = nullptr;          // channel no longer on the watch list
+        if (v.allow[i].hash >= 0) {
+          snprintf(hh, sizeof(hh), "%02x", (unsigned)v.allow[i].hash);
+          e["hash"] = hh;
+        }
+        e["hits"] = v.allow[i].hits;
+      }
+    }
+
+    // Minimum SNR for relaying flood packets; min_db null = off (drops: totals.snr).
+    JsonObject snr = root["snr"].to<JsonObject>();
+    if (v.snr_min_q == -128) snr["min_db"] = nullptr;
+    else snr["min_db"] = v.snr_min_q / 4.0f;
 
     JsonObject cfg = root["config"].to<JsonObject>();
     for (int i = 0; i < MQTTFilterStatsView::TYPE_COUNT; i++) {
@@ -169,5 +202,64 @@ namespace MQTTFilterStatsJson {
     bg["secs_in_state"] = v.bat_gate_secs;
     bg["suspends"] = v.bat_gate_suspends;
     bg["held"] = v.bat_gate_held;             // packets not relayed while suspended
+
+    // Mesh clock sync: whether this repeater took its time from the mesh.
+    JsonObject cm = root["clock_mesh"].to<JsonObject>();
+    cm["enabled"] = v.clock_mesh_enabled;
+    cm["state"] = v.clock_mesh_state;         // static string
+    if (v.clock_mesh_source) cm["source"] = v.clock_mesh_source;   // standby only
+    cm["sources"] = v.clock_mesh_sources;
+    cm["quorum"] = v.clock_mesh_quorum;
+    cm["syncs"] = v.clock_mesh_syncs;
+    if (v.clock_mesh_last_sync) cm["last_sync"] = v.clock_mesh_last_sync;
+    else cm["last_sync"] = nullptr;           // never synced from the mesh
+    cm["last_step_s"] = v.clock_mesh_last_step;
+    cm["refused"] = v.clock_mesh_refused;
+    cm["rejected"] = v.clock_mesh_rejected;
+
+    // radio2: second LoRa preset, schedule state and per-preset traffic.
+    JsonObject r2 = root["radio2"].to<JsonObject>();
+    r2["enabled"] = v.radio2_enabled;
+    r2["state"] = v.radio2_state;             // static string
+    r2["queue"] = v.radio2_queue;
+    r2["queue_size"] = v.radio2_queue_size;
+    JsonArray r2rx = r2["rx"].to<JsonArray>();
+    JsonArray r2tx = r2["tx"].to<JsonArray>();
+    JsonArray r2air = r2["air_s"].to<JsonArray>();
+    for (int i = 0; i < 2; i++) {             // [home, alt]
+      r2rx.add(v.radio2_rx[i]);
+      r2tx.add(v.radio2_tx[i]);
+      r2air.add(v.radio2_air_s[i]);
+    }
+    r2["cross_in"] = v.radio2_cross_in;
+    r2["cross_out"] = v.radio2_cross_out;
+    JsonObject r2w = r2["windows"].to<JsonObject>();
+    r2w["run"] = v.radio2_windows_run;
+    r2w["skipped"] = v.radio2_windows_skipped;
+    r2w["cut"] = v.radio2_windows_cut;
+    JsonObject r2d = r2["drops"].to<JsonObject>();
+    r2d["full"] = v.radio2_drop_full;
+    r2d["expired"] = v.radio2_drop_expired;
+    r2d["listen"] = v.radio2_drop_listen;
+    r2d["pool"] = v.radio2_drop_pool;
+
+    // Fleet jobs: signed CLI scripts received over the fleet channel.
+    JsonObject fl = root["fleet"].to<JsonObject>();
+    fl["enabled"] = v.fleet_enabled;
+    fl["busy"] = v.fleet_busy;
+    fl["rx"] = v.fleet_rx;
+    fl["run"] = v.fleet_run;
+    fl["failed"] = v.fleet_failed;
+    fl["bad"] = v.fleet_bad;
+    fl["untargeted"] = v.fleet_untargeted;
+    fl["dup"] = v.fleet_dup;
+    fl["stale"] = v.fleet_stale;
+    fl["bad_sig"] = v.fleet_bad_sig;
+    fl["denied"] = v.fleet_denied;
+    fl["expired"] = v.fleet_expired;
+    fl["rate_limited"] = v.fleet_rate_limited;
+    fl["busy_refused"] = v.fleet_busy_refused;
+    fl["acks"] = v.fleet_acks;
+    fl["ack_suppressed"] = v.fleet_ack_suppressed;
   }
 }

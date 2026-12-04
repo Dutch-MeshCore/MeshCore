@@ -28,6 +28,8 @@ struct MQTTFilterStatsView {
   uint32_t sender_total = 0;             // drops by sender rules
   uint32_t text_total = 0;               // drops by text rules
   uint32_t age_total = 0;                // group texts dropped by the message age limit
+  uint32_t snr_total = 0;                // flood packets heard below the minimum SNR
+  uint32_t allow_total = 0;              // group texts an allow exception kept from the rules
   uint32_t hash_size[4] = {};            // drops by path-hash size 1B..4B
   uint32_t malformed_reason[4] = {};     // short/time/empty/utf8
 
@@ -72,7 +74,18 @@ struct MQTTFilterStatsView {
 
   // channels the rules may read besides Public
   const char* watch[4] = {};
+  bool watch_private[4] = {};            // per watch[] entry: a stored channel key (the key is never published)
   int watch_count = 0;
+
+  // allow exceptions: senders the sender/text rules let through
+  // (channel: "any", "Public", a watched channel's name, or nullptr when unknown;
+  //  hash: the channel hash byte, -1 for "any")
+  struct Allow { const char* pattern; const char* channel; int16_t hash; uint32_t hits; };
+  Allow allow[8] = {};
+  int allow_count = 0;
+
+  // minimum SNR for relaying flood packets, quarter dB; -128 = off
+  int8_t snr_min_q = -128;
 
   // --- duty-cycle region gating (transient runtime state; see RegionMap::applyDutyGate) ---
   bool    dc_gate_enabled = false;   // feature opt-in flag
@@ -92,4 +105,38 @@ struct MQTTFilterStatsView {
   uint32_t bat_gate_secs = 0;             // seconds in the current state
   uint32_t bat_gate_suspends = 0;         // times relaying was suspended
   uint32_t bat_gate_held = 0;             // packets not relayed while suspended
+
+  // --- mesh clock sync (`clock mesh`) ---
+  bool     clock_mesh_enabled = false;
+  const char* clock_mesh_state = "off";   // off | waiting | synced | standby
+  const char* clock_mesh_source = nullptr; // standby: who owns the clock (nullptr otherwise)
+  uint8_t  clock_mesh_sources = 0;        // distinct origins in the current batch
+  uint8_t  clock_mesh_quorum = 0;
+  uint32_t clock_mesh_syncs = 0;          // times the mesh set the clock
+  uint32_t clock_mesh_last_sync = 0;      // RTC time right after the last sync, 0 = never
+  int32_t  clock_mesh_last_step = 0;      // seconds, clamped to int32
+  uint32_t clock_mesh_refused = 0;        // re-syncs refused as too large a step
+  uint32_t clock_mesh_rejected = 0;       // implausible samples ignored
+
+  // --- radio2 (second LoRa preset) ---
+  bool     radio2_enabled = false;
+  const char* radio2_state = "off";       // off | home | waiting | alt
+  uint8_t  radio2_queue = 0;
+  uint8_t  radio2_queue_size = 0;
+  uint32_t radio2_rx[2] = {};             // per preset: home, alt
+  uint32_t radio2_tx[2] = {};
+  uint32_t radio2_air_s[2] = {};          // TX airtime seconds per preset
+  uint32_t radio2_cross_in = 0;           // alt -> home
+  uint32_t radio2_cross_out = 0;          // home -> alt
+  uint32_t radio2_windows_run = 0, radio2_windows_skipped = 0, radio2_windows_cut = 0;
+  uint32_t radio2_drop_full = 0, radio2_drop_expired = 0, radio2_drop_listen = 0, radio2_drop_pool = 0;
+
+  // --- fleet jobs ---
+  bool     fleet_enabled = false;
+  bool     fleet_busy = false;            // a job is running or scheduled
+  uint32_t fleet_rx = 0, fleet_run = 0, fleet_failed = 0;
+  uint32_t fleet_bad = 0, fleet_untargeted = 0, fleet_dup = 0, fleet_stale = 0;
+  uint32_t fleet_bad_sig = 0, fleet_denied = 0, fleet_expired = 0;
+  uint32_t fleet_rate_limited = 0, fleet_busy_refused = 0;
+  uint32_t fleet_acks = 0, fleet_ack_suppressed = 0;
 };

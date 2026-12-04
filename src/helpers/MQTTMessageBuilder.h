@@ -52,6 +52,7 @@ struct MQTTNodeConfigView {
   float airtime_factor = 0; float rx_delay = 0; float tx_delay_factor = 0; float direct_tx_delay_factor = 0;
   uint16_t agc_reset_interval = 0; uint8_t path_hash_mode = 0; uint8_t multi_acks = 0;
   uint8_t extra_sf[4] = {};
+  uint8_t rxps = 0;                   // radio.rxps receive duty-cycle level, 0 = off
 
   // repeat
   uint8_t disable_fwd = 0; uint8_t flood_max = 0; uint8_t flood_max_unscoped = 0;
@@ -62,6 +63,18 @@ struct MQTTNodeConfigView {
 
   // battery gate (config only; live state rides the filter topic)
   bool bg_enabled = false; uint16_t bg_cut_mv = 0; uint16_t bg_resume_mv = 0;
+
+  // mesh clock sync (config only; live state rides the filter topic)
+  bool clock_mesh = false; uint8_t clock_mesh_quorum = 0;
+  uint16_t clock_mesh_window = 0; uint16_t clock_mesh_timeout = 0;
+
+  // radio2 second preset (config only; live state rides the filter topic)
+  bool r2_enabled = false; float r2_freq = 0; float r2_bw = 0; uint8_t r2_sf = 0; uint8_t r2_cr = 0;
+  uint16_t r2_period_s = 0; uint16_t r2_window_ms = 0; uint16_t r2_wait_ms = 0; uint16_t r2_ttl_s = 0;
+  uint8_t r2_tx = 0; uint8_t r2_cross = 0; uint8_t r2_dir = 0;
+
+  // fleet jobs (keys and channel secret excluded)
+  bool fleet_enabled = false;
 
   // region scopes tree
   const char* region_home = nullptr;
@@ -81,6 +94,8 @@ struct MQTTNodeConfigView {
 
   // power / room
   uint8_t powersaving = 0; float adc_multiplier = 0; uint8_t allow_read_only = 0;
+  uint16_t cpu_freq = 0;              // configured cpu.freq, 0 = build default
+  uint16_t cpu_mhz = 0;               // clock the CPU runs at now, 0 = not reported by this board
 
   // mqtt publishing (broker host/port/creds excluded)
   uint8_t mqtt_status = 0, mqtt_packets = 0, mqtt_raw = 0, mqtt_tx = 0, mqtt_rx = 0;

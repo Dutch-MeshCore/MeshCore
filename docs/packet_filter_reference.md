@@ -1025,15 +1025,17 @@ counter set plus the per-type configuration is sent uncut.
 
 The message carries: an identity envelope (`origin`, `origin_id`, `timestamp`,
 `uptime_secs`, `boot_id`, `enabled`, `dryrun`); `totals` per reason (`hops`,
-`rate`, `channel`, `hash`, `malformed`, `advert`, `path`, `sender`, `text`, `age`); `air_ms`, the
+`rate`, `channel`, `hash`, `malformed`, `advert`, `path`, `sender`, `text`, `age`, `snr`, `allow`); `air_ms`, the
 estimated time-on-air the drops saved; per-type `hops` and `rate` drops
 (non-zero types only); the `hash` size split and top blocked types;
 `malformed` reasons; per-channel `channels`; the worst `top_sources`; the
 `advert` window state; the `age` limit state; the blocked `paths` with their drops; the `senders` and
-`texts` rules with their drops and passes, and the `watch` list; a `config`
+`texts` rules with their drops and passes, the `watch` list (and
+`watch_private`), the `allow` exceptions and the `snr` minimum; a `config`
 block with each type's `limit`/`secs`/`soft`/`hops_max`; a `region_gate`
-block with the live duty-cycle region-gating state; and a `battery_gate` block
-with the live battery-gate state.
+block with the live duty-cycle region-gating state; a `battery_gate` block
+with the live battery-gate state; and `clock_mesh`, `radio2` and `fleet`
+blocks with the state of those repeater features.
 
 ### dryrun, advert, age, paths, air_ms
 
@@ -1057,6 +1059,9 @@ with the live battery-gate state.
 | `totals.sender` / `totals.text` | Drops by the [sender and text rules](#sender-and-text-rules). |
 | `senders[]` / `texts[]` | One entry per rule, in evaluation order: `pattern`, `secs` (0 = block), `prob`, `drops`, and `pass` (throttle passes within budget). Omitted when no rule is set. |
 | `watch[]` | Channel names the rules may read besides Public. Omitted when empty. |
+| `watch_private[]` | The names from `watch[]` that are [private channels](#private-channels) (a stored key). The key itself is never published. Omitted when there are none. |
+| `totals.allow` / `allow[]` | Group texts an [allow exception](#allow-exceptions) kept from the sender/text rules, in total and per exception: `pattern`, `channel` (`any`, `Public`, a watched channel's name, or `null` when the channel is no longer on the watch list), `hash` (the channel hash byte, absent for `any`) and `hits`. `allow[]` is omitted when none is set. |
+| `totals.snr` / `snr.min_db` | Flood packets not relayed because they were heard below the [minimum SNR](#minimum-snr), and the configured minimum in dB (`null` = off). |
 | `totals.age` | Group texts dropped by the [message age limit](#message-age-limit). |
 | `age.max_mins` | The configured limit in minutes, `0` = off. |
 | `age.clock_set` | `false` while the repeater's clock is not set; the limit is then inactive and drops nothing. |
@@ -1127,6 +1132,48 @@ The current state of the [battery gate](cli_commands.md#battery-gate-repeater-on
 | `secs_in_state` | Seconds since the last change of `state` (or since the gate was switched on). |
 | `suspends` | Times relaying was suspended. Cumulative; reset by `clear stats` and on reboot. |
 | `held` | Packets not relayed while suspended. Cumulative, saturating; reset by `clear stats` and on reboot. |
+
+### clock_mesh, radio2, fleet
+
+State of [mesh clock sync](cli_commands.md) (`clock mesh`), the second LoRa
+preset (`radio2 status` / `radio2 stats`) and [fleet jobs](fleet_reference.md)
+(`fleet stats`). Always present; read `enabled` first.
+
+```json
+"clock_mesh": { "enabled": true, "state": "standby", "source": "NTP", "sources": 0, "quorum": 5,
+                "syncs": 0, "last_sync": null, "last_step_s": 0, "refused": 0, "rejected": 2 },
+"radio2": { "enabled": true, "state": "home", "queue": 1, "queue_size": 8,
+            "rx": [1520, 37], "tx": [880, 12], "air_s": [410, 9], "cross_in": 30, "cross_out": 11,
+            "windows": { "run": 140, "skipped": 3, "cut": 0 },
+            "drops": { "full": 0, "expired": 1, "listen": 0, "pool": 0 } },
+"fleet": { "enabled": true, "busy": false, "rx": 6, "run": 4, "failed": 0, "bad": 0, "untargeted": 1,
+           "dup": 1, "stale": 0, "bad_sig": 0, "denied": 0, "expired": 0, "rate_limited": 0,
+           "busy_refused": 0, "acks": 4, "ack_suppressed": 0 }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `clock_mesh.state` | `off`, `waiting` (collecting adverts for the first sync), `synced` (the mesh set the clock) or `standby` (someone else owns the clock). |
+| `clock_mesh.source` | In `standby` only: `clock already set`, `set by admin`, `GPS`, `NTP` (an NTP server answered; on observers this is the usual state) or `set elsewhere`. |
+| `clock_mesh.sources` / `quorum` | Distinct origins in the current batch, and how many must agree. |
+| `clock_mesh.syncs` / `last_sync` / `last_step_s` | Times the mesh set the clock, the RTC time right after the last one (`null` = never) and the step it made in seconds. |
+| `clock_mesh.refused` / `rejected` | Re-syncs refused as too large a step; samples ignored as implausible. |
+| `radio2.state` | `off`, `home`, `waiting` (for home to go quiet before a window) or `alt` (on the second preset). |
+| `radio2.queue` / `queue_size` | Packets waiting for the alt preset, and the queue capacity. |
+| `radio2.rx` / `tx` / `air_s` | Per preset, `[home, alt]`: packets received and sent, and TX airtime in seconds. |
+| `radio2.cross_in` / `cross_out` | Packets carried alt → home and home → alt. |
+| `radio2.windows` / `drops` | Alt windows run, skipped and cut short; packets for alt dropped because the queue was full, they expired, alt is listen-only, or the packet pool was empty. |
+| `fleet.enabled` / `busy` | Fleet jobs switched on (with a channel set); a job running or scheduled. |
+| `fleet.*` counters | Same as `fleet stats`: jobs received, run, failed; refused as malformed, not for this node, duplicate, stale, bad signature, denied, expired, rate-limited (`rate_limited` = verify + exec limits), or busy (`busy_refused`); acks sent and suppressed (duty-cycle or battery gate). |
+
+All counters are cumulative and reset by `clear stats` and on reboot.
+
+The `config` topic carries the matching settings: `radio.rxps`,
+`power.cpu_freq` (configured, `0` = build default) and `power.cpu_mhz` (the
+clock now), `clock_mesh` (`enabled`, `quorum`, `window`, `timeout`), `radio2`
+(`enabled`, `freq`, `bw`, `sf`, `cr`, `period_s`, `window_ms`, `wait_ms`,
+`ttl_s`, `tx`, `cross`, `dir`) and `fleet.enabled`. Fleet keys and the fleet
+channel secret are never published.
 
 ## Interval
 
