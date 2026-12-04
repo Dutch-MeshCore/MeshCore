@@ -2540,9 +2540,9 @@ void MyMesh::publishFilterStatsIfDue(uint32_t now) {
   // radio2
   v.radio2_enabled = _prefs.radio2.enabled != 0;
   switch (_r2_sched.state()) {
-    case Radio2Scheduler::IDLE: v.radio2_state = "off"; break;
-    case Radio2Scheduler::HOME: v.radio2_state = "home"; break;
-    case Radio2Scheduler::WAIT_SAFE: v.radio2_state = "waiting"; break;
+    case Radio2Scheduler::R2_IDLE: v.radio2_state = "off"; break;
+    case Radio2Scheduler::R2_HOME: v.radio2_state = "home"; break;
+    case Radio2Scheduler::R2_WAIT_SAFE: v.radio2_state = "waiting"; break;
     default: v.radio2_state = "alt"; break;
   }
   v.radio2_queue = (uint8_t)_r2_queue.count();
