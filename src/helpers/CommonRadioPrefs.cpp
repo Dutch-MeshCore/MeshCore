@@ -3,6 +3,7 @@
 #include "Utils.h"
 #include "target.h"
 #include "DutyCycleLimits.h"
+#include "radiolib/RxDutyCycle.h"
 #include <ctype.h>
 
 namespace {
@@ -16,6 +17,23 @@ bool looksLikeANumber(const char* s) {
   while (isspace((unsigned char)*s)) s++;
   if (*s == '+' || *s == '-') s++;
   return isdigit((unsigned char)*s) || *s == '.';
+}
+
+// "<level>, listen 41.5% (rx 46 ms, sleep 65 ms)" for the live radio settings
+void formatRxPowerSave(char* dest, uint8_t level) {
+  if (level == RXPS_LEVEL_OFF) {
+    strcpy(dest, "off");
+    return;
+  }
+  RxDutyTiming t;
+  RxDutyResult r = radio_driver.getRxPowerSaveTiming(&t);
+  if (r == RXPS_OK) {
+    sprintf(dest, "%d, listen %d.%d%% (rx %u ms, sleep %u ms)", (int)level,
+            (int)(t.listen_permille / 10), (int)(t.listen_permille % 10),
+            (unsigned)((t.rx_us + 500) / 1000), (unsigned)((t.sleep_us + 500) / 1000));
+  } else {
+    sprintf(dest, "%d, inactive: preamble too short at these radio settings", (int)level);
+  }
 }
 
 }  // namespace
@@ -159,6 +177,30 @@ bool CommonRadioPrefs::handleCommand(const char* command, uint32_t sender_timest
       strcpy(reply, "OK");
     } else {
       strcpy(reply, "Error: unsupported");
+    }
+    return true;
+  }
+
+  if (strcmp(command, "get radio.rxps") == 0) {
+    if (!hasRxPowerSave() || !radio_driver.supportsRxPowerSave()) {
+      strcpy(reply, "> unsupported");
+    } else {
+      strcpy(reply, "> ");
+      formatRxPowerSave(&reply[2], getRxPowerSave());
+    }
+    return true;
+  }
+  if (memcmp(command, "set radio.rxps ", 15) == 0) {
+    uint8_t level;
+    if (!parseRxDutyLevel(&command[15], &level)) {
+      strcpy(reply, "Error, must be off or 1-3");
+    } else if (level != RXPS_LEVEL_OFF && (!hasRxPowerSave() || !radio_driver.supportsRxPowerSave())) {
+      strcpy(reply, "Error: unsupported");
+    } else {
+      setRxPowerSave(level);
+      radio_driver.setRxPowerSave(level);
+      strcpy(reply, "OK - ");
+      formatRxPowerSave(&reply[5], level);
     }
     return true;
   }

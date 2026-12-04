@@ -2,6 +2,7 @@
 
 #include <Mesh.h>
 #include <RadioLib.h>
+#include "RxDutyCycle.h"
 
 #ifdef USE_CC310_HW_CRYPTO
 #include <Adafruit_nRFCrypto.h>
@@ -22,8 +23,23 @@ protected:
   int32_t _floor_sample_sum;
   uint8_t _preamble_sf;
 
+  // rx power save (receive duty cycle); level 0 = off, behaviour unchanged
+  uint8_t _rxps_level;
+  bool _rx_duty;          // the current receive was started duty-cycled
+  bool _rxps_rearm;       // left duty cycle for a noise floor burst, go back when idle
+  bool _rxps_cal_due;
+  bool _rxps_cached;      // last packet's RSSI/SNR were read before re-arming
+  uint32_t _rxps_next_cal;
+  float _rxps_rssi, _rxps_snr;
+
   void idle();
   void startRecv();
+  bool tryStartRxDuty();
+  void rxpsNoiseFloorBurst();
+  // radio-specific hooks for rx power save; defaults = unsupported
+  virtual bool rxDutyInputs(uint8_t& sf, float& bw_khz, uint32_t& transition_us) { return false; }
+  virtual int16_t startRxDutyCycle(uint32_t rx_us, uint32_t sleep_us) { return RADIOLIB_ERR_UNSUPPORTED; }
+  virtual bool radioIsInRx() { return false; }
   float packetScoreInt(float snr, int sf, int packet_len);
   virtual bool isReceivingPacket() =0;
   virtual bool lastRxHadCRC() { return true; }
@@ -31,7 +47,9 @@ protected:
 
 public:
   RadioLibWrapper(PhysicalLayer& radio, mesh::MainBoard& board)
-    : _radio(&radio), _board(&board), _preamble_sf(0) {
+    : _radio(&radio), _board(&board), _preamble_sf(0),
+      _rxps_level(0), _rx_duty(false), _rxps_rearm(false), _rxps_cal_due(false), _rxps_cached(false),
+      _rxps_next_cal(0), _rxps_rssi(0), _rxps_snr(0) {
     n_recv = n_sent = n_recv_errors = 0;
   }
 
@@ -45,11 +63,7 @@ public:
   bool isInRecvMode() const override;
   bool isChannelActive();
 
-  bool isReceiving() override {
-    if (isReceivingPacket()) return true;
-
-    return isChannelActive();
-  }
+  bool isReceiving() override;
 
   virtual void setParams(float freq, float bw, uint8_t sf, uint8_t cr) = 0;
   uint32_t getRngSeed();
@@ -83,6 +97,13 @@ public:
   virtual bool setRxBoostedGainMode(bool) { return false; }
   virtual bool getRxBoostedGainMode() const { return false; }
   
+  // rx power save: SX126x receive duty cycle. Level 0 = off.
+  virtual bool supportsRxPowerSave() const { return false; }
+  bool setRxPowerSave(uint8_t level);   // false if unsupported or level out of range
+  uint8_t getRxPowerSave() const { return _rxps_level; }
+  RxDutyResult getRxPowerSaveTiming(RxDutyTiming* t);   // for the current radio params
+  bool isRxDutyActive() const { return _rx_duty; }
+
   virtual bool configSideDetectors(const uint8_t sideDetSFs[], uint8_t num, float bw) { return false; }
 };
 

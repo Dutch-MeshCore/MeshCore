@@ -11,6 +11,7 @@
 #include <Packet.h>
 
 #include "PathBlock.h"
+#include "ChannelKey.h"
 #include "SenderRules.h"
 
 #define FILTER_CHANNEL_COUNT 16
@@ -69,6 +70,10 @@ struct Counters {
   uint32_t text_pass[FILTER_RULE_COUNT] = {};            // within-budget throttle passes per text rule
 
   uint32_t age = 0;                                      // group texts dropped by `filter age`
+
+  uint32_t snr = 0;                                      // flood packets heard below `filter snr`
+  uint32_t allow = 0;                                    // group texts an allow exception kept from the rules
+  uint32_t allow_slot[FILTER_ALLOW_COUNT] = {};          // per allow exception
 
   void reset() { *this = Counters(); }
 };
@@ -137,6 +142,15 @@ namespace FilterStat {
 
   inline void recordAge(Counters& c) {
     bump(c.age);
+  }
+
+  inline void recordSnr(Counters& c) {
+    bump(c.snr);
+  }
+
+  inline void recordAllow(Counters& c, int slot) {
+    bump(c.allow);
+    if (slot >= 0 && slot < FILTER_ALLOW_COUNT) bump(c.allow_slot[slot]);
   }
 
   inline void recordAir(Counters& c, uint32_t est_ms) {
@@ -425,6 +439,20 @@ namespace FilterStat {
 
     b.add("> Message age: max %um, dropped %lu", (unsigned)max_mins, (unsigned long)c.age);
     if (!clock_set) b.add(" (clock not set, inactive)");
+    b.markTruncated("..");
+  }
+
+  inline void formatStatsSnr(char* out, size_t cap, const Counters& c, int8_t min_q) {
+    Buf b(out, cap);
+
+    if (min_q == FILTER_SNR_OFF) {
+      b.add("> Filter: min SNR off");
+      return;
+    }
+
+    char db[12];
+    SnrGate::format(db, sizeof(db), min_q);
+    b.add("> Min SNR: %sdB, dropped %lu", db, (unsigned long)c.snr);
     b.markTruncated("..");
   }
 
