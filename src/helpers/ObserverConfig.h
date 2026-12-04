@@ -61,6 +61,21 @@ public:
   }
   virtual void onAlertConfigChanged() {}
   virtual bool sendAlertText(const char* text) { (void)text; return false; }
+
+  // The node's public key (the poll bench command sends it to CoreScope).
+  virtual const uint8_t* getSelfPubKey() { return nullptr; }
+  // Repeater-poll CLI (agessaman's repeater polling). The repeater's poller
+  // overrides these on builds that include it; see CommonCLICallbacks.
+  virtual bool supportsRepeaterPoll() { return false; }
+  virtual bool ensureRepeaterPollKey(bool local) { (void)local; return false; }
+  virtual void onRepeaterPollSettingsChanged() {}
+  virtual int resolveRepeaterPollPrefix(const char* hex, uint8_t* pub_out) {
+    (void)hex; (void)pub_out;
+    return 0;
+  }
+  virtual bool repeaterPollRoomFor(const uint8_t* pub) { (void)pub; return true; }
+  virtual void appendRepeaterPollStatus(char* reply, size_t reply_size) { (void)reply; (void)reply_size; }
+  virtual bool repeaterPollControlPending() { return false; }
 };
 
 class ObserverConfig {
@@ -82,6 +97,8 @@ class ObserverConfig {
   bool _observer_save_indeterminate = false;
 
   bool persistObserverPrefs(char* reply);
+  // Top-level `poll add|remove|clear|list|pw` (ObserverCLI.cpp).
+  bool handlePollCommand(const char* command, char* reply);
 
 public:
   // ota_channel: the host's persisted OTA release channel selector.
