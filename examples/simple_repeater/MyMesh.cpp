@@ -755,9 +755,9 @@ void MyMesh::radio2Loop() {
   in.rx_busy = radio_driver.isMidReceive();
   in.home_due = getActivePreset() == RADIO2_HOME && _mgr->getOutboundCount(now) > 0;
   Radio2Scheduler::Action a = _r2_sched.tick(now, in);
-  if (a == Radio2Scheduler::GO_ALT) {
+  if (a == Radio2Scheduler::R2_GO_ALT) {
     radio2Tune(RADIO2_ALT);
-  } else if (a == Radio2Scheduler::GO_HOME) {
+  } else if (a == Radio2Scheduler::R2_GO_HOME) {
     radio2Tune(RADIO2_HOME);
   }
 }
@@ -776,9 +776,9 @@ void MyMesh::handleRadio2Command(const char* args, char* reply) {
   if (strcmp(args, "status") == 0) {
     const char* st;
     switch (_r2_sched.state()) {
-      case Radio2Scheduler::IDLE: st = "off"; break;
-      case Radio2Scheduler::HOME: st = "home"; break;
-      case Radio2Scheduler::WAIT_SAFE: st = "waiting"; break;
+      case Radio2Scheduler::R2_IDLE: st = "off"; break;
+      case Radio2Scheduler::R2_HOME: st = "home"; break;
+      case Radio2Scheduler::R2_WAIT_SAFE: st = "waiting"; break;
       default: st = "alt"; break;
     }
     int n = sprintf(reply, "> %s, next %lus, q %d/%d, win %lu/%lu/%lu run/skip/cut, drop %lu/%lu/%lu/%lu full/exp/listen/pool",
@@ -1345,7 +1345,9 @@ void MyMesh::begin(FILESYSTEM *fs) {
   region_map.load(_fs);
   _filter.setRadio(_radio);   // for the saved-airtime estimate on drops
   _filter.load(_fs);
+#ifdef WITH_FLEET
   loadFleet();
+#endif
   applyMeshClockPrefs();
 
   // establish default-scope
@@ -1606,7 +1608,9 @@ void MyMesh::clearStats() {
   _filter.resetStats();
   memset(&_r2_stats, 0, sizeof(_r2_stats));
   _r2_sched.resetCounters();
+#ifdef WITH_FLEET
   _fleet.resetStats();
+#endif
   bat_gate.clearStats();
 }
 
@@ -1788,7 +1792,11 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
   } else if (memcmp(command, "radio2", 6) == 0 && (command[6] == 0 || command[6] == ' ')) {
     handleRadio2Command(&command[6], reply);
   } else if (memcmp(command, "fleet", 5) == 0 && (command[5] == 0 || command[5] == ' ')) {
+#ifdef WITH_FLEET
     _fleet.handleCommand(command, reply);
+#else
+    strcpy(reply, "ERROR: fleet not supported on this board");
+#endif
   } else if (memcmp(command, "clock mesh", 10) == 0 && (command[10] == 0 || command[10] == ' ')) {
     handleMeshClockCommand(&command[10], reply);
   } else if (memcmp(command, "filter", 6) == 0) {
@@ -1935,7 +1943,9 @@ void MyMesh::loop() {
     MESH_DEBUG_PRINTLN("Temp radio params");
   }
 
+#ifdef WITH_FLEET
   _fleet.loop(getRTCClock()->getCurrentTime(), millis());
+#endif
 
   if (revert_radio_at && millisHasNowPassed(revert_radio_at)) { // revert radio params to orig
     revert_radio_at = 0;                                        // clear timer
@@ -2060,6 +2070,7 @@ bool MyMesh::hasPendingWork() const {
   return _mgr->getOutboundTotal() > 0;
 }
 
+#ifdef WITH_FLEET
 // ---------------------------------------------------------------------------
 // Fleet jobs
 
@@ -2188,3 +2199,4 @@ void MyMesh::fleetSha256(uint8_t* out, size_t out_len, const uint8_t* data, size
 uint32_t MyMesh::fleetRandom(uint32_t max) {
   return max ? getRNG()->nextInt(0, max) : 0;
 }
+#endif  // WITH_FLEET
