@@ -2477,6 +2477,16 @@ void MyMesh::publishFilterStatsIfDue(uint32_t now) {
   v.dc_gate_threshold = _prefs.dc_gate_threshold;
   v.dc_gate_hysteresis = _prefs.dc_gate_hysteresis;
 
+  v.bat_gate_enabled = _prefs.bat_gate_enabled != 0;
+  v.bat_gate_suspended = bat_gate.isSuspended();
+  v.bat_gate_has_reading = bat_gate.hasReading();
+  v.bat_gate_mv = bat_gate.lastMilliVolts();
+  v.bat_gate_cut_mv = _prefs.bat_gate_cut_mv;
+  v.bat_gate_resume_mv = _prefs.bat_gate_resume_mv;
+  v.bat_gate_secs = bat_gate.secondsInState(getUptimeSecs());
+  v.bat_gate_suspends = bat_gate.suspendCount();
+  v.bat_gate_held = bat_gate.blockedCount();
+
   char origin[32];
   MQTTBridge::getEffectiveMqttOrigin(_prefs.node_name, _cli.getObserverPrefs(), origin, sizeof(origin));
   char self_pubkey_hex[65];
@@ -2542,6 +2552,10 @@ void MyMesh::publishConfigIfDue(uint32_t now) {
   // region gate (config)
   v.rg_enabled = _prefs.dc_gate_enabled != 0;
   v.rg_threshold = _prefs.dc_gate_threshold; v.rg_hysteresis = _prefs.dc_gate_hysteresis;
+
+  // battery gate (config)
+  v.bg_enabled = _prefs.bat_gate_enabled != 0;
+  v.bg_cut_mv = _prefs.bat_gate_cut_mv; v.bg_resume_mv = _prefs.bat_gate_resume_mv;
 
   // region scopes tree (from the RegionMap; pointers stay valid for this call)
   const RegionEntry& wc = region_map.getWildcard();
@@ -2925,6 +2939,16 @@ void MyMesh::pushSNMPStats(uint32_t now) {
 
   _snmp_agent.updateDutyGate(_prefs.dc_gate_enabled != 0, dc_gate_level, region_map.getMaxGateLevel(),
                              _prefs.dc_gate_threshold, _prefs.dc_gate_hysteresis);
+
+  SNMPBatteryGate bg;
+  bg.enabled = _prefs.bat_gate_enabled != 0;
+  bg.suspended = bat_gate.isSuspended();
+  bg.mv = (_prefs.bat_gate_enabled && bat_gate.hasReading()) ? bat_gate.lastMilliVolts() : 0;
+  bg.cut_mv = _prefs.bat_gate_cut_mv;
+  bg.resume_mv = _prefs.bat_gate_resume_mv;
+  bg.suspends = bat_gate.suspendCount();
+  bg.held = bat_gate.blockedCount();
+  _snmp_agent.updateBatteryGate(bg);
 
   const Counters& c = _filter.getCounters();
   SNMPFilterTotals t;

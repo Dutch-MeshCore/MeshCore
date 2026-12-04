@@ -157,5 +157,17 @@ namespace MQTTFilterStatsJson {
     rg["max_level"] = v.dc_gate_max_level;    // highest gate level this tree allows
     rg["threshold"] = v.dc_gate_threshold;    // config: gate above this %
     rg["hysteresis"] = v.dc_gate_hysteresis;  // config: recover below (threshold - hysteresis)
+
+    // Battery gate: which repeaters have stopped relaying on a low battery.
+    JsonObject bg = root["battery_gate"].to<JsonObject>();
+    bg["enabled"] = v.bat_gate_enabled;
+    bg["state"] = v.bat_gate_suspended ? "suspended" : "forwarding";
+    if (v.bat_gate_has_reading) bg["mv"] = v.bat_gate_mv;
+    else bg["mv"] = nullptr;                  // board has no battery reading: never suspends
+    bg["cut_mv"] = v.bat_gate_cut_mv;
+    bg["resume_mv"] = v.bat_gate_resume_mv;
+    bg["secs_in_state"] = v.bat_gate_secs;
+    bg["suspends"] = v.bat_gate_suspends;
+    bg["held"] = v.bat_gate_held;             // packets not relayed while suspended
   }
 }

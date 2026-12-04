@@ -60,6 +60,9 @@ struct MQTTNodeConfigView {
   // region gate (config only; live duty/level ride the filter topic)
   bool rg_enabled = false; uint8_t rg_threshold = 0; uint8_t rg_hysteresis = 0;
 
+  // battery gate (config only; live state rides the filter topic)
+  bool bg_enabled = false; uint16_t bg_cut_mv = 0; uint16_t bg_resume_mv = 0;
+
   // region scopes tree
   const char* region_home = nullptr;
   const char* region_default = nullptr;

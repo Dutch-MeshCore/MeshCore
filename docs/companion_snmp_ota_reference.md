@@ -89,7 +89,8 @@ has no data for is not registered and reads `noSuchObject`, never a fake 0.
 | `.10.2.0` - `.10.6.0` | Counter32 | receive filter: malformed, age, path, sender, text |
 
 Not registered: `.2.16` (TX duty cycle), `.3` (MQTT and NTP), `.6` (duty gate),
-`.7` (repeater packet filter), `.8` (neighbours), `.9.2` (meshcomod WebSocket clients).
+`.7` (repeater packet filter), `.8` (neighbours), `.9.2` (meshcomod WebSocket clients),
+`.11` (repeater battery gate).
 
 ```
 snmpwalk -v2c -c public <companion-ip> .1.3.6.1.4.1.99999

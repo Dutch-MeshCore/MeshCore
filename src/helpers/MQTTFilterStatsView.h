@@ -81,4 +81,15 @@ struct MQTTFilterStatsView {
   uint8_t dc_gate_max_level = 0;     // highest gate level this repeater's region tree allows
   uint8_t dc_gate_threshold = 0;     // config: gate above this TX duty %
   uint8_t dc_gate_hysteresis = 0;    // config: recover below (threshold - hysteresis)
+
+  // --- battery gate (relaying suspended on a low battery) ---
+  bool     bat_gate_enabled = false;      // feature opt-in flag
+  bool     bat_gate_suspended = false;    // true while relaying is suspended
+  bool     bat_gate_has_reading = false;  // false: board has no usable battery reading
+  uint16_t bat_gate_mv = 0;               // last reading (meaningful only with has_reading)
+  uint16_t bat_gate_cut_mv = 0;           // config: suspend below
+  uint16_t bat_gate_resume_mv = 0;        // config: resume at or above
+  uint32_t bat_gate_secs = 0;             // seconds in the current state
+  uint32_t bat_gate_suspends = 0;         // times relaying was suspended
+  uint32_t bat_gate_held = 0;             // packets not relayed while suspended
 };

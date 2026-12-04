@@ -166,6 +166,46 @@ TEST(MQTTFilterStatsJson, PublishesSenderAndTextRulesWithTheirCountsOnlyWhenSet)
 
 // A busy repeater with every feature in use must still fit the publish buffer,
 // otherwise the message is silently skipped (buildFilterStatsMessage returns 0).
+// Battery gate: live relay state so the observer can see which repeaters have
+// stopped relaying on a low battery. Always present; `enabled` says whether it
+// means anything. No usable reading publishes mv as null.
+TEST(MQTTFilterStatsJson, PublishesTheBatteryGateState) {
+  MQTTFilterStatsView v;
+  envelope(v);
+  JsonDocument doc;
+  deserializeJson(doc, render(v));
+  ASSERT_TRUE(doc["battery_gate"].is<JsonObject>());
+  EXPECT_FALSE(doc["battery_gate"]["enabled"].as<bool>());
+
+  v.bat_gate_enabled = true;
+  v.bat_gate_suspended = true;
+  v.bat_gate_has_reading = true;
+  v.bat_gate_mv = 3381;
+  v.bat_gate_cut_mv = 3400;
+  v.bat_gate_resume_mv = 3600;
+  v.bat_gate_secs = 1260;
+  v.bat_gate_suspends = 2;
+  v.bat_gate_held = 412;
+  JsonDocument on;
+  deserializeJson(on, render(v));
+  JsonObject bg = on["battery_gate"];
+  EXPECT_TRUE(bg["enabled"].as<bool>());
+  EXPECT_STREQ("suspended", bg["state"]);
+  EXPECT_EQ(3381, bg["mv"].as<int>());
+  EXPECT_EQ(3400, bg["cut_mv"].as<int>());
+  EXPECT_EQ(3600, bg["resume_mv"].as<int>());
+  EXPECT_EQ(1260u, bg["secs_in_state"].as<uint32_t>());
+  EXPECT_EQ(2u, bg["suspends"].as<uint32_t>());
+  EXPECT_EQ(412u, bg["held"].as<uint32_t>());
+
+  v.bat_gate_suspended = false;
+  v.bat_gate_has_reading = false;
+  JsonDocument none;
+  deserializeJson(none, render(v));
+  EXPECT_STREQ("forwarding", none["battery_gate"]["state"]);
+  EXPECT_TRUE(none["battery_gate"]["mv"].isNull());
+}
+
 TEST(MQTTFilterStatsJson, HeavyRealisticPayloadFitsThePublishBuffer) {
   MQTTFilterStatsView v;
   envelope(v);
@@ -217,6 +257,9 @@ TEST(MQTTFilterStatsJson, HeavyRealisticPayloadFitsThePublishBuffer) {
   v.dc_gate_enabled = true;
   v.dc_gate_duty = 100; v.dc_gate_level = 4; v.dc_gate_max_level = 4;
   v.dc_gate_threshold = 70; v.dc_gate_hysteresis = 10;
+  v.bat_gate_enabled = true; v.bat_gate_suspended = true; v.bat_gate_has_reading = true;
+  v.bat_gate_mv = 29999; v.bat_gate_cut_mv = 29998; v.bat_gate_resume_mv = 30000;
+  v.bat_gate_secs = 4294967295u; v.bat_gate_suspends = 4294967295u; v.bat_gate_held = 4294967295u;
 
   size_t len = 0;
   render(v, &len);

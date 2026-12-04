@@ -1031,8 +1031,9 @@ estimated time-on-air the drops saved; per-type `hops` and `rate` drops
 `malformed` reasons; per-channel `channels`; the worst `top_sources`; the
 `advert` window state; the `age` limit state; the blocked `paths` with their drops; the `senders` and
 `texts` rules with their drops and passes, and the `watch` list; a `config`
-block with each type's `limit`/`secs`/`soft`/`hops_max`; and a `region_gate`
-block with the live duty-cycle region-gating state.
+block with each type's `limit`/`secs`/`soft`/`hops_max`; a `region_gate`
+block with the live duty-cycle region-gating state; and a `battery_gate` block
+with the live battery-gate state.
 
 ### dryrun, advert, age, paths, air_ms
 
@@ -1098,6 +1099,34 @@ Plotting `duty` and `level` across the mesh shows, live, which repeaters are
 shedding inter-region traffic and how hard — the intended congestion signal.
 `enabled: false` means the repeater is not gating; `duty` is still reported and
 is useful on its own.
+
+### battery_gate
+
+The current state of the [battery gate](cli_commands.md#battery-gate-repeater-only)
+(`get bat.gate.status` in the CLI). Always present; read `enabled` first.
+
+```json
+"battery_gate": {
+  "enabled": true,
+  "state": "suspended",
+  "mv": 3381,
+  "cut_mv": 3400,
+  "resume_mv": 3600,
+  "secs_in_state": 1260,
+  "suspends": 1,
+  "held": 412
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `enabled` | Whether the gate is switched on (`set bat.gate on`). |
+| `state` | `forwarding` or `suspended` (not relaying other nodes' traffic). |
+| `mv` | Last battery reading the gate used; `null` when the board has no battery reading (it then never suspends) or the gate has not read it yet. |
+| `cut_mv` / `resume_mv` | Config: suspend below `cut_mv`, resume at or above `resume_mv`. |
+| `secs_in_state` | Seconds since the last change of `state` (or since the gate was switched on). |
+| `suspends` | Times relaying was suspended. Cumulative; reset by `clear stats` and on reboot. |
+| `held` | Packets not relayed while suspended. Cumulative, saturating; reset by `clear stats` and on reboot. |
 
 ## Interval
 

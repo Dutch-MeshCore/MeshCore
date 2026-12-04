@@ -153,6 +153,11 @@ int MQTTMessageBuilder::buildConfigMessage(
   rg["threshold"] = v.rg_threshold;
   rg["hysteresis"] = v.rg_hysteresis;
 
+  JsonObject bg = root["battery_gate"].to<JsonObject>();
+  bg["enabled"] = v.bg_enabled;
+  bg["cut_mv"] = v.bg_cut_mv;
+  bg["resume_mv"] = v.bg_resume_mv;
+
   JsonObject region = root["region"].to<JsonObject>();
   setIfText(region, "home", v.region_home);
   setIfText(region, "default", v.region_default);

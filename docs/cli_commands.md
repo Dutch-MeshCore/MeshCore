@@ -1143,6 +1143,8 @@ while suspended, the repeater resumes relaying rather than staying deaf.
 - While suspended, the "disabled" bit in the features byte of the repeater's anonymous clock reply is set, the same as with `set repeat off`.
 - With the gate on, `stats-core` gains `"bat_gate":"forwarding"|"suspended"` and `"bat_gate_held":<count>`. `clear stats` resets the held and suspended counts, not the state.
 - Turning the gate off while suspended resumes relaying at once. After a reboot the repeater starts relaying and suspends again after a minute if the battery is still low.
+- On observer/MQTT builds the live state is published in the `battery_gate` block of the [`filter` MQTT message](packet_filter_reference.md#battery_gate), and the settings in the `battery_gate` block of the `config` message.
+- With SNMP, a repeater registers `.11.x.0` under the DMC base: `.11.1` on (0/1), `.11.2` suspended (0/1), `.11.3` last reading in mV (`0` when off or no reading), `.11.4` cut mV, `.11.5` resume mV (Integer), `.11.6` times suspended and `.11.7` packets held (Counter32).
 
 ---
 
@@ -1946,7 +1948,7 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 
 **Default:** `off`
 
-**Description:** Publishes the node's non-sensitive configuration as one JSON message on the `config` topic: identity and advert intervals, the radio block, repeat limits, region-gate state, and the region/scope table. No credentials, keys, or WiFi settings are included; `owner_key` is a public key. Opt-in, so a node publishes nothing until this is enabled. Stored in `/mqtt.json`.
+**Description:** Publishes the node's non-sensitive configuration as one JSON message on the `config` topic: identity and advert intervals, the radio block, repeat limits, region-gate state, battery-gate settings, and the region/scope table. No credentials, keys, or WiFi settings are included; `owner_key` is a public key. Opt-in, so a node publishes nothing until this is enabled. Stored in `/mqtt.json`.
 
 ---
 
