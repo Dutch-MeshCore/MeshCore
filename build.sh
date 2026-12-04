@@ -50,6 +50,8 @@ Environment Variables:
                    If not set, debug flags from variant platformio.ini files are used.
   DMC_CHANNEL=dev: Stamps a release-channel marker into the embedded version
                    (v1.17.1-dev-dutchmeshcore.nl-<hash>); the filename is unchanged.
+  DMC_CHANNEL=poll: Same marker (-poll), and the observer's native OTA base becomes the
+                   poll channel (/mqtt/poll/v). Only envs in scripts/poll-ota-variants.txt.
 
 Examples:
 Build without debug logging:
@@ -245,29 +247,14 @@ build_firmware() {
   # override a -D coming from build_flags (SCons reorders -U/-D), which is why
   # the .ini declarations were removed rather than overridden.
   #
-  # Channel coupling: a DMC_CHANNEL=dev build pulls (and self-updates) from the
-  # OTA server's dev channel, everything else from stable. The DutchMeshCore-OTA
-  # server serves stable manifests at /mqtt/v and dev manifests at /mqtt/dev/v
-  # (segregated by GitHub release tag), so pointing the base at /mqtt/dev/v is
-  # what keeps a dev prebuilt on the dev channel instead of stable. An explicit
-  # OTA_MANIFEST_BASE_URL from the environment still wins (e.g. a one-off beta).
-  if [ "${DMC_CHANNEL:-}" = "dev" ]; then
-    OTA_MANIFEST_BASE_URL="${OTA_MANIFEST_BASE_URL:-https://ota.dutchmeshcore.nl/mqtt/dev/v}"
-  else
-    OTA_MANIFEST_BASE_URL="${OTA_MANIFEST_BASE_URL:-https://ota.dutchmeshcore.nl/mqtt/v}"
-  fi
-
-  # Both named channel bases are baked into EVERY observer build so `ota branch`
-  # can re-point a device at either channel at runtime. OTA_MANIFEST_BASE above stays
-  # the build's NATIVE channel (= stable base for stable builds, dev base for dev
-  # builds), so `ota branch default` resolves correctly. These two must match the
-  # paths DutchMeshCore-OTA serves (feat/dev-stable-ota-channels): /mqtt/v + /mqtt/dev/v.
+  # The three named channel bases are baked into EVERY observer build so `ota branch`
+  # can re-point a device at any channel at runtime. They must match the paths
+  # DutchMeshCore-OTA serves: /mqtt/v (stable), /mqtt/dev/v (dev) and /mqtt/poll/v
+  # (agessaman's repeater polling, `ota branch poll`). DMC devices only ever talk to
+  # the DMC OTA server, never to the gessaman one. Envs not listed in
+  # scripts/poll-ota-variants.txt get OTA_POLL_UNAVAILABLE and refuse `ota branch poll`.
   OTA_MANIFEST_BASE_STABLE_URL="${OTA_MANIFEST_BASE_STABLE_URL:-https://ota.dutchmeshcore.nl/mqtt/v}"
   OTA_MANIFEST_BASE_DEV_URL="${OTA_MANIFEST_BASE_DEV_URL:-https://ota.dutchmeshcore.nl/mqtt/dev/v}"
-  # Repeater polling channel (agessaman's `ota branch poll`). DMC devices only ever
-  # talk to the DMC OTA server, so the poll base lives next to the others; it is only
-  # live once DutchMeshCore-OTA serves /mqtt/poll/v. Envs not listed in
-  # scripts/poll-ota-variants.txt get OTA_POLL_UNAVAILABLE and refuse `ota branch poll`.
   OTA_MANIFEST_BASE_POLL_URL="${OTA_MANIFEST_BASE_POLL_URL:-https://ota.dutchmeshcore.nl/mqtt/poll/v}"
 
   local poll_availability_flag=""
@@ -275,6 +262,29 @@ build_firmware() {
   if ! tr -d '\r' < scripts/poll-ota-variants.txt | grep -Fxq -- "$1"; then
     poll_availability_flag=" -DOTA_POLL_UNAVAILABLE"
   fi
+
+  # Channel coupling: OTA_MANIFEST_BASE is the build's NATIVE channel, the one it pulls
+  # (and self-updates) from and that `ota branch default` resolves to. A DMC_CHANNEL=dev
+  # build uses the dev base, DMC_CHANNEL=poll the poll base (the repeater-polling
+  # firmware from dmc-observer-poll-dev), everything else stable. The OTA server
+  # segregates the channels by GitHub release tag (observer-mqtt-dev,
+  # observer-mqtt-poll, every other tag), so the native base is what keeps a dev or
+  # poll prebuilt on its own channel. An explicit OTA_MANIFEST_BASE_URL from the
+  # environment still wins (e.g. a one-off beta).
+  case "${DMC_CHANNEL:-}" in
+    dev)
+      OTA_MANIFEST_BASE_URL="${OTA_MANIFEST_BASE_URL:-${OTA_MANIFEST_BASE_DEV_URL}}" ;;
+    poll)
+      # Only the envs that offer `ota branch poll` may be built for that channel: any
+      # other build would pull from a channel the OTA server never feeds it on.
+      if [ -n "$poll_availability_flag" ]; then
+        echo "DMC_CHANNEL=poll: $1 is not listed in scripts/poll-ota-variants.txt" >&2
+        exit 1
+      fi
+      OTA_MANIFEST_BASE_URL="${OTA_MANIFEST_BASE_URL:-${OTA_MANIFEST_BASE_POLL_URL}}" ;;
+    *)
+      OTA_MANIFEST_BASE_URL="${OTA_MANIFEST_BASE_URL:-${OTA_MANIFEST_BASE_STABLE_URL}}" ;;
+  esac
 
   # add firmware version info to end of existing platformio build flags in environment vars.
   # OTA_VARIANT is the env name ($1) — it selects this build's slim per-variant manifest
