@@ -362,6 +362,13 @@ body.tab-cli{padding-bottom:0}
         <input type="password" data-cfm="password" maxlength="15" autocomplete="new-password"></div>
     </div>
     <div class="card">
+      <h2>Read-only password</h2>
+      <div class="note">Lets a remote user log in over the mesh to view status and telemetry without admin rights. Leave blank to disable read-only logins. It must differ from the admin and guest passwords.</div>
+      <div class="f"><label>Password</label>
+        <input type="password" data-k="ro.password" maxlength="15" autocomplete="off">
+        <div class="hint">Maximum 15 characters. Clear the field to disable read-only logins.</div></div>
+    </div>
+    <div class="card">
       <h2>LoRa radio <span class="chip err hide" id="radio-warn">reboot to apply</span></h2>
       <div class="note">Frequency, bandwidth, SF and CR must match your mesh exactly &mdash; a wrong value takes this node off the air until fixed over serial.</div>
       <div class="row">
@@ -717,6 +724,7 @@ function cfgVal(k){ // map a `set` key to its current value string, from st.cfg
     case"advert.interval":return String(r.advert_interval);
     case"flood.advert.interval":return String(r.flood_advert_interval);
     case"password":return"";
+    case"ro.password":return r.ro_password||"";  // sentinel when set, "" = disabled
     case"wifi.ssid":return w.ssid;case"wifi.pwd":return w.pwd;case"wifi.powersave":return w.powersave;case"wifi.ipv6":return w.ipv6===false?"off":"on";
     case"wifi.txpower":return w.txpower?String(w.txpower):"default";
     case"mqtt.origin":return q.origin;case"mqtt.iata":return q.iata;
@@ -1579,6 +1587,7 @@ var CLI_KEYS=[
   ["path.hash.mode","Path hash mode {0|1|2}",0],
   ["owner.info","Owner info text (| becomes a newline)",0],
   ["guest.password","Guest password",0],
+  ["ro.password","Read-only password (blank disables read-only logins)",0],
   ["adc.multiplier","Battery ADC multiplier",0],
   ["wifi.ssid","WiFi network name",0],
   ["wifi.pwd","WiFi password",0],

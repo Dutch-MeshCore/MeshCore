@@ -956,6 +956,8 @@ void WebConfigServer::handleConfigGet(AsyncWebServerRequest* req) {
     radio["lon"] = _prefs->node_lon;
     radio["advert_interval"] = _prefs->advert_interval * 2;      // stored as mins/2
     radio["flood_advert_interval"] = _prefs->flood_advert_interval;  // hours
+    // Masked like wifi.pwd: "" means read-only logins are disabled.
+    radio["ro_password"] = _prefs->ro_password[0] ? SECRET_SENTINEL : "";
 
     JsonObject wifi = doc.createNestedObject("wifi");
     wifi["ssid"] = (const char*)_obs->wifi_ssid;
@@ -1123,6 +1125,13 @@ void WebConfigServer::handleConfigPost(AsyncWebServerRequest* req) {
       return;
     }
     if (isSecretKey(key) && strcmp(val, SECRET_SENTINEL) == 0) continue;  // unchanged
+    // Blank is valid here (CommonCLI: blank disables read-only logins), so only
+    // the length/line-break rule applies, checked after the sentinel skip.
+    if (wcIsReadOnlyPasswordKey(key) && !wcIsValidReadOnlyPassword(val)) {
+      req->send(400, "application/json",
+                "{\"error\":\"read-only password must be at most 15 characters with no line breaks\"}");
+      return;
+    }
     if (count >= MAX_BATCH) {
       req->send(400, "application/json", "{\"error\":\"too many changes\"}");
       return;
