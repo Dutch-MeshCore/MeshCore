@@ -675,7 +675,10 @@ clock or GPS starts at a default date after a reboot, until it is synced (for
 example with `clock sync` from a companion app). While the clock reads earlier
 than 2026, the age limit does nothing, and `filter age` shows
 `(clock not set, inactive)`. A clock that is set but wrong makes the limit
-wrong in the same way, so check `clock` before relying on it.
+wrong in the same way, so check `clock` before relying on it. A repeater that
+cannot be synced by hand can take its time from the adverts it hears with
+`clock mesh on` (see the CLI reference); that time is plausible, not
+authoritative.
 
 **Choose a margin for other people's clocks.** A phone or node whose clock runs
 behind stamps its messages in the past, one whose clock runs ahead stamps them

@@ -75,6 +75,32 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 ---
 
+### Mesh clock sync (repeater only)
+Lets a repeater without GPS, NTP or a battery-backed clock set its clock from the timestamps in the signed adverts it hears. Off by default; with it off the repeater behaves exactly as before.
+
+**Usage:**
+- `clock mesh` — status
+- `clock mesh on` / `clock mesh off`
+- `clock mesh quorum <3-16>` — distinct advert origins that must agree (default `5`)
+- `clock mesh window <10-3600>` — agreement window around the median, in seconds (default `300`)
+- `clock mesh timeout <10-1440>` — a sample drops out of the batch after this many minutes (default `360`)
+
+**How it works:**
+- Every advert whose signature verifies is one sample, at most one per origin (the newest counts). Shared contacts are ignored.
+- A timestamp earlier than the firmware build date, or more than 5 years after it, is rejected (this drops other clockless nodes, which advertise a 2024 date).
+- Samples are carried forward by the repeater's own uptime, so one heard an hour ago still counts for "now".
+- When at least `quorum` origins lie within `window` seconds of the batch median, and they are more than half of the batch, the clock is set to their median.
+- The first sync only happens while the clock is still unset (earlier than the firmware build date). A clock that was already set at boot, set by an admin (`time`, `clock sync`) or set by GPS (enabled with a fix) is never overridden: the status shows `standby`. Turn the feature off and on to have it look again.
+- After its own sync it checks again every 6 hours and corrects drift of 30 seconds up to 10 minutes; a larger difference is refused as suspect. If the clock moves more than 60 seconds away from where the sync put it, something else set it and mesh sync stands down.
+
+**Defaults:** a quorum of 5 is reached within an hour or two on a typical mesh, while quorums of 30 and more were never reached: most adverts a repeater hears come from the same handful of neighbours. A 5 minute window absorbs flood delay and clocks that are a minute or two off, and is precise enough for `filter age` and the malformed timestamp check, which work in minutes and days.
+
+**Status:** e.g. `> on, waiting, src 3/5 w300s t360m, last never, now 20:50 15/5/2024 UTC`, `> on, synced, src 0/5 w300s t360m, last 14:00 4/12/2026 +2y202d, now 14:02 4/12/2026 UTC` (sources in the batch / quorum, window, timeout, time and step of the last sync), `> on, standby (set by admin), now 14:02 4/12/2026 UTC` (`clock already set`, `set by admin`, `GPS` or `set elsewhere`), or `> off, now ...`.
+
+**Note:** public adverts are not a root of trust. Anyone can create identities and sign adverts with any timestamp, so a mesh-synced clock is a plausible time, not an authoritative one; the quorum and majority only make it harder to push a wrong time. A wrong clock makes `filter age` drop or pass the wrong messages, so use GPS, a battery-backed clock or `clock sync` from a companion where accuracy matters. Once synced, the clock is past 2026-01-01, so `filter age` and the malformed timestamp check (both inactive on an unset clock) start working.
+
+---
+
 ### Send a flood advert
 **Usage:** 
 - `advert`
