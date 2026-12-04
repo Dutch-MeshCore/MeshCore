@@ -66,6 +66,11 @@ public:
   bool isReceiving() override;
 
   virtual void setParams(float freq, float bw, uint8_t sf, uint8_t cr) = 0;
+  // Switch presets cleanly: standby, apply params, restart receive, and
+  // start a fresh noise-floor estimate for the new channel (radio2).
+  void retune(float freq, float bw, uint8_t sf, uint8_t cr);
+  // true while a packet is being received or has arrived but not been read yet
+  bool isMidReceive();
   uint32_t getRngSeed();
   void setTxPower(int8_t dbm);
 

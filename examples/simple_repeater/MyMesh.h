@@ -37,6 +37,7 @@
 #include <helpers/TxtDataHelpers.h>
 #include <helpers/RegionMap.h>
 #include <helpers/RoutingPolicy.h>
+#include <helpers/Radio2.h>
 #include <helpers/MeshClock.h>
 #include "RateLimiter.h"
 #include "Filter.h"
@@ -81,6 +82,15 @@ struct NeighbourInfo {
 
 #define PACKET_LOG_FILE  "/packet_log"
 
+#define RADIO2_QUEUE_SIZE  8   // packets waiting for the alt preset (pool is 32)
+
+struct Radio2Stats {
+  uint32_t rx[2], tx[2];        // per preset (0 = home, 1 = alt)
+  uint32_t cross_in;            // alt -> home, queued on home
+  uint32_t cross_out;           // home -> alt, queued for alt
+  uint32_t drop_full, drop_expired, drop_listen, drop_pool;
+};
+
 class MyMesh : public mesh::Mesh, public CommonCLICallbacks, public FleetHost {
   FILESYSTEM* _fs;
   uint32_t last_millis;
@@ -121,6 +131,11 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks, public FleetHost {
   uint8_t pending_sf;
   uint8_t pending_cr;
   int  matching_peer_indexes[MAX_CLIENTS];
+  Radio2Scheduler _r2_sched;
+  Radio2Queue<mesh::Packet, RADIO2_QUEUE_SIZE> _r2_queue;
+  Radio2Stats _r2_stats;
+  bool _r2_reapply;             // prefs changed: re-apply at the next safe moment
+  uint32_t _r2_alt_max_pkt_ms;  // airtime of a max-size packet on the alt preset
 #if defined(WITH_RS232_BRIDGE)
   RS232Bridge bridge;
 #elif defined(WITH_ESPNOW_BRIDGE)
@@ -138,6 +153,10 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks, public FleetHost {
 
   File openAppend(const char* fname);
   bool isLooped(const mesh::Packet* packet, const uint8_t max_counters[]);
+  void radio2Loop();
+  void radio2Tune(uint8_t preset);
+  void radio2DrainQueue();
+  void handleRadio2Command(const char* args, char* reply);
   bool telemHasChanged(ClientInfo* c);
   void applyMeshClockPrefs();
   void checkMeshClock();
@@ -149,6 +168,13 @@ protected:
   }
 
   bool allowPacketForward(const mesh::Packet* packet) override;
+
+  // radio2 (second preset) hooks; plain pass-through while radio2 is off
+  float getAirtimeBudgetFactorFor(uint8_t preset) const override;
+  void enqueueOutbound(mesh::Packet* packet, uint8_t priority, uint32_t scheduled_for) override;
+  void routeRetransmit(mesh::Packet* packet, uint8_t priority, uint32_t delay_millis) override;
+  int outboundCount(uint32_t now) override;
+  mesh::Packet* nextOutbound(uint32_t now) override;
   const char* getLogDateTime() override;
   void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
 

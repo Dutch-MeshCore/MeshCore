@@ -569,6 +569,16 @@ void MyMesh::sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, ui
 
 bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
   if (_prefs.disable_fwd) return false;
+  if (packet->_preset == RADIO2_ALT) {
+    // a guest on the alt preset: only carry crossing floods home, never repeat on alt
+    Radio2Route r = radio2RouteRetransmit(RADIO2_ALT, packet->isRouteFlood(), packet->getPayloadType(),
+                                          _prefs.radio2.cross, _prefs.radio2.dir, false);
+    if (r != RADIO2_ROUTE_TO_HOME) {
+      // don't let a refused alt flood count as 'seen' on home
+      if (packet->isRouteFlood()) getTables()->clear(packet);
+      return false;
+    }
+  }
   if (packet->isRouteFlood()
       && mesh::isFloodHopLimitExceeded(packet, _prefs.flood_max, _prefs.flood_max_unscoped, _prefs.flood_max_advert)) {
     return false;
@@ -596,6 +606,196 @@ bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
   return _filter.allowPacketForward(packet);
 }
 
+// ---- radio2: second preset ---------------------------------------------------
+
+float MyMesh::getAirtimeBudgetFactorFor(uint8_t preset) const {
+  if (preset == RADIO2_ALT) {
+    return getEffectiveAirtimeFactor(_prefs.dutycycle_auto, _prefs.airtime_factor, _prefs.radio2.freq);
+  }
+  return getAirtimeBudgetFactor();
+}
+
+void MyMesh::enqueueOutbound(mesh::Packet* packet, uint8_t priority, uint32_t scheduled_for) {
+  if (packet->_preset != RADIO2_ALT) {
+    mesh::Mesh::enqueueOutbound(packet, priority, scheduled_for);
+    return;
+  }
+  if (!_r2_sched.isRunning() || !_prefs.radio2.tx) {   // listen only (or radio2 just turned off)
+    _r2_stats.drop_listen++;
+    releasePacket(packet);
+    return;
+  }
+  if (!_r2_queue.add(packet, priority, scheduled_for, futureMillis((int)_prefs.radio2.ttlMillis()))) {
+    _r2_stats.drop_full++;
+    releasePacket(packet);
+  }
+}
+
+void MyMesh::routeRetransmit(mesh::Packet* packet, uint8_t priority, uint32_t delay_millis) {
+  bool alt_tx = _r2_sched.isRunning() && _prefs.radio2.tx;
+  if (packet->_preset != RADIO2_ALT && !alt_tx) {   // radio2 off: today's behaviour
+    mesh::Mesh::routeRetransmit(packet, priority, delay_millis);
+    return;
+  }
+  Radio2Route r = radio2RouteRetransmit(packet->_preset, packet->isRouteFlood(), packet->getPayloadType(),
+                                        _prefs.radio2.cross, _prefs.radio2.dir, alt_tx);
+  switch (r) {
+    case RADIO2_ROUTE_DROP:
+      releasePacket(packet);
+      return;
+    case RADIO2_ROUTE_TO_HOME:
+      packet->_preset = RADIO2_HOME;
+      _r2_stats.cross_in++;
+      break;
+    case RADIO2_ROUTE_HOME_AND_ALT:
+      // keep enough of the pool for home traffic
+      if (_mgr->getFreeCount() > RADIO2_QUEUE_SIZE && !_r2_queue.isFull()) {
+        mesh::Packet* copy = obtainNewPacket();
+        if (copy) {
+          *copy = *packet;
+          copy->_preset = RADIO2_ALT;
+          _r2_stats.cross_out++;
+          enqueueOutbound(copy, priority, futureMillis(delay_millis));
+        }
+      } else {
+        _r2_stats.drop_pool++;
+      }
+      break;
+    default:
+      break;
+  }
+  mesh::Mesh::routeRetransmit(packet, priority, delay_millis);
+}
+
+#define RADIO2_TX_MARGIN_MS  30   // slack so an alt TX ends inside its window
+
+int MyMesh::outboundCount(uint32_t now) {
+  if (getActivePreset() != RADIO2_ALT) return mesh::Mesh::outboundCount(now);
+  if (!_prefs.radio2.tx || _r2_sched.windowRemaining(now) == 0) return 0;
+  return _r2_queue.countDue(now);
+}
+
+mesh::Packet* MyMesh::nextOutbound(uint32_t now) {
+  if (getActivePreset() != RADIO2_ALT) return mesh::Mesh::nextOutbound(now);
+  if (!_prefs.radio2.tx) return NULL;
+  mesh::Packet* p = _r2_queue.peekNext(now);
+  if (p == NULL) return NULL;
+  uint32_t need = _radio->getEstAirtimeFor(p->getRawLength()) + RADIO2_TX_MARGIN_MS;
+  if (need > _r2_sched.windowRemaining(now)) return NULL;   // would overrun the window: next one
+  return _r2_queue.takeNext(now);
+}
+
+void MyMesh::radio2Tune(uint8_t preset) {
+  if (preset == RADIO2_ALT) {
+    radio_driver.retune(_prefs.radio2.freq, _prefs.radio2.bw, _prefs.radio2.sf, _prefs.radio2.cr);
+  } else {
+    radio_driver.retune(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
+  }
+  setActivePreset(preset);
+  if (preset == RADIO2_ALT) {
+    _r2_alt_max_pkt_ms = _radio->getEstAirtimeFor(MAX_TRANS_UNIT);
+    _r2_sched.setReturnCap(_r2_alt_max_pkt_ms);
+  }
+  MESH_DEBUG_PRINTLN("radio2: now on %s preset", preset == RADIO2_ALT ? "alt" : "home");
+}
+
+void MyMesh::radio2DrainQueue() {
+  mesh::Packet* p;
+  while ((p = _r2_queue.takeAny()) != NULL) {
+    _r2_stats.drop_listen++;
+    releasePacket(p);
+  }
+}
+
+void MyMesh::radio2Loop() {
+  unsigned long now = _ms->getMillis();
+
+  mesh::Packet* p;
+  while ((p = _r2_queue.takeExpired(now)) != NULL) {
+    _r2_stats.drop_expired++;
+    releasePacket(p);
+  }
+
+  if (isSending()) return;   // never retune mid-TX
+
+  if (_r2_reapply) {
+    _r2_reapply = false;
+    _prefs.radio2.sanitize();
+    if (getActivePreset() == RADIO2_ALT) radio2Tune(RADIO2_HOME);
+    _r2_sched.stop();
+    if (_prefs.radio2.enabled) {
+      _r2_sched.configure((uint32_t)_prefs.radio2.period_s * 1000UL, _prefs.radio2.effectiveWindowMs(),
+                          _prefs.radio2.wait_ms, 3000);
+      _r2_sched.start(now);
+    } else {
+      radio2DrainQueue();
+    }
+  }
+
+  if (!_r2_sched.isRunning()) return;
+
+  // temporary radio params (tempradio) take over the radio: stay home until they are reverted
+  if (set_radio_at || revert_radio_at) {
+    if (getActivePreset() == RADIO2_ALT) radio2Tune(RADIO2_HOME);
+    if (_r2_sched.onAlt()) { _r2_sched.stop(); _r2_sched.start(now); }
+    return;
+  }
+
+  Radio2Scheduler::Inputs in;
+  in.tx_busy = isSending();
+  in.rx_busy = radio_driver.isMidReceive();
+  in.home_due = getActivePreset() == RADIO2_HOME && _mgr->getOutboundCount(now) > 0;
+  Radio2Scheduler::Action a = _r2_sched.tick(now, in);
+  if (a == Radio2Scheduler::GO_ALT) {
+    radio2Tune(RADIO2_ALT);
+  } else if (a == Radio2Scheduler::GO_HOME) {
+    radio2Tune(RADIO2_HOME);
+  }
+}
+
+void MyMesh::handleRadio2Command(const char* args, char* reply) {
+  int rc = radio2HandleConfigCommand(_prefs.radio2, args, reply);
+  if (rc == RADIO2_CMD_CHANGED) {
+    savePrefs();
+    _r2_reapply = true;
+    return;
+  }
+  if (rc != RADIO2_CMD_UNHANDLED) return;
+
+  while (*args == ' ') args++;
+  unsigned long now = _ms->getMillis();
+  if (strcmp(args, "status") == 0) {
+    const char* st;
+    switch (_r2_sched.state()) {
+      case Radio2Scheduler::IDLE: st = "off"; break;
+      case Radio2Scheduler::HOME: st = "home"; break;
+      case Radio2Scheduler::WAIT_SAFE: st = "waiting"; break;
+      default: st = "alt"; break;
+    }
+    int n = sprintf(reply, "> %s, next %lus, q %d/%d, win %lu/%lu/%lu run/skip/cut, drop %lu/%lu/%lu/%lu full/exp/listen/pool",
+            st, (unsigned long)(_r2_sched.nextWindowIn(now) / 1000), _r2_queue.count(), _r2_queue.capacity(),
+            (unsigned long)_r2_sched.windows_run, (unsigned long)_r2_sched.windows_skipped,
+            (unsigned long)_r2_sched.windows_cut,
+            (unsigned long)_r2_stats.drop_full, (unsigned long)_r2_stats.drop_expired,
+            (unsigned long)_r2_stats.drop_listen, (unsigned long)_r2_stats.drop_pool);
+    if (_r2_alt_max_pkt_ms && _prefs.radio2.effectiveWindowMs() < 2 * _r2_alt_max_pkt_ms) {
+      sprintf(&reply[n], ", WARN window < 2x max pkt %lums", (unsigned long)_r2_alt_max_pkt_ms);
+    }
+  } else if (strcmp(args, "stats") == 0) {
+    sprintf(reply, "> rx %lu/%lu, tx %lu/%lu, air %lu/%lus home/alt, cross in %lu out %lu",
+            (unsigned long)_r2_stats.rx[0], (unsigned long)_r2_stats.rx[1],
+            (unsigned long)_r2_stats.tx[0], (unsigned long)_r2_stats.tx[1],
+            (unsigned long)(getPresetAirTime(RADIO2_HOME) / 1000), (unsigned long)(getPresetAirTime(RADIO2_ALT) / 1000),
+            (unsigned long)_r2_stats.cross_in, (unsigned long)_r2_stats.cross_out);
+  } else if (strcmp(args, "stats reset") == 0 || strcmp(args, "status reset") == 0) {
+    memset(&_r2_stats, 0, sizeof(_r2_stats));
+    _r2_sched.resetCounters();
+    strcpy(reply, "OK");
+  } else {
+    strcpy(reply, "Err - radio2 [on|off|params|period|window|wait|ttl|tx|cross|dir|status|stats]");
+  }
+}
+
 const char *MyMesh::getLogDateTime() {
   static char tmp[32];
   uint32_t now = getRTCClock()->getCurrentTime();
@@ -615,6 +815,7 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
 }
 
 void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
+  _r2_stats.rx[pkt->_preset & 1]++;
 #ifdef WITH_BRIDGE
   if (_prefs.bridge_pkt_src == 1) {
     bridge.sendPacket(pkt);
@@ -625,6 +826,7 @@ void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
     File f = openAppend(PACKET_LOG_FILE);
     if (f) {
       f.print(getLogDateTime());
+      if (pkt->_preset == RADIO2_ALT) f.print(" [alt]");
       f.printf(": RX, len=%d (type=%d, route=%s, payload_len=%d) SNR=%d RSSI=%d score=%d", len,
                pkt->getPayloadType(), pkt->isRouteDirect() ? "D" : "F", pkt->payload_len,
                (int)_radio->getLastSNR(), (int)_radio->getLastRSSI(), (int)(score * 1000));
@@ -641,6 +843,7 @@ void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
 }
 
 void MyMesh::logTx(mesh::Packet *pkt, int len) {
+  _r2_stats.tx[pkt->_preset & 1]++;
 #ifdef WITH_BRIDGE
   if (_prefs.bridge_pkt_src == 0) {
     bridge.sendPacket(pkt);
@@ -651,6 +854,7 @@ void MyMesh::logTx(mesh::Packet *pkt, int len) {
     File f = openAppend(PACKET_LOG_FILE);
     if (f) {
       f.print(getLogDateTime());
+      if (pkt->_preset == RADIO2_ALT) f.print(" [alt]");
       f.printf(": TX, len=%d (type=%d, route=%s, payload_len=%d)", len, pkt->getPayloadType(),
                pkt->isRouteDirect() ? "D" : "F", pkt->payload_len);
 
@@ -790,7 +994,8 @@ void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32
   mesh::Mesh::onAdvertRecv(packet, id, timestamp, app_data, app_data_len); // chain to super impl
 
   // if this a zero hop advert (and not via 'Share'), add it to neighbours
-  if (packet->getPathHashCount() == 0 && !isShare(packet)) {
+  // (not ones heard on the radio2 alt preset: those are another network's repeaters)
+  if (packet->getPathHashCount() == 0 && !isShare(packet) && packet->_preset != RADIO2_ALT) {
     AdvertDataParser parser(app_data, app_data_len);
     if (parser.isValid() && parser.getType() == ADV_TYPE_REPEATER) { // just keep neigbouring Repeaters
       putNeighbour(id, timestamp, packet->getSNR());
@@ -1041,6 +1246,9 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
   recv_pkt_region = NULL;
   next_dc_gate_check = 0;
   dc_gate_level = 0;
+  memset(&_r2_stats, 0, sizeof(_r2_stats));
+  _r2_reapply = false;
+  _r2_alt_max_pkt_ms = 0;
   next_mesh_clock_check = 0;
 
 #if MAX_NEIGHBOURS
@@ -1163,6 +1371,9 @@ void MyMesh::begin(FILESYSTEM *fs) {
 
   board.attachDynamicPrefs(_prefs.getCustom());
 
+  _prefs.radio2.sanitize();
+  _r2_reapply = _prefs.radio2.enabled;   // start the radio2 schedule from the first loop
+
   updateAdvertTimer();
   updateFloodAdvertTimer();
 
@@ -1185,6 +1396,7 @@ void MyMesh::sendFloodScoped(const TransportKey& scope, mesh::Packet* pkt, uint3
 }
 
 void MyMesh::applyTempRadioParams(float freq, float bw, uint8_t sf, uint8_t cr, int timeout_mins) {
+  // radio2 steps aside while temp params are active (see radio2Loop)
   set_radio_at = futureMillis(2000); // give CLI reply some time to be sent back, before applying temp radio params
   pending_freq = freq;
   pending_bw = bw;
@@ -1371,6 +1583,8 @@ void MyMesh::clearStats() {
   resetStats();
   ((SimpleMeshTables *)getTables())->resetStats();
   _filter.resetStats();
+  memset(&_r2_stats, 0, sizeof(_r2_stats));
+  _r2_sched.resetCounters();
   _fleet.resetStats();
 }
 
@@ -1460,6 +1674,8 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
       sendNodeDiscoverReq();
       strcpy(reply, "OK - Discover sent");
     }
+  } else if (memcmp(command, "radio2", 6) == 0 && (command[6] == 0 || command[6] == ' ')) {
+    handleRadio2Command(&command[6], reply);
   } else if (memcmp(command, "fleet", 5) == 0 && (command[5] == 0 || command[5] == ' ')) {
     _fleet.handleCommand(command, reply);
   } else if (memcmp(command, "clock mesh", 10) == 0 && (command[10] == 0 || command[10] == ' ')) {
@@ -1584,6 +1800,7 @@ void MyMesh::loop() {
 #endif
 
   mesh::Mesh::loop();
+  radio2Loop();
 
   if (next_flood_advert && millisHasNowPassed(next_flood_advert)) {
     mesh::Packet *pkt = createSelfAdvert();
@@ -1708,6 +1925,7 @@ bool MyMesh::hasPendingWork() const {
 #if defined(WITH_BRIDGE)
   if (bridge.isRunning()) return true;  // bridge needs WiFi radio, can't sleep
 #endif
+  if (_r2_sched.isRunning() || _r2_queue.count() > 0) return true;   // radio2 schedule needs the MCU awake
   return _mgr->getOutboundTotal() > 0;
 }
 

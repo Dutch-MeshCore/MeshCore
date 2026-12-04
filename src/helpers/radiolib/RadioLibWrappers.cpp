@@ -291,6 +291,20 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
   return len;
 }
 
+void RadioLibWrapper::retune(float freq, float bw, uint8_t sf, uint8_t cr) {
+  idle();
+  setParams(freq, bw, sf, cr);
+  _noise_floor = 0;
+  _num_floor_samples = 0;
+  _floor_sample_sum = 0;
+  startRecv();
+}
+
+bool RadioLibWrapper::isMidReceive() {
+  if ((state & STATE_INT_READY) != 0 && (state & ~STATE_INT_READY) == STATE_RX) return true;   // packet waiting to be read
+  return isReceivingPacket();
+}
+
 uint32_t RadioLibWrapper::getEstAirtimeFor(int len_bytes) {
   return _radio->getTimeOnAir(len_bytes) / 1000;
 }
