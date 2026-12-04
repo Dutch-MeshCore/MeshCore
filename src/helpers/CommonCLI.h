@@ -9,6 +9,7 @@
 #include <helpers/CommonRadioPrefs.h>
 #include <helpers/CommonGpsPrefs.h>
 #include <helpers/DynamicConfigSerializer.h>
+#include <helpers/Radio2.h>
 
 #if defined(WITH_RS232_BRIDGE) || defined(WITH_ESPNOW_BRIDGE)
 #define WITH_BRIDGE
@@ -86,6 +87,14 @@ public:
   uint16_t bat_gate_resume_mv = 3600; // resume relaying at or above this voltage (> cut)
   uint8_t dutycycle_auto = 1;   // derive the duty cycle limit from freq (boolean)
   uint8_t extra_sf[4];
+  Radio2Prefs radio2;           // second LoRa preset visited in scheduled windows (repeater, off by default)
+  uint8_t rx_powersave = 0;     // radio receive duty cycle level: 0 = off, 1-3 (see RxDutyCycle.h)
+  uint16_t cpu_freq_mhz = 0;    // ESP32 CPU clock: 0 = build default, else 80/160/240
+  // mesh clock sync (repeater): set an unset clock from the timestamps of signed adverts
+  uint8_t clock_mesh = 0;           // 0 = off (opt-in)
+  uint8_t clock_mesh_quorum = 5;    // distinct origins that must agree
+  uint16_t clock_mesh_window = 300; // agreement window around the median, seconds
+  uint16_t clock_mesh_timeout = 360;// a sample drops out of the batch after this, minutes
 
 private:
   class RadioPrefs : public CommonRadioPrefs {
@@ -110,6 +119,7 @@ private:
       def("agc_int", _parent->agc_reset_interval);
       def("hash_mode", _parent->path_hash_mode);
       def("multi_ack", _parent->multi_acks);
+      def("rxps", _parent->rx_powersave);
     }
   public:
     RadioPrefs(NodePrefs* parent) : _parent(parent) { }
@@ -150,6 +160,9 @@ private:
     void setFEMRxGain(uint8_t g) override { _parent->radio_fem_rxgain = g; markDirty(); }
     uint8_t getFEMTxGain() const override { return _parent->radio_fem_txgain; }
     void setFEMTxGain(uint8_t g) override { _parent->radio_fem_txgain = g; markDirty(); }
+    bool hasRxPowerSave() const override { return true; }
+    uint8_t getRxPowerSave() const override { return _parent->rx_powersave; }
+    void setRxPowerSave(uint8_t level) override { _parent->rx_powersave = level; markDirty(); }
   };
   RadioPrefs radio;
 
@@ -221,6 +234,7 @@ private:
     void structure() override {
       def("adc_mult", _parent->adc_multiplier);
       def("pwr_sav_en", _parent->powersaving_enabled);
+      def("cpu_mhz", _parent->cpu_freq_mhz);
     }
   public:
     PowerPrefs(NodePrefs* parent) : _parent(parent) { }
@@ -263,6 +277,42 @@ private:
   };
   RoomPrefs room;
 
+  class Radio2Serializer : public ConfigSerializer {
+    NodePrefs* _parent;
+  protected:
+    void structure() override {
+      Radio2Prefs& r = _parent->radio2;
+      def("on", r.enabled);
+      def("freq", r.freq);
+      def("bw", r.bw);
+      def("sf", r.sf);
+      def("cr", r.cr);
+      def("period", r.period_s);
+      def("window", r.window_ms);
+      def("wait", r.wait_ms);
+      def("ttl", r.ttl_s);
+      def("tx", r.tx);
+      def("cross", r.cross);
+      def("dir", r.dir);
+    }
+  public:
+    Radio2Serializer(NodePrefs* parent) : _parent(parent) { }
+  };
+  Radio2Serializer radio2_ser;
+  class ClockPrefs : public ConfigSerializer {
+    NodePrefs* _parent;
+  protected:
+    void structure() override {
+      def("mesh", _parent->clock_mesh);
+      def("quorum", _parent->clock_mesh_quorum);
+      def("window", _parent->clock_mesh_window);
+      def("timeout", _parent->clock_mesh_timeout);
+    }
+  public:
+    ClockPrefs(NodePrefs* parent) : _parent(parent) { }
+  };
+  ClockPrefs clock;
+
   DynamicConfigSerializer custom;
 
 protected:
@@ -282,11 +332,13 @@ protected:
     def("repeat", repeat);
     def("room", room);
     def("power", power);
+    def("radio2", radio2_ser);
+    def("clock", clock);
     def("custom", custom);
   }
 
 public:
-  NodePrefs() : ConfigSerializer(), bridge(this), gps(this), radio(this), power(this), repeat(this), room(this), custom(&radio) {
+  NodePrefs() : ConfigSerializer(), bridge(this), gps(this), radio(this), power(this), repeat(this), room(this), radio2_ser(this), clock(this), custom(&radio) {
     node_name[0] = 0;
     password[0] = 0;
     guest_password[0] = 0;

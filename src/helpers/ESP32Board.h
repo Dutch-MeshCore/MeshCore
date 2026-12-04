@@ -16,11 +16,13 @@
 #include "esp_system.h"
 #include <driver/rtc_io.h>
 #include <helpers/KeyValueStore.h>
+#include <helpers/CpuFreq.h>
 
 class ESP32Board : public mesh::MainBoard {
 protected:
   uint8_t startup_reason;
   bool inhibit_sleep = false;
+  uint16_t default_cpu_mhz = 0;   // clock after begin(), for `cpu.freq default`
   static inline portMUX_TYPE sleepMux = portMUX_INITIALIZER_UNLOCKED;
 
 public:
@@ -31,6 +33,7 @@ public:
   #ifdef ESP32_CPU_FREQ
     setCpuFrequencyMhz(ESP32_CPU_FREQ);
   #endif
+    default_cpu_mhz = getCpuFrequencyMhz();
 
   #ifdef PIN_VBAT_READ
     // battery read support
@@ -53,6 +56,19 @@ public:
   }
 
   void attachDynamicPrefs(KeyValueStore* prefs) { }  // no-op
+
+  uint16_t getCpuFreqMHz() override { return getCpuFrequencyMhz(); }
+  bool setCpuFreqMHz(uint16_t mhz) override {
+    if (mhz == CPU_FREQ_DEFAULT) {
+      if (default_cpu_mhz == 0) return true;   // begin() not called: default unknown, nothing changed yet
+      mhz = default_cpu_mhz;
+    } else if (!isValidCpuFreqMHz(mhz, cpuFreqMaxMHz())) {
+      return false;
+    }
+    if (getCpuFrequencyMhz() == mhz) return true;
+    Serial.flush();
+    return setCpuFrequencyMhz(mhz);
+  }
 
   // Temperature from ESP32 MCU
   float getMCUTemperature() override {

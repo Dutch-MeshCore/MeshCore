@@ -31,10 +31,16 @@ packets bypass it. State is persisted to `/filter_prefs`.
 - `filter sender add <name> [secs] [prob]` / `remove` / `list` (up to 8; exact name, `Bot*` = prefix;
   `secs` 0 = block, else pass one message per `secs`; `prob` 1-100 = share of matches the rule decides)
 - `filter text add <pattern> [secs] [prob]` / `remove` / `list` (up to 8; substring, `^` = start of message)
+- Sender and text patterns also take `[a-z]` sets, `{n,m}` counts, `.{n,m}`, `a|b` alternatives, a closing `$`
+  and `\` escapes; a pattern without `[ { | \ $` matches as before
 - `filter watch add|remove|list <#name>` (up to 4 channels the rules may read, besides Public)
+- `filter watch add <name> <hex key>` (private channel by its 32/64 hex digit key; the key is never shown again)
+- `filter allow add|remove <sender> [channel]` / `list` (up to 8; sender skips the sender/text rules on
+  that channel, or on every channel when none is given)
+- `filter snr <dB>|off` (-30 to 20; do not relay floods heard below this SNR)
 - `filter age <minutes>|off` (1-10080; drop group texts on Public and watched channels older than
   this, by the repeater's clock; inactive while the clock is not set)
-- `filter stats <topic>` where topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|age`
+- `filter stats <topic>` where topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|allow|age|snr`
   (`air` = estimated airtime saved)
 
 ### Packet types
