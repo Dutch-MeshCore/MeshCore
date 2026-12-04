@@ -119,8 +119,8 @@ inline Radio2Route radio2RouteRetransmit(uint8_t arrived_on, bool is_flood, uint
 
 class Radio2Scheduler {
 public:
-  enum State : uint8_t { IDLE = 0, HOME, WAIT_SAFE, ALT, RETURNING };
-  enum Action : uint8_t { NONE = 0, GO_ALT, GO_HOME };
+  enum State : uint8_t { R2_IDLE = 0, R2_HOME, R2_WAIT_SAFE, R2_ALT, R2_RETURNING };
+  enum Action : uint8_t { R2_NONE = 0, R2_GO_ALT, R2_GO_HOME };
 
   struct Inputs {
     bool tx_busy;     // a transmit is in flight
@@ -130,7 +130,7 @@ public:
 
   uint32_t windows_run = 0, windows_skipped = 0, windows_cut = 0;
 
-  Radio2Scheduler() : _state(IDLE), _period(60000), _window(3000), _wait(2000), _cap(3000),
+  Radio2Scheduler() : _state(R2_IDLE), _period(60000), _window(3000), _wait(2000), _cap(3000),
                       _next(0), _mark(0) { }
 
   void configure(uint32_t period_ms, uint32_t window_ms, uint32_t wait_ms, uint32_t cap_ms) {
@@ -139,78 +139,78 @@ public:
   void setReturnCap(uint32_t cap_ms) { _cap = cap_ms; }
 
   // First window one full period from now.
-  void start(uint32_t now) { _state = HOME; _next = now + _period; }
+  void start(uint32_t now) { _state = R2_HOME; _next = now + _period; }
 
   // Back to idle. If the radio is on alt the caller must retune home itself.
-  void stop() { _state = IDLE; }
+  void stop() { _state = R2_IDLE; }
 
   void resetCounters() { windows_run = windows_skipped = windows_cut = 0; }
 
   State state() const { return _state; }
-  bool isRunning() const { return _state != IDLE; }
-  bool onAlt() const { return _state == ALT || _state == RETURNING; }
+  bool isRunning() const { return _state != R2_IDLE; }
+  bool onAlt() const { return _state == R2_ALT || _state == R2_RETURNING; }
 
   // ms left in the current alt window (0 if not in one)
   uint32_t windowRemaining(uint32_t now) const {
-    if (_state != ALT) return 0;
+    if (_state != R2_ALT) return 0;
     int32_t left = (int32_t)(_mark + _window - now);
     return left > 0 ? (uint32_t)left : 0;
   }
 
   // ms until the next window is due (0 if due/active or idle)
   uint32_t nextWindowIn(uint32_t now) const {
-    if (_state != HOME) return 0;
+    if (_state != R2_HOME) return 0;
     int32_t left = (int32_t)(_next - now);
     return left > 0 ? (uint32_t)left : 0;
   }
 
   Action tick(uint32_t now, const Inputs& in) {
     switch (_state) {
-      case IDLE:
-        return NONE;
+      case R2_IDLE:
+        return R2_NONE;
 
-      case HOME:
-        if (!reached(now, _next)) return NONE;
-        _state = WAIT_SAFE;
+      case R2_HOME:
+        if (!reached(now, _next)) return R2_NONE;
+        _state = R2_WAIT_SAFE;
         _mark = now;
         // fall through: maybe it is safe right now
 
-      case WAIT_SAFE:
+      case R2_WAIT_SAFE:
         if (!in.tx_busy && !in.rx_busy && !in.home_due) {
-          _state = ALT;
+          _state = R2_ALT;
           _mark = now;          // window start
           windows_run++;
-          return GO_ALT;
+          return R2_GO_ALT;
         }
         if ((uint32_t)(now - _mark) >= _wait) {
           windows_skipped++;    // home never went quiet: home wins, try next period
-          _state = HOME;
+          _state = R2_HOME;
           advanceNext(now);
         }
-        return NONE;
+        return R2_NONE;
 
-      case ALT:
-        if ((uint32_t)(now - _mark) < _window) return NONE;
-        _state = RETURNING;
+      case R2_ALT:
+        if ((uint32_t)(now - _mark) < _window) return R2_NONE;
+        _state = R2_RETURNING;
         _mark = now;            // return start
         // fall through
 
-      case RETURNING:
-        if (in.tx_busy) return NONE;   // never leave mid-TX (the dispatcher's own TX timeout bounds this)
-        if (in.rx_busy && (uint32_t)(now - _mark) < _cap) return NONE;
+      case R2_RETURNING:
+        if (in.tx_busy) return R2_NONE;   // never leave mid-TX (the dispatcher's own TX timeout bounds this)
+        if (in.rx_busy && (uint32_t)(now - _mark) < _cap) return R2_NONE;
         if (in.rx_busy) windows_cut++;   // channel stayed busy past the cap
-        _state = HOME;
+        _state = R2_HOME;
         advanceNext(now);
-        return GO_HOME;
+        return R2_GO_HOME;
     }
-    return NONE;
+    return R2_NONE;
   }
 
 private:
   State _state;
   uint32_t _period, _window, _wait, _cap;
   uint32_t _next;   // when the next window is due
-  uint32_t _mark;   // WAIT_SAFE: wait start; ALT: window start; RETURNING: return start
+  uint32_t _mark;   // R2_WAIT_SAFE: wait start; R2_ALT: window start; R2_RETURNING: return start
 
   static bool reached(uint32_t now, uint32_t t) { return (int32_t)(now - t) >= 0; }
 

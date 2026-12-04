@@ -44,6 +44,11 @@
 #include "BatteryGate.h"
 #include "Fleet.h"
 
+// Fleet jobs are compiled out on small-flash builds (DMC_NO_FLEET, set for STM32).
+#ifndef DMC_NO_FLEET
+  #define WITH_FLEET 1
+#endif
+
 #ifdef WITH_BRIDGE
 extern AbstractBridge* bridge;
 #endif
@@ -92,7 +97,11 @@ struct Radio2Stats {
   uint32_t drop_full, drop_expired, drop_listen, drop_pool;
 };
 
-class MyMesh : public mesh::Mesh, public CommonCLICallbacks, public FleetHost {
+class MyMesh : public mesh::Mesh, public CommonCLICallbacks
+#ifdef WITH_FLEET
+  , public FleetHost
+#endif
+{
   FILESYSTEM* _fs;
   uint32_t last_millis;
   uint64_t uptime_millis;
@@ -117,7 +126,9 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks, public FleetHost {
   bool region_load_active;
   unsigned long dirty_contacts_expiry;
   Filter _filter;
+#ifdef WITH_FLEET
   Fleet _fleet;
+#endif
   MeshClock _mesh_clock;              // mesh clock sync: UTC from signed advert timestamps (opt-in)
   unsigned long next_mesh_clock_check;
   unsigned long next_dc_gate_check;   // duty-cycle region gating: next evaluation time
@@ -232,6 +243,7 @@ protected:
 
   void sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, uint8_t path_hash_size);
 
+#ifdef WITH_FLEET
   // fleet jobs (see Fleet.h)
   int searchChannelsByHash(const uint8_t* hash, mesh::GroupChannel channels[], int max_matches) override;
   void onGroupDataRecv(mesh::Packet* packet, uint8_t type, const mesh::GroupChannel& channel, uint8_t* data, size_t len) override;
@@ -247,6 +259,7 @@ protected:
   uint32_t fleetRandom(uint32_t max) override;
   void fleetSavePrefs() override;
   void fleetSaveReplay() override;
+#endif
 
 public:
   MyMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh::MillisecondClock& ms, mesh::RNG& rng, mesh::RTCClock& rtc, mesh::MeshTables& tables);
