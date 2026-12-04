@@ -32,10 +32,17 @@ ACL-contactpakketten worden overgeslagen. De status wordt bewaard in `/filter_pr
 - `filter sender add <naam> [secs] [prob]` / `remove` / `list` (max. 8; naam exact, `Bot*` = prefix;
   `secs` 0 = blokkeren, anders 1 bericht per `secs` doorlaten; `prob` 1-100 = aandeel dat de regel beslist)
 - `filter text add <patroon> [secs] [prob]` / `remove` / `list` (max. 8; substring, `^` = begin van het bericht)
+- Afzender- en tekstpatronen kennen ook sets `[a-z]`, aantallen `{n,m}`, `.{n,m}`, alternatieven `a|b`, een
+  afsluitende `$` en `\`-escapes; een patroon zonder `[ { | \ $` werkt zoals voorheen
 - `filter watch add|remove|list <#naam>` (max. 4 kanalen die de regels mogen lezen, naast Public)
+- `filter watch add <naam> <hex-sleutel>` (privékanaal met zijn sleutel van 32/64 hex-tekens; de sleutel wordt nooit
+  meer getoond)
+- `filter allow add|remove <afzender> [kanaal]` / `list` (max. 8; afzender passeert de afzender-/tekstregels op
+  dat kanaal, of op elk kanaal als er geen is opgegeven)
+- `filter snr <dB>|off` (-30 tot 20; floods die zwakker binnenkomen niet doorsturen)
 - `filter age <minuten>|off` (1-10080; groepsberichten op Public en gevolgde kanalen die ouder zijn
   dan dit worden gedropt, volgens de klok van de repeater; doet niets zolang de klok niet is gezet)
-- `filter stats <topic>` met topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|age`
+- `filter stats <topic>` met topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|allow|age|snr`
   (`air` = geschatte bespaarde zendtijd)
 
 ### Pakkettypes

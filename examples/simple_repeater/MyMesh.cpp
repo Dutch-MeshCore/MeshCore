@@ -795,6 +795,14 @@ void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32
       putNeighbour(id, timestamp, packet->getSNR());
     }
   }
+
+  // mesh clock sync: every verified advert (signature checked by Mesh) is a
+  // time sample, except shared contacts, which may be stale re-sends
+  if (_mesh_clock.isEnabled() && !isShare(packet)) {
+    if (_mesh_clock.addSample(id.pub_key, timestamp, (uint32_t)(uptime_millis / 1000))) {
+      checkMeshClock();
+    }
+  }
 }
 
 void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, const uint8_t *secret,
@@ -1011,7 +1019,9 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
       telemetry(MAX_PACKET_PAYLOAD - 4),
       discover_limiter(4, 120),  // max 4 every 2 minutes
       anon_limiter(4, 180),   // max 4 every 3 minutes
-      _filter(acl, rtc)
+      _filter(acl, rtc),
+      // samples stamped before this firmware was built are not plausible
+      _mesh_clock(DateTime(__DATE__, __TIME__).unixtime() - 86400)
 #if defined(WITH_RS232_BRIDGE)
       , bridge(&_prefs, WITH_RS232_BRIDGE, _mgr, &rtc)
 #endif
@@ -1030,6 +1040,7 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
   recv_pkt_region = NULL;
   next_dc_gate_check = 0;
   dc_gate_level = 0;
+  next_mesh_clock_check = 0;
 
 #if MAX_NEIGHBOURS
   memset(neighbours, 0, sizeof(neighbours));
@@ -1062,6 +1073,12 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
   _prefs.dc_gate_enabled = 0;
   _prefs.dc_gate_threshold = 35;  // start gating above 35% true TX duty cycle
   _prefs.dc_gate_hysteresis = 10; // recover below 25%
+
+  // mesh clock sync defaults (feature is opt-in, off by default)
+  _prefs.clock_mesh = 0;
+  _prefs.clock_mesh_quorum = MeshClock::QUORUM_DEFAULT;
+  _prefs.clock_mesh_window = MeshClock::WINDOW_DEFAULT;
+  _prefs.clock_mesh_timeout = MeshClock::TIMEOUT_DEFAULT;
 
   // bridge defaults
   _prefs.bridge_enabled = 1;    // enabled
@@ -1105,6 +1122,7 @@ void MyMesh::begin(FILESYSTEM *fs) {
   region_map.load(_fs);
   _filter.setRadio(_radio);   // for the saved-airtime estimate on drops
   _filter.load(_fs);
+  applyMeshClockPrefs();
 
   // establish default-scope
   {
@@ -1439,13 +1457,119 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
       sendNodeDiscoverReq();
       strcpy(reply, "OK - Discover sent");
     }
+  } else if (memcmp(command, "clock mesh", 10) == 0 && (command[10] == 0 || command[10] == ' ')) {
+    handleMeshClockCommand(&command[10], reply);
   } else if (memcmp(command, "filter", 6) == 0) {
     _filter.handleCommand(_fs, command, reply);
   } else if (strcmp(command, "get dc.gate.status") == 0) {
     sprintf(reply, "> duty %d%%, gate level %d/%d", (int)getTxDutyCyclePercent(),
             (int)dc_gate_level, (int)region_map.getMaxGateLevel());
   } else{
+    // an admin setting the clock takes it over from mesh clock sync
+    bool sets_clock = memcmp(command, "time ", 5) == 0 || memcmp(command, "clock sync", 10) == 0;
     _cli.handleCommand(sender_timestamp, command, reply);  // common CLI commands
+    if (sets_clock && memcmp(reply, "OK", 2) == 0) {
+      _mesh_clock.markExternal(MeshClock::SRC_ADMIN);
+    }
+  }
+}
+
+void MyMesh::applyMeshClockPrefs() {
+  // out-of-range stored values fall back to the defaults
+  if (!_mesh_clock.setQuorum(_prefs.clock_mesh_quorum)) _prefs.clock_mesh_quorum = _mesh_clock.getQuorum();
+  if (!_mesh_clock.setWindow(_prefs.clock_mesh_window)) _prefs.clock_mesh_window = _mesh_clock.getWindow();
+  if (!_mesh_clock.setTimeout(_prefs.clock_mesh_timeout)) _prefs.clock_mesh_timeout = _mesh_clock.getTimeout();
+  _mesh_clock.setEnabled(_prefs.clock_mesh != 0);
+}
+
+void MyMesh::checkMeshClock() {
+#if ENV_INCLUDE_GPS == 1
+  // GPS owns the clock once it has a fix: mesh time never competes with it
+  LocationProvider* loc = sensors.getLocationProvider();
+  if (_prefs.gps_enabled && loc != NULL && loc->hasValidFix()) {
+    _mesh_clock.markExternal(MeshClock::SRC_GPS);
+  }
+#endif
+  uint32_t new_time;
+  uint32_t now = getRTCClock()->getCurrentTime();
+  if (_mesh_clock.poll(now, (uint32_t)(uptime_millis / 1000), &new_time)) {
+    getRTCClock()->setCurrentTime(new_time);
+    MESH_DEBUG_PRINTLN("mesh clock: set to %lu (was %lu)", (unsigned long)new_time, (unsigned long)now);
+  }
+}
+
+static bool parseClockArg(const char* s, uint32_t* out) {
+  if (*s == 0) return false;
+  uint32_t v = 0;
+  for (; *s; s++) {
+    if (*s < '0' || *s > '9' || v > 100000) return false;
+    v = v * 10 + (*s - '0');
+  }
+  *out = v;
+  return true;
+}
+
+static void formatClockTime(uint32_t t, char* out, size_t out_size) {
+  DateTime dt = DateTime(t);
+  snprintf(out, out_size, "%02d:%02d %d/%d/%d", dt.hour(), dt.minute(), dt.day(), dt.month(), dt.year());
+}
+
+void MyMesh::handleMeshClockCommand(const char* args, char* reply) {
+  while (*args == ' ') args++;
+  uint32_t v;
+  if (*args == 0) {   // status
+    char now_s[24], last_s[24], step_s[16];
+    formatClockTime(getRTCClock()->getCurrentTime(), now_s, sizeof(now_s));
+    MeshClock::State st = _mesh_clock.getState();
+    if (st == MeshClock::OFF) {
+      sprintf(reply, "> off, now %s UTC", now_s);
+    } else if (st == MeshClock::STANDBY) {
+      sprintf(reply, "> on, standby (%s), now %s UTC", MeshClock::sourceName(_mesh_clock.getSource()), now_s);
+    } else {
+      if (_mesh_clock.getSyncCount() > 0) {
+        formatClockTime(_mesh_clock.getLastSyncTime(), last_s, sizeof(last_s));
+        MeshClock::formatStep(_mesh_clock.getLastStep(), step_s, sizeof(step_s));
+      } else {
+        strcpy(last_s, "never");
+        step_s[0] = 0;
+      }
+      sprintf(reply, "> on, %s, src %d/%d w%us t%um, last %s%s%s, now %s UTC",
+              MeshClock::stateName(st), _mesh_clock.getSourceCount(), (int)_mesh_clock.getQuorum(),
+              (unsigned)_mesh_clock.getWindow(), (unsigned)_mesh_clock.getTimeout(),
+              last_s, step_s[0] ? " " : "", step_s, now_s);
+    }
+  } else if (strcmp(args, "on") == 0 || strcmp(args, "off") == 0) {
+    _prefs.clock_mesh = args[1] == 'n' ? 1 : 0;
+    _mesh_clock.setEnabled(_prefs.clock_mesh != 0);
+    savePrefs();
+    if (_prefs.clock_mesh) checkMeshClock();   // decide ownership right away
+    strcpy(reply, "OK");
+  } else if (memcmp(args, "quorum ", 7) == 0) {
+    if (parseClockArg(&args[7], &v) && _mesh_clock.setQuorum(v)) {
+      _prefs.clock_mesh_quorum = (uint8_t)v;
+      savePrefs();
+      strcpy(reply, "OK");
+    } else {
+      sprintf(reply, "Err - quorum %d-%d", (int)MeshClock::QUORUM_MIN, (int)MeshClock::QUORUM_MAX);
+    }
+  } else if (memcmp(args, "window ", 7) == 0) {
+    if (parseClockArg(&args[7], &v) && _mesh_clock.setWindow(v)) {
+      _prefs.clock_mesh_window = (uint16_t)v;
+      savePrefs();
+      strcpy(reply, "OK");
+    } else {
+      sprintf(reply, "Err - window %u-%u secs", (unsigned)MeshClock::WINDOW_MIN, (unsigned)MeshClock::WINDOW_MAX);
+    }
+  } else if (memcmp(args, "timeout ", 8) == 0) {
+    if (parseClockArg(&args[8], &v) && _mesh_clock.setTimeout(v)) {
+      _prefs.clock_mesh_timeout = (uint16_t)v;
+      savePrefs();
+      strcpy(reply, "OK");
+    } else {
+      sprintf(reply, "Err - timeout %u-%u mins", (unsigned)MeshClock::TIMEOUT_MIN, (unsigned)MeshClock::TIMEOUT_MAX);
+    }
+  } else {
+    strcpy(reply, "Err - clock mesh [on|off|quorum N|window secs|timeout mins]");
   }
 }
 
@@ -1529,6 +1653,12 @@ void MyMesh::loop() {
   if (dirty_contacts_expiry && millisHasNowPassed(dirty_contacts_expiry)) {
     acl.save(_fs);
     dirty_contacts_expiry = 0;
+  }
+
+  // mesh clock sync: notice a clock set elsewhere, re-sync for drift
+  if (_mesh_clock.isEnabled() && millisHasNowPassed(next_mesh_clock_check)) {
+    checkMeshClock();
+    next_mesh_clock_check = futureMillis(60000);
   }
 
   // duty-cycle region gating: progressively shed outer regions when TX duty cycle is high,

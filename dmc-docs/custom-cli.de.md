@@ -32,10 +32,17 @@ ACL-Kontaktpakete werden übersprungen. Der Zustand wird in `/filter_prefs` gesp
 - `filter sender add <name> [secs] [prob]` / `remove` / `list` (bis zu 8; Name exakt, `Bot*` = Präfix;
   `secs` 0 = blockieren, sonst eine Nachricht pro `secs` durchlassen; `prob` 1-100 = Anteil, den die Regel entscheidet)
 - `filter text add <muster> [secs] [prob]` / `remove` / `list` (bis zu 8; Teilstring, `^` = Nachrichtenanfang)
+- Absender- und Textmuster kennen auch Mengen `[a-z]`, Anzahlen `{n,m}`, `.{n,m}`, Alternativen `a|b`, ein
+  abschließendes `$` und `\`-Escapes; ein Muster ohne `[ { | \ $` wirkt wie bisher
 - `filter watch add|remove|list <#name>` (bis zu 4 Kanäle, die die Regeln lesen dürfen, neben Public)
+- `filter watch add <name> <hex-schlüssel>` (privater Kanal mit seinem Schlüssel aus 32/64 Hex-Zeichen; der
+  Schlüssel wird nie wieder angezeigt)
+- `filter allow add|remove <absender> [kanal]` / `list` (bis zu 8; der Absender umgeht die Absender-/Textregeln auf
+  diesem Kanal, oder auf jedem Kanal, wenn keiner angegeben ist)
+- `filter snr <dB>|off` (-30 bis 20; Floods, die schwächer empfangen werden, nicht weiterleiten)
 - `filter age <Minuten>|off` (1-10080; verwirft Gruppennachrichten auf Public und beobachteten
   Kanälen, die älter sind, nach der Uhr des Repeaters; inaktiv, solange die Uhr nicht gestellt ist)
-- `filter stats <topic>` mit topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|age`
+- `filter stats <topic>` mit topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|allow|age|snr`
   (`air` = geschätzte eingesparte Sendezeit)
 
 ### Pakettypen
