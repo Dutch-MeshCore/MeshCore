@@ -9,6 +9,7 @@
 #include <helpers/CommonRadioPrefs.h>
 #include <helpers/CommonGpsPrefs.h>
 #include <helpers/DynamicConfigSerializer.h>
+#include <helpers/Radio2.h>
 
 #if defined(WITH_RS232_BRIDGE) || defined(WITH_ESPNOW_BRIDGE)
 #define WITH_BRIDGE
@@ -83,6 +84,7 @@ public:
   uint8_t dc_gate_hysteresis = 10;// recover margin in %: re-enable regions below (threshold - hysteresis)
   uint8_t dutycycle_auto = 1;   // derive the duty cycle limit from freq (boolean)
   uint8_t extra_sf[4];
+  Radio2Prefs radio2;           // second LoRa preset visited in scheduled windows (repeater, off by default)
 
 private:
   class RadioPrefs : public CommonRadioPrefs {
@@ -257,6 +259,29 @@ private:
   };
   RoomPrefs room;
 
+  class Radio2Serializer : public ConfigSerializer {
+    NodePrefs* _parent;
+  protected:
+    void structure() override {
+      Radio2Prefs& r = _parent->radio2;
+      def("on", r.enabled);
+      def("freq", r.freq);
+      def("bw", r.bw);
+      def("sf", r.sf);
+      def("cr", r.cr);
+      def("period", r.period_s);
+      def("window", r.window_ms);
+      def("wait", r.wait_ms);
+      def("ttl", r.ttl_s);
+      def("tx", r.tx);
+      def("cross", r.cross);
+      def("dir", r.dir);
+    }
+  public:
+    Radio2Serializer(NodePrefs* parent) : _parent(parent) { }
+  };
+  Radio2Serializer radio2_ser;
+
   DynamicConfigSerializer custom;
 
 protected:
@@ -276,11 +301,12 @@ protected:
     def("repeat", repeat);
     def("room", room);
     def("power", power);
+    def("radio2", radio2_ser);
     def("custom", custom);
   }
 
 public:
-  NodePrefs() : ConfigSerializer(), bridge(this), gps(this), radio(this), power(this), repeat(this), room(this), custom(&radio) {
+  NodePrefs() : ConfigSerializer(), bridge(this), gps(this), radio(this), power(this), repeat(this), room(this), radio2_ser(this), custom(&radio) {
     node_name[0] = 0;
     password[0] = 0;
     guest_password[0] = 0;

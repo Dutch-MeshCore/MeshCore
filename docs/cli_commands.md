@@ -352,6 +352,45 @@ filter stats hops
 
 ---
 
+## Second Preset: radio2 (Repeater Only)
+
+`radio2` lets a repeater with one LoRa chip visit a second preset in short,
+scheduled windows: to listen there and, by policy, to carry adverts and
+group-channel floods between the two networks (for example two neighbouring
+countries' presets at a border). The normal preset stays the home preset; the
+radio only leaves it when nothing is being sent or received and the home send
+queue is empty. **Off by default**; settings are stored in `prefs.json`.
+
+DMs, ACKs, path returns and traces never cross. Traffic heard on the second
+preset is never repeated there, only carried home. Replies to requests made on
+the second preset go out on the second preset. The packet filter, hop limits,
+region scopes and `dc.gate` apply to both presets, and each preset has its own
+duty-cycle budget (from its own frequency when `dutycycle` is automatic).
+
+**Cost:** the repeater cannot hear the home preset for `window` every `period`
+(5 % with the defaults), so direct messages routed through it are lost during a
+window. Do not use it on a backbone hop. It is a sampling bridge: it only hears
+packets that are on air during its window.
+
+**Commands:**
+- `radio2` — show the settings
+- `radio2 params <freq>,<bw>,<sf>,<cr>` — the second preset, e.g. `radio2 params 869.618,62.5,8,8`
+- `radio2 on` / `radio2 off`
+- `radio2 period <10-3600>` — seconds between windows (default `60`)
+- `radio2 window <500-60000>` — ms per window (default `3000`, capped to a quarter of the period)
+- `radio2 wait <0-30000>` — ms to wait for home to go quiet before skipping a window (default `2000`)
+- `radio2 ttl <0-7200>` — seconds a packet may wait for the second preset (default `0` = 2 periods)
+- `radio2 tx on|off` — `off` = listen only on the second preset (default `on`)
+- `radio2 cross none|adverts|channels|all` — what may cross (default `all`)
+- `radio2 dir in|out|both` — `in` = second preset to home, `out` = home to second preset (default `both`)
+- `radio2 status` — state, seconds to the next window, queue, windows run/skipped/cut, drops
+- `radio2 stats` — per-preset RX/TX counts and airtime, packets crossed in/out
+- `radio2 stats reset`
+
+A `WARN` in `radio2 status` means the window is shorter than twice the airtime
+of a full-size packet on the second preset. Power saving stays awake while
+`radio2` is on, and `tempradio` pauses it.
+
 ## Companion Receive Filter (Companion Only)
 
 The DMC companion firmware has its own `filter` command that keeps junk and unwanted channel messages out of the app. It is sent through the app's command console (`CMD_RUN_CLI_COMMAND`), USB serial, or remote CLI. Settings are persisted to `/cfilter.json`. Disabled by default; direct and addressed traffic is never filtered.
