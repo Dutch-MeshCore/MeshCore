@@ -161,6 +161,8 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 **Note:** Output format: `{"battery_mv":<mV>,"uptime_secs":<secs>,"errors":<flags>,"queue_len":<count>}`
 
+**Note:** On a repeater with the [battery gate](#battery-gate-repeater-only) on, two fields are added: `"bat_gate":"forwarding"|"suspended"` and `"bat_gate_held":<packets not relayed while suspended>`.
+
 **Note:** `errors` is a bitmask shown as "Debug flags" in the app's repeater status.
 
 | Value | Flag | Meaning |
@@ -924,6 +926,53 @@ top of an existing filter configuration without disturbing it. Directed
 
 **Notes:** Refer to the node's manual for the correct settings to use.
 **Setting a value too high may violate the laws in your country.**
+
+---
+
+#### Battery gate (repeater only)
+
+Stops this repeater relaying other nodes' traffic when its battery runs low, and
+starts relaying again by itself once the battery has recovered. While suspended
+the repeater stays reachable: it keeps advertising, accepts admin logins, answers
+CLI and status requests and reports telemetry. Only relaying (flood and direct)
+stops. Opt-in and **off by default**; when off, no extra battery readings are
+taken and the repeater behaves exactly as before.
+
+**Usage:**
+- `set bat.gate <on|off>` — enable or disable the feature (`1`/`0` work too)
+- `get bat.gate` — show whether it is on or off
+- `set bat.gate.cut <mV>` — suspend relaying below this battery voltage (at least 2000, and below `bat.gate.resume`)
+- `get bat.gate.cut`
+- `set bat.gate.resume <mV>` — resume relaying at or above this voltage (above `bat.gate.cut`, at most 30000)
+- `get bat.gate.resume`
+- `get bat.gate.status` — on/off, state, last reading, thresholds, seconds in the current state, how often it suspended and how many packets it held back
+
+**Defaults:** off; cut `3400` mV; resume `3600` mV (a single Li-ion cell). Set
+your own values for LiFePO4 or multi-cell packs.
+
+**How it decides:**
+
+The battery is read every 10 seconds. The repeater suspends after 6 readings in a
+row (one minute) below the cut, and resumes after 6 readings in a row at or above
+the resume voltage. A reading between the two thresholds changes nothing, and any
+reading that breaks a run starts the count again, so a voltage sag while
+transmitting or a short charging spike never flips the state.
+
+Boards without a battery reading (they report below 1000 mV) never suspend;
+`get bat.gate.status` then shows `no battery reading`. If the reading disappears
+while suspended, the repeater resumes relaying rather than staying deaf.
+
+**Examples:**
+- `set bat.gate on`
+- `set bat.gate.cut 3200` then `set bat.gate.resume 3500` — LiFePO4-style thresholds
+- `get bat.gate.status` — e.g. `> on, suspended, 3381 mV, cut 3400/resume 3600 mV, for 1260s, suspended 1x, held 412`
+
+**Notes:**
+- When moving both thresholds up, set `bat.gate.resume` first; moving both down, set `bat.gate.cut` first (the resume voltage must always stay above the cut).
+- The gate runs after the hop limits, region checks and loop detection, and before the [packet filter](#packet-filter-repeater-only). `held` therefore counts only packets the repeater would otherwise have relayed (before filtering); they do **not** appear in `filter stats`, and a suspended repeater spends none of the filter's rate budget. It is independent of [duty-cycle region gating](#duty-cycle-region-gating); both only ever deny relaying.
+- While suspended, the "disabled" bit in the features byte of the repeater's anonymous clock reply is set, the same as with `set repeat off`.
+- With the gate on, `stats-core` gains `"bat_gate":"forwarding"|"suspended"` and `"bat_gate_held":<count>`. `clear stats` resets the held and suspended counts, not the state.
+- Turning the gate off while suspended resumes relaying at once. After a reboot the repeater starts relaying and suspends again after a minute if the battery is still low.
 
 ---
 

@@ -39,6 +39,7 @@
 #include <helpers/RoutingPolicy.h>
 #include "RateLimiter.h"
 #include "Filter.h"
+#include "BatteryGate.h"
 
 #ifdef WITH_BRIDGE
 extern AbstractBridge* bridge;
@@ -106,6 +107,13 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   Filter _filter;
   unsigned long next_dc_gate_check;   // duty-cycle region gating: next evaluation time
   uint8_t dc_gate_level;              // current number of outer layers gated (0 = none)
+  BatteryGate bat_gate;               // low-battery relay suspension (state + counters)
+  unsigned long next_bat_gate_check;  // battery gate: next battery reading
+
+  uint32_t getUptimeSecs() const { return (uint32_t)(uptime_millis / 1000); }
+  // set/get bat.gate[.cut|.resume|.status]; false when `command` is not one of them
+  bool handleBatGateCommand(const char* command, char* reply);
+  void formatBatGateStatus(char* reply);
 #if MAX_NEIGHBOURS
   NeighbourInfo neighbours[MAX_NEIGHBOURS];
 #endif
