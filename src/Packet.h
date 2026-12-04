@@ -49,6 +49,7 @@ public:
   uint8_t path[MAX_PATH_SIZE];
   uint8_t payload[MAX_PACKET_PAYLOAD];
   int8_t _snr;
+  uint8_t _preset;   // radio preset this packet was received on / is to be sent on (0 = home; see radio2)
 
   /**
    * \brief calculate the hash of payload + type
