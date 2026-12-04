@@ -1154,6 +1154,8 @@ void MyMesh::begin(FILESYSTEM *fs) {
   radio_driver.setTxPower(_prefs.tx_power_dbm);
 
   radio_driver.setRxBoostedGainMode(_prefs.rx_boosted_gain);
+  radio_driver.setRxPowerSave(_prefs.rx_powersave);   // 0 = off: continuous receive as before
+  if (_prefs.cpu_freq_mhz != 0) board.setCpuFreqMHz(_prefs.cpu_freq_mhz);   // 0 = keep the build default clock
   MESH_DEBUG_PRINTLN("RX Boosted Gain Mode: %s",
                      radio_driver.getRxBoostedGainMode() ? "Enabled" : "Disabled");
 
