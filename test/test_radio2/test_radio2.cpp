@@ -72,8 +72,8 @@ TEST(Radio2Policy, AltFloodIsCarriedHomeOnlyWhenInAllowed_EvenListenOnly) {
 TEST(Radio2Scheduler, IdleUntilStartedAndDoesNothing) {
   S s;
   EXPECT_FALSE(s.isRunning());
-  EXPECT_EQ(S::NONE, s.tick(0, quiet()));
-  EXPECT_EQ(S::NONE, s.tick(1000000, quiet()));
+  EXPECT_EQ(S::R2_NONE, s.tick(0, quiet()));
+  EXPECT_EQ(S::R2_NONE, s.tick(1000000, quiet()));
 }
 
 TEST(Radio2Scheduler, RunsOneWindowPerPeriod) {
@@ -81,17 +81,17 @@ TEST(Radio2Scheduler, RunsOneWindowPerPeriod) {
   s.configure(60000, 3000, 2000, 2500);
   s.start(1000);
   EXPECT_EQ(60000u, s.nextWindowIn(1000));
-  EXPECT_EQ(S::NONE, s.tick(60999, quiet()));
-  EXPECT_EQ(S::GO_ALT, s.tick(61000, quiet()));
+  EXPECT_EQ(S::R2_NONE, s.tick(60999, quiet()));
+  EXPECT_EQ(S::R2_GO_ALT, s.tick(61000, quiet()));
   EXPECT_TRUE(s.onAlt());
   EXPECT_EQ(3000u, s.windowRemaining(61000));
   EXPECT_EQ(1000u, s.windowRemaining(63000));
-  EXPECT_EQ(S::NONE, s.tick(63999, quiet()));
-  EXPECT_EQ(S::GO_HOME, s.tick(64000, quiet()));
+  EXPECT_EQ(S::R2_NONE, s.tick(63999, quiet()));
+  EXPECT_EQ(S::R2_GO_HOME, s.tick(64000, quiet()));
   EXPECT_FALSE(s.onAlt());
   // the phase is kept: next window one period after the first was due
   EXPECT_EQ(121000u - 64000u, s.nextWindowIn(64000));
-  EXPECT_EQ(S::GO_ALT, s.tick(121000, quiet()));
+  EXPECT_EQ(S::R2_GO_ALT, s.tick(121000, quiet()));
   EXPECT_EQ(2u, s.windows_run);
 }
 
@@ -99,11 +99,11 @@ TEST(Radio2Scheduler, NeverLeavesHomeMidTxMidRxOrWithHomeTrafficDue) {
   S s;
   s.configure(10000, 1000, 5000, 1000);
   s.start(0);
-  EXPECT_EQ(S::NONE, s.tick(10000, txBusy()));
-  EXPECT_EQ(S::NONE, s.tick(10100, rxBusy()));
-  EXPECT_EQ(S::NONE, s.tick(10200, homeDue()));
-  EXPECT_EQ(S::WAIT_SAFE, s.state());
-  EXPECT_EQ(S::GO_ALT, s.tick(10300, quiet()));
+  EXPECT_EQ(S::R2_NONE, s.tick(10000, txBusy()));
+  EXPECT_EQ(S::R2_NONE, s.tick(10100, rxBusy()));
+  EXPECT_EQ(S::R2_NONE, s.tick(10200, homeDue()));
+  EXPECT_EQ(S::R2_WAIT_SAFE, s.state());
+  EXPECT_EQ(S::R2_GO_ALT, s.tick(10300, quiet()));
   // window measured from when we actually left
   EXPECT_EQ(1000u, s.windowRemaining(10300));
 }
@@ -112,34 +112,34 @@ TEST(Radio2Scheduler, SkipsTheWindowWhenHomeNeverGoesQuiet) {
   S s;
   s.configure(10000, 1000, 2000, 1000);
   s.start(0);
-  EXPECT_EQ(S::NONE, s.tick(10000, homeDue()));
-  EXPECT_EQ(S::NONE, s.tick(11999, homeDue()));
-  EXPECT_EQ(S::NONE, s.tick(12000, homeDue()));
-  EXPECT_EQ(S::HOME, s.state());
+  EXPECT_EQ(S::R2_NONE, s.tick(10000, homeDue()));
+  EXPECT_EQ(S::R2_NONE, s.tick(11999, homeDue()));
+  EXPECT_EQ(S::R2_NONE, s.tick(12000, homeDue()));
+  EXPECT_EQ(S::R2_HOME, s.state());
   EXPECT_EQ(1u, s.windows_skipped);
   EXPECT_EQ(0u, s.windows_run);
   // not made up: next attempt one period after the skipped one was due
-  EXPECT_EQ(S::NONE, s.tick(19999, quiet()));
-  EXPECT_EQ(S::GO_ALT, s.tick(20000, quiet()));
+  EXPECT_EQ(S::R2_NONE, s.tick(19999, quiet()));
+  EXPECT_EQ(S::R2_GO_ALT, s.tick(20000, quiet()));
 }
 
 TEST(Radio2Scheduler, ZeroWaitMeansGoNowOrSkip) {
   S s;
   s.configure(10000, 1000, 0, 1000);
   s.start(0);
-  EXPECT_EQ(S::NONE, s.tick(10000, rxBusy()));
+  EXPECT_EQ(S::R2_NONE, s.tick(10000, rxBusy()));
   EXPECT_EQ(1u, s.windows_skipped);
-  EXPECT_EQ(S::HOME, s.state());
+  EXPECT_EQ(S::R2_HOME, s.state());
 }
 
 TEST(Radio2Scheduler, ReturnWaitsForTxWithoutLimit) {
   S s;
   s.configure(10000, 1000, 0, 500);
   s.start(0);
-  ASSERT_EQ(S::GO_ALT, s.tick(10000, quiet()));
-  EXPECT_EQ(S::NONE, s.tick(11000, txBusy()));
-  EXPECT_EQ(S::NONE, s.tick(15000, txBusy()));   // past the cap, still mid-TX: stay
-  EXPECT_EQ(S::GO_HOME, s.tick(15001, quiet()));
+  ASSERT_EQ(S::R2_GO_ALT, s.tick(10000, quiet()));
+  EXPECT_EQ(S::R2_NONE, s.tick(11000, txBusy()));
+  EXPECT_EQ(S::R2_NONE, s.tick(15000, txBusy()));   // past the cap, still mid-TX: stay
+  EXPECT_EQ(S::R2_GO_HOME, s.tick(15001, quiet()));
   EXPECT_EQ(0u, s.windows_cut);
 }
 
@@ -147,10 +147,10 @@ TEST(Radio2Scheduler, ReturnWaitsForRxUpToTheCap) {
   S s;
   s.configure(10000, 1000, 0, 500);
   s.start(0);
-  ASSERT_EQ(S::GO_ALT, s.tick(10000, quiet()));
-  EXPECT_EQ(S::NONE, s.tick(11000, rxBusy()));
-  EXPECT_EQ(S::NONE, s.tick(11499, rxBusy()));
-  EXPECT_EQ(S::GO_HOME, s.tick(11500, rxBusy()));
+  ASSERT_EQ(S::R2_GO_ALT, s.tick(10000, quiet()));
+  EXPECT_EQ(S::R2_NONE, s.tick(11000, rxBusy()));
+  EXPECT_EQ(S::R2_NONE, s.tick(11499, rxBusy()));
+  EXPECT_EQ(S::R2_GO_HOME, s.tick(11500, rxBusy()));
   EXPECT_EQ(1u, s.windows_cut);
 }
 
@@ -158,9 +158,9 @@ TEST(Radio2Scheduler, ReturnAfterRxFinishesIsNotACut) {
   S s;
   s.configure(10000, 1000, 0, 500);
   s.start(0);
-  ASSERT_EQ(S::GO_ALT, s.tick(10000, quiet()));
-  EXPECT_EQ(S::NONE, s.tick(11000, rxBusy()));
-  EXPECT_EQ(S::GO_HOME, s.tick(11200, quiet()));
+  ASSERT_EQ(S::R2_GO_ALT, s.tick(10000, quiet()));
+  EXPECT_EQ(S::R2_NONE, s.tick(11000, rxBusy()));
+  EXPECT_EQ(S::R2_GO_HOME, s.tick(11200, quiet()));
   EXPECT_EQ(0u, s.windows_cut);
 }
 
@@ -168,10 +168,10 @@ TEST(Radio2Scheduler, LongStallDoesNotQueueBackToBackWindows) {
   S s;
   s.configure(10000, 1000, 0, 500);
   s.start(0);
-  ASSERT_EQ(S::GO_ALT, s.tick(10000, quiet()));
-  ASSERT_EQ(S::GO_HOME, s.tick(55000, quiet()));   // returned very late
+  ASSERT_EQ(S::R2_GO_ALT, s.tick(10000, quiet()));
+  ASSERT_EQ(S::R2_GO_HOME, s.tick(55000, quiet()));   // returned very late
   EXPECT_EQ(5000u, s.nextWindowIn(55000));            // next on the grid, in the future
-  EXPECT_EQ(S::NONE, s.tick(55001, quiet()));
+  EXPECT_EQ(S::R2_NONE, s.tick(55001, quiet()));
 }
 
 TEST(Radio2Scheduler, HandlesMillisWrap) {
@@ -179,20 +179,20 @@ TEST(Radio2Scheduler, HandlesMillisWrap) {
   s.configure(10000, 1000, 0, 500);
   uint32_t t0 = 0xFFFFF000u;
   s.start(t0);
-  EXPECT_EQ(S::NONE, s.tick(t0 + 9999, quiet()));
-  EXPECT_EQ(S::GO_ALT, s.tick(t0 + 10000, quiet()));   // wraps past zero
-  EXPECT_EQ(S::GO_HOME, s.tick(t0 + 11000, quiet()));
+  EXPECT_EQ(S::R2_NONE, s.tick(t0 + 9999, quiet()));
+  EXPECT_EQ(S::R2_GO_ALT, s.tick(t0 + 10000, quiet()));   // wraps past zero
+  EXPECT_EQ(S::R2_GO_HOME, s.tick(t0 + 11000, quiet()));
 }
 
 TEST(Radio2Scheduler, StopFromAnyState) {
   S s;
   s.configure(10000, 1000, 0, 500);
   s.start(0);
-  ASSERT_EQ(S::GO_ALT, s.tick(10000, quiet()));
+  ASSERT_EQ(S::R2_GO_ALT, s.tick(10000, quiet()));
   s.stop();
   EXPECT_FALSE(s.isRunning());
   EXPECT_FALSE(s.onAlt());
-  EXPECT_EQ(S::NONE, s.tick(20000, quiet()));
+  EXPECT_EQ(S::R2_NONE, s.tick(20000, quiet()));
 }
 
 // ---- alt queue -----------------------------------------------------------------
