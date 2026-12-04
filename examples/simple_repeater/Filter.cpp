@@ -4,15 +4,19 @@
 // close to the limit, so guard it at compile time rather than let a future
 // subcommand overflow it silently.
 static const char FILTER_HELP[] =
-    "> filter [ help | on | off | reset | dryrun | types | count | stats | hops | rate | channel | hash | malformed | advert | path | sender | text | watch | age ]";
+    "> filter [help|on|off|reset|dryrun|types|count|stats|hops|rate|channel|hash|malformed|advert|path|sender|text|watch|allow|age|snr]";
 static const char FILTER_STATS_HELP[] =
-    "> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | age ]";
+    "> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr ]";
 static const char FILTER_PATH_HELP[] =
     "> filter path [ list | add | remove ] <hex prefix, 2-8 digits>";
 static const char FILTER_RULE_HELP[] =
     "> filter sender|text [ list | add <pattern> [secs] [prob] | remove <pattern> ]";
 static const char FILTER_WATCH_HELP[] =
-    "> filter watch [ list | add | remove ] <#name>";
+    "> filter watch [ list | add <#name> | add <name> <hex key> | remove <name> ]";
+static const char FILTER_ALLOW_HELP[] =
+    "> filter allow [ list | add <sender> [channel] | remove <sender> [channel] ]";
+static const char FILTER_PATTERN_ERR[] =
+    "> Filter: error bad <pattern> syntax";
 static const char FILTER_RULE_ARGS_ERR[] =
     "> Filter: error <secs> range is 0-65535, <prob> range is 1-100";
 
@@ -21,6 +25,7 @@ static_assert(sizeof(FILTER_STATS_HELP) <= FILTER_REPLY_SIZE, "filter stats help
 static_assert(sizeof(FILTER_PATH_HELP) <= FILTER_REPLY_SIZE, "filter path help text no longer fits the reply buffer");
 static_assert(sizeof(FILTER_RULE_HELP) <= FILTER_REPLY_SIZE, "filter rule help text no longer fits the reply buffer");
 static_assert(sizeof(FILTER_WATCH_HELP) <= FILTER_REPLY_SIZE, "filter watch help text no longer fits the reply buffer");
+static_assert(sizeof(FILTER_ALLOW_HELP) <= FILTER_REPLY_SIZE, "filter allow help text no longer fits the reply buffer");
 
 bool Filter::drop(const mesh::Packet* packet) {
   // The airtime this drop saves is what the repeater would have billed for
@@ -44,6 +49,13 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
 
   uint8_t src;
   bool have_src = srcHash(packet, &src);
+
+  // minimum SNR: a flood heard this faintly is left to repeaters closer to it
+  if (SnrGate::tooWeak(packet->_snr, _prefs.snr_min)) {
+    FilterStat::recordSnr(_cnt);
+    if (have_src) FilterStat::recordSrc(_cnt, src);
+    return drop(packet);
+  }
 
   // multi hash bytes
   if (packet->getPathHashSize() < _prefs.minimal_hash_bytes) {
@@ -145,7 +157,13 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
       // a channel we do not hold the key for), so there is nothing to match
       if (secret != nullptr && want_rules && len > 0) {
         FilterRules::GroupText gt;
-        if (FilterRules::parseGroupText(data, len, &gt)) {
+        int allow_slot = -1;
+        bool parsed = FilterRules::parseGroupText(data, len, &gt);
+        if (parsed) {
+          allow_slot = FilterRules::findAllow(_prefs.allow_rules, FILTER_ALLOW_COUNT, channel_hash, gt.sender, gt.sender_len);
+          if (allow_slot >= 0) FilterStat::recordAllow(_cnt, allow_slot);
+        }
+        if (parsed && allow_slot < 0) {
           uint32_t now = millis();
           uint8_t roll = nextRandom() % 100;
           int slot = FilterRules::evaluate(_prefs.sender_rules, FILTER_RULE_COUNT, now, roll, _sender_last, _cnt.sender_pass,
@@ -281,6 +299,10 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
       strcpy(reply, FILTER_RULE_HELP);
     } else if (strcmp(parts[1], "watch") == 0) {
       strcpy(reply, FILTER_WATCH_HELP);
+    } else if (strcmp(parts[1], "allow") == 0) {
+      strcpy(reply, FILTER_ALLOW_HELP);
+    } else if (strcmp(parts[1], "snr") == 0) {
+      FilterStat::formatStatsSnr(reply, FILTER_REPLY_SIZE, _cnt, _prefs.snr_min);
     } else if (strcmp(parts[1], "age") == 0) {
       FilterStat::formatStatsAge(reply, FILTER_REPLY_SIZE, _cnt, _prefs.age_mins,
                                  MessageAge::clockSet(_rtc->getCurrentTime()));
@@ -319,6 +341,10 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
       } else if (strcmp(parts[2], "age") == 0) {
         FilterStat::formatStatsAge(reply, FILTER_REPLY_SIZE, _cnt, _prefs.age_mins,
                                    MessageAge::clockSet(_rtc->getCurrentTime()));
+      } else if (strcmp(parts[2], "allow") == 0) {
+        listAllow(reply, FILTER_REPLY_SIZE, true);
+      } else if (strcmp(parts[2], "snr") == 0) {
+        FilterStat::formatStatsSnr(reply, FILTER_REPLY_SIZE, _cnt, _prefs.snr_min);
       } else {
         strcpy(reply, FILTER_STATS_HELP);
       }
@@ -458,6 +484,17 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         }
       }
 
+    // minimum SNR
+    } else if (strcmp(parts[1], "snr") == 0) {
+      int8_t q;
+      if (!SnrGate::parse(parts[2], &q)) {
+        strcpy(reply, "> Filter: error <dB> range is -30 to 20, or off");
+      } else {
+        _prefs.snr_min = q;
+        save(fs);
+        strcpy(reply, "> Filter: OK");
+      }
+
     // message age
     } else if (strcmp(parts[1], "age") == 0) {
       uint16_t mins;
@@ -511,6 +548,8 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         size_t max_len = is_sender ? FILTER_SENDER_LEN - 1 : FILTER_TEXT_LEN - 1;
         if (strlen(parts[3]) > max_len) {
           sprintf(reply, "> Filter: error <pattern> max %u chars", (unsigned)max_len);
+        } else if (!FilterRules::validPattern(parts[3])) {
+          strcpy(reply, FILTER_PATTERN_ERR);
         } else if (!FilterRules::parseArgs(n >= 5 ? parts[4] : nullptr, n >= 6 ? parts[5] : nullptr, &secs, &prob)) {
           strcpy(reply, FILTER_RULE_ARGS_ERR);
         } else if (is_sender ? addSenderRule(parts[3], secs, prob) : addTextRule(parts[3], secs, prob)) {
@@ -534,9 +573,22 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
     } else if (strcmp(parts[1], "watch") == 0) {
       if (strcmp(parts[2], "list") == 0) {
         listWatchNames(reply, FILTER_REPLY_SIZE);
+      } else if (n >= 5 && strcmp(parts[2], "add") == 0) {
+        // private channel: the key is stored, never echoed back
+        uint8_t key[PUB_KEY_SIZE];
+        int key_len = ChannelKey::parseHex(parts[4], key);
+        if (key_len == 0) {
+          strcpy(reply, "> Filter: error <hex key> is 32 or 64 hex digits");
+        } else if (addWatch(parts[3], key, key_len)) {
+          snprintf(reply, FILTER_REPLY_SIZE, "> Filter: watch %s added (private key)", parts[3]);
+          save(fs);
+        } else {
+          strcpy(reply, "Failed");
+        }
+        memset(key, 0, sizeof(key));
       } else if (n >= 4 && strcmp(parts[2], "add") == 0) {
         if (addWatch(parts[3])) {
-          sprintf(reply, "> Filter: watch %s added", parts[3]);
+          snprintf(reply, FILTER_REPLY_SIZE, "> Filter: watch %s added", parts[3]);
           save(fs);
         } else {
           strcpy(reply, "Failed");
@@ -550,6 +602,33 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         }
       } else {
         strcpy(reply, FILTER_WATCH_HELP);
+      }
+
+    // allow exceptions: senders the sender/text rules let through
+    } else if (strcmp(parts[1], "allow") == 0) {
+      const char* chan = n >= 5 ? parts[4] : nullptr;
+      if (strcmp(parts[2], "list") == 0) {
+        listAllow(reply, FILTER_REPLY_SIZE, false);
+      } else if (n >= 4 && strcmp(parts[2], "add") == 0) {
+        if (strlen(parts[3]) > FILTER_SENDER_LEN - 1) {
+          sprintf(reply, "> Filter: error <sender> max %u chars", (unsigned)(FILTER_SENDER_LEN - 1));
+        } else if (!FilterRules::validPattern(parts[3])) {
+          strcpy(reply, FILTER_PATTERN_ERR);
+        } else if (addAllow(parts[3], chan)) {
+          snprintf(reply, FILTER_REPLY_SIZE, "> Filter: allow %s on %s added", parts[3], chan ? chan : "any");
+          save(fs);
+        } else {
+          strcpy(reply, "Failed");
+        }
+      } else if (n >= 4 && strcmp(parts[2], "remove") == 0) {
+        if (removeAllow(parts[3], chan)) {
+          snprintf(reply, FILTER_REPLY_SIZE, "> Filter: allow %s on %s removed", parts[3], chan ? chan : "any");
+          save(fs);
+        } else {
+          strcpy(reply, "Failed");
+        }
+      } else {
+        strcpy(reply, FILTER_ALLOW_HELP);
       }
     } else {
       strcpy(reply, "> Filter: command error");
@@ -598,9 +677,13 @@ const uint8_t* Filter::watchedSecret(uint8_t channel_hash) const {
   return nullptr;
 }
 
-bool Filter::addWatch(const char* name) {
+// Without a key the channel is a #name one whose key is derived from the name;
+// with one (16 or 32 bytes) it is a private channel known only by its PSK, and
+// `name` is just its label.
+bool Filter::addWatch(const char* name, const uint8_t* key, int key_len) {
   if (name == nullptr || name[0] == '\0' || strlen(name) >= sizeof(FilterChannel::name)) return false;
   if (strcmp(name, "Public") == 0) return false;   // always watched
+  if (key != nullptr && key_len != 16 && key_len != 32) return false;
 
   int free_slot = -1;
   for (int i = 0; i < FILTER_WATCH_COUNT; i++) {
@@ -614,9 +697,17 @@ bool Filter::addWatch(const char* name) {
   if (free_slot < 0) return false;
 
   FilterChannel& ch = _prefs.watch_channels[free_slot];
+  ch = FilterChannel();
   strncpy(ch.name, name, sizeof(ch.name) - 1);
   ch.name[sizeof(ch.name) - 1] = '\0';
-  getChannelHash(name, &ch.channel);
+  if (key != nullptr) {
+    memcpy(ch.channel.secret, key, key_len);
+    mesh::Utils::sha256(ch.channel.hash, sizeof(ch.channel.hash), ch.channel.secret, key_len);
+    _prefs.watch_keylen[free_slot] = (uint8_t)key_len;
+  } else {
+    getChannelHash(name, &ch.channel);
+    _prefs.watch_keylen[free_slot] = 0;
+  }
   return true;
 }
 
@@ -625,7 +716,8 @@ bool Filter::removeWatch(const char* name) {
   for (int i = 0; i < FILTER_WATCH_COUNT; i++) {
     FilterChannel& ch = _prefs.watch_channels[i];
     if (strcmp(ch.name, name) == 0) {
-      ch.name[0] = '\0';
+      ch = FilterChannel();   // wipes a private key too, so the next save drops it
+      _prefs.watch_keylen[i] = 0;
       return true;
     }
   }
@@ -637,16 +729,104 @@ void Filter::listWatchNames(char* out_buf, size_t out_size) {
 
   FilterStat::Buf b(out_buf, out_size);
   char channel_hex[4];
-  int listed = 0;
 
   b.add("Public (11)");
-  listed++;
   for (int i = 0; i < FILTER_WATCH_COUNT; i++) {
     const FilterChannel& ch = _prefs.watch_channels[i];
     if (ch.name[0] == '\0') continue;
     mesh::Utils::toHex(channel_hex, ch.channel.hash, 1);
-    b.add(",%s (%s)", ch.name, channel_hex);
+    b.add(",%s (%s%s)", ch.name, channel_hex, _prefs.watch_keylen[i] ? " key" : "");   // never the key itself
+  }
+  b.markTruncated("..");
+}
+
+// ---- allow exceptions ----------------------------------------------------------
+
+// The hash byte of a channel named on the CLI: Public, a watch list entry
+// (which covers private channels by their label), or any #name.
+bool Filter::resolveChannel(const char* name, uint8_t* hash) const {
+  if (name == nullptr || name[0] == '\0') return false;
+  if (strcmp(name, "Public") == 0) {
+    *hash = PUBLIC_CHANNEL_HASH;
+    return true;
+  }
+  for (int i = 0; i < FILTER_WATCH_COUNT; i++) {
+    const FilterChannel& ch = _prefs.watch_channels[i];
+    if (ch.name[0] != '\0' && strcmp(ch.name, name) == 0) {
+      *hash = ch.channel.hash[0];
+      return true;
+    }
+  }
+  if (name[0] == '#') {
+    mesh::GroupChannel gc;
+    getChannelHash(name, &gc);
+    *hash = gc.hash[0];
+    return true;
+  }
+  return false;
+}
+
+// `channel` nullptr or "any": every channel the rules read.
+bool Filter::addAllow(const char* sender, const char* channel) {
+  bool any = channel == nullptr || strcmp(channel, "any") == 0;
+  uint8_t hash = 0;
+  if (!any && !resolveChannel(channel, &hash)) return false;
+  return FilterRules::addAllow(_prefs.allow_rules, FILTER_ALLOW_COUNT, sender, hash, any);
+}
+
+bool Filter::removeAllow(const char* sender, const char* channel) {
+  bool any = channel == nullptr || strcmp(channel, "any") == 0;
+  uint8_t hash = 0;
+  if (!any && !resolveChannel(channel, &hash)) return false;
+  int i = FilterRules::removeAllow(_prefs.allow_rules, FILTER_ALLOW_COUNT, sender, hash, any);
+  if (i < 0) return false;
+  _cnt.allow_slot[i] = 0;
+  return true;
+}
+
+// `filter allow list`: "Alice@Public,Bob*@any"; `filter stats allow` adds how
+// often each exception let a message past the rules. A channel no longer on
+// the watch list shows as its hash byte.
+void Filter::listAllow(char* out_buf, size_t out_size, bool with_counts) {
+  if (out_buf == nullptr || out_size == 0) return;
+
+  FilterStat::Buf b(out_buf, out_size);
+  int listed = 0;
+
+  for (int i = 0; i < FILTER_ALLOW_COUNT; i++) {
+    const AllowRule& r = _prefs.allow_rules[i];
+    if (r.name[0] == '\0') continue;
+
+    char chan_buf[8];
+    const char* chan = "any";
+    if (!r.any) {
+      if (r.channel == PUBLIC_CHANNEL_HASH) {
+        chan = "Public";
+      } else {
+        snprintf(chan_buf, sizeof(chan_buf), "(%02X)", (unsigned)r.channel);
+        chan = chan_buf;
+        for (int w = 0; w < FILTER_WATCH_COUNT; w++) {
+          const FilterChannel& ch = _prefs.watch_channels[w];
+          if (ch.name[0] != '\0' && ch.channel.hash[0] == r.channel) {
+            chan = ch.name;
+            break;
+          }
+        }
+      }
+    }
+
+    if (listed > 0) b.add(with_counts ? ", " : ",");
+    if (with_counts) {
+      b.add("%s@%s: %lu", r.name, chan, (unsigned long)_cnt.allow_slot[i]);
+    } else {
+      b.add("%s@%s", r.name, chan);
+    }
     listed++;
+  }
+
+  if (listed == 0) {
+    b.add("None");
+    return;
   }
   b.markTruncated("..");
 }
@@ -776,6 +956,8 @@ bool Filter::isValidUTF8(const uint8_t* data, uint8_t len) {
 bool Filter::load(FILESYSTEM* fs) {
   // mix the clock into the PRNG so devices don't drop the same packets in lockstep
   _rng_state ^= (_rtc->getCurrentTime() << 1) | 1u;
+  // per-boot salt for the advert limiter's probes (it forgets every origin)
+  _advert.setSalt(_rng_state ^ ((uint32_t)nextRandom() << 24) ^ ((uint32_t)nextRandom() << 8));
 
   if (fs == nullptr || !fs->exists(FILTER_PREFS_FILE)) return true;
 
@@ -819,6 +1001,15 @@ bool Filter::load(FILESYSTEM* fs) {
   if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, channel_hash_only), sizeof(_prefs.channel_hash_only))) {
     memset(_prefs.channel_hash_only, 0, sizeof(_prefs.channel_hash_only));
   }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, watch_keylen), sizeof(_prefs.watch_keylen))) {
+    memset(_prefs.watch_keylen, 0, sizeof(_prefs.watch_keylen));
+  }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, allow_rules), sizeof(_prefs.allow_rules))) {
+    memset(_prefs.allow_rules, 0, sizeof(_prefs.allow_rules));
+  }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, snr_min), sizeof(_prefs.snr_min))) {
+    _prefs.snr_min = FILTER_SNR_OFF;
+  }
 
   _prefs.filter_enabled = constrain(_prefs.filter_enabled, 0, 1);
 
@@ -854,8 +1045,25 @@ bool Filter::load(FILESYSTEM* fs) {
   for (int i = 0; i < FILTER_WATCH_COUNT; i++) {
     FilterChannel& ch = _prefs.watch_channels[i];
     ch.name[sizeof(ch.name) - 1] = '\0';
-    if (ch.name[0] != '\0') getChannelHash(ch.name, &ch.channel);   // never trust a stored key
+    uint8_t& key_len = _prefs.watch_keylen[i];
+    if (ch.name[0] == '\0') {
+      ch = FilterChannel();
+      key_len = 0;
+    } else if (key_len == 16 || key_len == 32) {
+      // private channel: the stored PSK is the key; the hash always follows from it
+      memset(ch.channel.secret + key_len, 0, PUB_KEY_SIZE - key_len);
+      mesh::Utils::sha256(ch.channel.hash, sizeof(ch.channel.hash), ch.channel.secret, key_len);
+    } else {
+      key_len = 0;
+      getChannelHash(ch.name, &ch.channel);   // #name: never trust a stored key
+    }
   }
+  for (int i = 0; i < FILTER_ALLOW_COUNT; i++) {
+    AllowRule& r = _prefs.allow_rules[i];
+    r.name[FILTER_SENDER_LEN - 1] = '\0';
+    r.any = constrain(r.any, 0, 1);
+  }
+  if (_prefs.snr_min != FILTER_SNR_OFF) _prefs.snr_min = constrain(_prefs.snr_min, FILTER_SNR_MIN, FILTER_SNR_MAX);
 
   file.close();
   return true;

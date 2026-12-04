@@ -11,6 +11,7 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 - [Logging](#logging)
 - [Information](#info)
 - [Packet Filter](#packet-filter-repeater-only)
+- [Fleet Jobs](#fleet-jobs-repeater-only)
 - [Companion Receive Filter](#companion-receive-filter-companion-only)
 - [Companion SNMP, OTA and MAC](#companion-snmp-ota-and-mac-companion-only)
 - [Configuration](#configuration)
@@ -72,6 +73,32 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 **Parameters:**
 - `epoch_seconds`: Unix epoch time
+
+---
+
+### Mesh clock sync (repeater only)
+Lets a repeater without GPS, NTP or a battery-backed clock set its clock from the timestamps in the signed adverts it hears. Off by default; with it off the repeater behaves exactly as before.
+
+**Usage:**
+- `clock mesh` — status
+- `clock mesh on` / `clock mesh off`
+- `clock mesh quorum <3-16>` — distinct advert origins that must agree (default `5`)
+- `clock mesh window <10-3600>` — agreement window around the median, in seconds (default `300`)
+- `clock mesh timeout <10-1440>` — a sample drops out of the batch after this many minutes (default `360`)
+
+**How it works:**
+- Every advert whose signature verifies is one sample, at most one per origin (the newest counts). Shared contacts are ignored.
+- A timestamp earlier than the firmware build date, or more than 5 years after it, is rejected (this drops other clockless nodes, which advertise a 2024 date).
+- Samples are carried forward by the repeater's own uptime, so one heard an hour ago still counts for "now".
+- When at least `quorum` origins lie within `window` seconds of the batch median, and they are more than half of the batch, the clock is set to their median.
+- The first sync only happens while the clock is still unset (earlier than the firmware build date). A clock that was already set at boot, set by an admin (`time`, `clock sync`) or set by GPS (enabled with a fix) is never overridden: the status shows `standby`. Turn the feature off and on to have it look again.
+- After its own sync it checks again every 6 hours and corrects drift of 30 seconds up to 10 minutes; a larger difference is refused as suspect. If the clock moves more than 60 seconds away from where the sync put it, something else set it and mesh sync stands down.
+
+**Defaults:** a quorum of 5 is reached within an hour or two on a typical mesh, while quorums of 30 and more were never reached: most adverts a repeater hears come from the same handful of neighbours. A 5 minute window absorbs flood delay and clocks that are a minute or two off, and is precise enough for `filter age` and the malformed timestamp check, which work in minutes and days.
+
+**Status:** e.g. `> on, waiting, src 3/5 w300s t360m, last never, now 20:50 15/5/2024 UTC`, `> on, synced, src 0/5 w300s t360m, last 14:00 4/12/2026 +2y202d, now 14:02 4/12/2026 UTC` (sources in the batch / quorum, window, timeout, time and step of the last sync), `> on, standby (set by admin), now 14:02 4/12/2026 UTC` (`clock already set`, `set by admin`, `GPS` or `set elsewhere`), or `> off, now ...`.
+
+**Note:** public adverts are not a root of trust. Anyone can create identities and sign adverts with any timestamp, so a mesh-synced clock is a plausible time, not an authoritative one; the quorum and majority only make it harder to push a wrong time. A wrong clock makes `filter age` drop or pass the wrong messages, so use GPS, a battery-backed clock or `clock sync` from a companion where accuracy matters. Once synced, the clock is past 2026-01-01, so `filter age` and the malformed timestamp check (both inactive on an unset clock) start working.
 
 ---
 
@@ -189,6 +216,8 @@ Find more information in [neighbour_discovery_reference.md](neighbour_discovery_
 
 **Note:** Output format: `{"battery_mv":<mV>,"uptime_secs":<secs>,"errors":<flags>,"queue_len":<count>}`
 
+**Note:** On a repeater with the [battery gate](#battery-gate-repeater-only) on, two fields are added: `"bat_gate":"forwarding"|"suspended"` and `"bat_gate_held":<packets not relayed while suspended>`.
+
 **Note:** `errors` is a bitmask shown as "Debug flags" in the app's repeater status.
 
 | Value | Flag | Meaning |
@@ -248,6 +277,24 @@ Flags stay set until the node reboots or `clear stats` is run.
 
 ### Show the hardware name
 **Usage:** `board`
+
+---
+
+## Fleet Jobs (Repeater Only)
+
+Run signed CLI jobs on many repeaters at once over a fleet channel. Off by default. Full guide: [fleet_reference.md](fleet_reference.md).
+
+**Usage:**
+- `fleet` / `fleet status` — state and last job
+- `fleet stats` — counters
+- `fleet on` / `fleet off`
+- `fleet channel <hex secret>` / `fleet channel #name` (local / admin login only)
+- `fleet key` — list key slots
+- `fleet key set <0|1> <pubkey hex or base64> <read|config|admin|keys>`
+- `fleet key del <0|1>`
+- `fleet tags <a,b,c>` / `fleet tags -`
+- `fleet maxlevel <read|config|admin|keys>` (local / admin login only, default `config`)
+- `fleet ack.spread <0-600>` — seconds, default 30
 
 ---
 
@@ -379,6 +426,45 @@ filter stats hops
 **Note:** When enabled, group-text packets on the public channel are decrypted and dropped if their content is not valid UTF-8. `filter stats malformed` splits the drops by rejection reason.
 
 ---
+
+## Second Preset: radio2 (Repeater Only)
+
+`radio2` lets a repeater with one LoRa chip visit a second preset in short,
+scheduled windows: to listen there and, by policy, to carry adverts and
+group-channel floods between the two networks (for example two neighbouring
+countries' presets at a border). The normal preset stays the home preset; the
+radio only leaves it when nothing is being sent or received and the home send
+queue is empty. **Off by default**; settings are stored in `prefs.json`.
+
+DMs, ACKs, path returns and traces never cross. Traffic heard on the second
+preset is never repeated there, only carried home. Replies to requests made on
+the second preset go out on the second preset. The packet filter, hop limits,
+region scopes and `dc.gate` apply to both presets, and each preset has its own
+duty-cycle budget (from its own frequency when `dutycycle` is automatic).
+
+**Cost:** the repeater cannot hear the home preset for `window` every `period`
+(5 % with the defaults), so direct messages routed through it are lost during a
+window. Do not use it on a backbone hop. It is a sampling bridge: it only hears
+packets that are on air during its window.
+
+**Commands:**
+- `radio2` — show the settings
+- `radio2 params <freq>,<bw>,<sf>,<cr>` — the second preset, e.g. `radio2 params 869.618,62.5,8,8`
+- `radio2 on` / `radio2 off`
+- `radio2 period <10-3600>` — seconds between windows (default `60`)
+- `radio2 window <500-60000>` — ms per window (default `3000`, capped to a quarter of the period)
+- `radio2 wait <0-30000>` — ms to wait for home to go quiet before skipping a window (default `2000`)
+- `radio2 ttl <0-7200>` — seconds a packet may wait for the second preset (default `0` = 2 periods)
+- `radio2 tx on|off` — `off` = listen only on the second preset (default `on`)
+- `radio2 cross none|adverts|channels|all` — what may cross (default `all`)
+- `radio2 dir in|out|both` — `in` = second preset to home, `out` = home to second preset (default `both`)
+- `radio2 status` — state, seconds to the next window, queue, windows run/skipped/cut, drops
+- `radio2 stats` — per-preset RX/TX counts and airtime, packets crossed in/out
+- `radio2 stats reset`
+
+A `WARN` in `radio2 status` means the window is shorter than twice the airtime
+of a full-size packet on the second preset. Power saving stays awake while
+`radio2` is on, and `tempradio` pauses it.
 
 ## Companion Receive Filter (Companion Only)
 
@@ -512,6 +598,24 @@ Refer to the node's manual for the correct settings to use.
 **Default:** `on`
 
 **Temporary Note:** If you upgraded from an older version to 1.14.1 without erasing flash, this setting is `off` because of [#2118](https://github.com/meshcore-dev/MeshCore/issues/2118)
+
+---
+
+#### View or change the receive duty cycle (rx power save)
+**Usage:**
+- `get radio.rxps`
+- `set radio.rxps <level>`
+
+**Parameters:**
+- `level`: `off`, or `1` (most margin) to `3` (most saving)
+
+**Default:** `off`
+
+**Notes:**
+- SX1262, SX1268 and LLCC68 only. Other radios reply `unsupported`. Applies immediately.
+- The radio sleeps between short listen windows. The window is computed from SF, bandwidth and preamble so a preamble is always caught. At SF9 and above there is little or no room to sleep.
+- Nodes on firmware older than v1.16 send a shorter preamble at SF7/8, and their packets can be missed.
+- See [rx_power_save.md](rx_power_save.md) for the math, figures and trade-offs.
 
 ---
 
@@ -734,6 +838,22 @@ Refer to the node's manual for the correct settings to use.
 **Default:** `off`
 
 **Note:** When enabled, device enters sleep mode between radio transmissions
+
+---
+
+#### View or change the CPU clock (ESP32)
+**Usage:**
+- `get cpu.freq`
+- `set cpu.freq <mhz>`
+
+**Parameters:**
+- `mhz`: `default`, `80`, `160` or `240` (`240` not on ESP32-C3/C6/H2)
+
+**Default:** `default` (the clock the firmware was built with)
+
+**Notes:**
+- ESP32 only. Other boards reply `unsupported`. Applies immediately and again at boot.
+- See [rx_power_save.md](rx_power_save.md).
 
 ---
 
@@ -975,6 +1095,53 @@ top of an existing filter configuration without disturbing it. Directed
 
 **Notes:** Refer to the node's manual for the correct settings to use.
 **Setting a value too high may violate the laws in your country.**
+
+---
+
+#### Battery gate (repeater only)
+
+Stops this repeater relaying other nodes' traffic when its battery runs low, and
+starts relaying again by itself once the battery has recovered. While suspended
+the repeater stays reachable: it keeps advertising, accepts admin logins, answers
+CLI and status requests and reports telemetry. Only relaying (flood and direct)
+stops. Opt-in and **off by default**; when off, no extra battery readings are
+taken and the repeater behaves exactly as before.
+
+**Usage:**
+- `set bat.gate <on|off>` — enable or disable the feature (`1`/`0` work too)
+- `get bat.gate` — show whether it is on or off
+- `set bat.gate.cut <mV>` — suspend relaying below this battery voltage (at least 2000, and below `bat.gate.resume`)
+- `get bat.gate.cut`
+- `set bat.gate.resume <mV>` — resume relaying at or above this voltage (above `bat.gate.cut`, at most 30000)
+- `get bat.gate.resume`
+- `get bat.gate.status` — on/off, state, last reading, thresholds, seconds in the current state, how often it suspended and how many packets it held back
+
+**Defaults:** off; cut `3400` mV; resume `3600` mV (a single Li-ion cell). Set
+your own values for LiFePO4 or multi-cell packs.
+
+**How it decides:**
+
+The battery is read every 10 seconds. The repeater suspends after 6 readings in a
+row (one minute) below the cut, and resumes after 6 readings in a row at or above
+the resume voltage. A reading between the two thresholds changes nothing, and any
+reading that breaks a run starts the count again, so a voltage sag while
+transmitting or a short charging spike never flips the state.
+
+Boards without a battery reading (they report below 1000 mV) never suspend;
+`get bat.gate.status` then shows `no battery reading`. If the reading disappears
+while suspended, the repeater resumes relaying rather than staying deaf.
+
+**Examples:**
+- `set bat.gate on`
+- `set bat.gate.cut 3200` then `set bat.gate.resume 3500` — LiFePO4-style thresholds
+- `get bat.gate.status` — e.g. `> on, suspended, 3381 mV, cut 3400/resume 3600 mV, for 1260s, suspended 1x, held 412`
+
+**Notes:**
+- When moving both thresholds up, set `bat.gate.resume` first; moving both down, set `bat.gate.cut` first (the resume voltage must always stay above the cut).
+- The gate runs after the hop limits, region checks and loop detection, and before the [packet filter](#packet-filter-repeater-only). `held` therefore counts only packets the repeater would otherwise have relayed (before filtering); they do **not** appear in `filter stats`, and a suspended repeater spends none of the filter's rate budget. It is independent of [duty-cycle region gating](#duty-cycle-region-gating); both only ever deny relaying.
+- While suspended, the "disabled" bit in the features byte of the repeater's anonymous clock reply is set, the same as with `set repeat off`.
+- With the gate on, `stats-core` gains `"bat_gate":"forwarding"|"suspended"` and `"bat_gate_held":<count>`. `clear stats` resets the held and suspended counts, not the state.
+- Turning the gate off while suspended resumes relaying at once. After a reboot the repeater starts relaying and suspends again after a minute if the battery is still low.
 
 ---
 

@@ -54,8 +54,12 @@
 #include <helpers/TxtDataHelpers.h>
 #include <helpers/RegionMap.h>
 #include <helpers/RoutingPolicy.h>
+#include <helpers/Radio2.h>
+#include <helpers/MeshClock.h>
 #include "RateLimiter.h"
 #include "Filter.h"
+#include "BatteryGate.h"
+#include "Fleet.h"
 
 
 struct RepeaterStats {
@@ -93,7 +97,16 @@ struct NeighbourInfo {
 
 #define PACKET_LOG_FILE  "/packet_log"
 
-class MyMesh : public mesh::Mesh, public CommonCLICallbacks
+#define RADIO2_QUEUE_SIZE  8   // packets waiting for the alt preset (pool is 32)
+
+struct Radio2Stats {
+  uint32_t rx[2], tx[2];        // per preset (0 = home, 1 = alt)
+  uint32_t cross_in;            // alt -> home, queued on home
+  uint32_t cross_out;           // home -> alt, queued for alt
+  uint32_t drop_full, drop_expired, drop_listen, drop_pool;
+};
+
+class MyMesh : public mesh::Mesh, public CommonCLICallbacks, public FleetHost
 #ifdef WITH_MQTT_BRIDGE
   , public MQTTBridgeHost
 #endif
@@ -128,8 +141,18 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
   bool region_load_active;
   unsigned long dirty_contacts_expiry;
   Filter _filter;
+  Fleet _fleet;
+  MeshClock _mesh_clock;              // mesh clock sync: UTC from signed advert timestamps (opt-in)
+  unsigned long next_mesh_clock_check;
   unsigned long next_dc_gate_check;   // duty-cycle region gating: next evaluation time
   uint8_t dc_gate_level;              // current number of outer layers gated (0 = none)
+  BatteryGate bat_gate;               // low-battery relay suspension (state + counters)
+  unsigned long next_bat_gate_check;  // battery gate: next battery reading
+
+  uint32_t getUptimeSecs() const { return (uint32_t)(uptime_millis / 1000); }
+  // set/get bat.gate[.cut|.resume|.status]; false when `command` is not one of them
+  bool handleBatGateCommand(const char* command, char* reply);
+  void formatBatGateStatus(char* reply);
 #if MAX_NEIGHBOURS
   NeighbourInfo neighbours[MAX_NEIGHBOURS];
 #endif
@@ -142,6 +165,11 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
   uint8_t pending_sf;
   uint8_t pending_cr;
   int  matching_peer_indexes[MAX_CLIENTS];
+  Radio2Scheduler _r2_sched;
+  Radio2Queue<mesh::Packet, RADIO2_QUEUE_SIZE> _r2_queue;
+  Radio2Stats _r2_stats;
+  bool _r2_reapply;             // prefs changed: re-apply at the next safe moment
+  uint32_t _r2_alt_max_pkt_ms;  // airtime of a max-size packet on the alt preset
 #if defined(WITH_RS232_BRIDGE)
   RS232Bridge bridge;
 #elif defined(WITH_ESPNOW_BRIDGE)
@@ -233,7 +261,14 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
 
   File openAppend(const char* fname);
   bool isLooped(const mesh::Packet* packet, const uint8_t max_counters[]);
+  void radio2Loop();
+  void radio2Tune(uint8_t preset);
+  void radio2DrainQueue();
+  void handleRadio2Command(const char* args, char* reply);
   bool telemHasChanged(ClientInfo* c);
+  void applyMeshClockPrefs();
+  void checkMeshClock();
+  void handleMeshClockCommand(const char* args, char* reply);
 
 protected:
   float getAirtimeBudgetFactor() const override {
@@ -249,6 +284,13 @@ protected:
   void publishFilterStatsIfDue(uint32_t now);   // periodic MQTT filter-stats snapshot
   void publishConfigIfDue(uint32_t now);        // periodic MQTT node-config snapshot
 #endif
+
+  // radio2 (second preset) hooks; plain pass-through while radio2 is off
+  float getAirtimeBudgetFactorFor(uint8_t preset) const override;
+  void enqueueOutbound(mesh::Packet* packet, uint8_t priority, uint32_t scheduled_for) override;
+  void routeRetransmit(mesh::Packet* packet, uint8_t priority, uint32_t delay_millis) override;
+  int outboundCount(uint32_t now) override;
+  mesh::Packet* nextOutbound(uint32_t now) override;
   const char* getLogDateTime() override;
   void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
 
@@ -305,6 +347,21 @@ protected:
   // framework default, and changing that for the existing fleet is a separate
   // decision.
   void applyNetworkHostname(const char* when);
+  // fleet jobs (see Fleet.h)
+  int searchChannelsByHash(const uint8_t* hash, mesh::GroupChannel channels[], int max_matches) override;
+  void onGroupDataRecv(mesh::Packet* packet, uint8_t type, const mesh::GroupChannel& channel, uint8_t* data, size_t len) override;
+  void loadFleet();
+  bool saveFleetFile(const char* filename, ConfigSerializer& obj);
+
+  bool fleetVerify(const uint8_t* pub, const uint8_t* sig, const uint8_t* msg, size_t len) override;
+  void fleetExec(char* cmd, char* reply) override;
+  bool fleetAckAllowed() override;
+  void fleetSendAck(const char* line, const uint8_t* path, uint8_t path_len) override;
+  void fleetAckTag(const uint8_t* signer_pub, const uint8_t* msg, size_t len, uint8_t tag[FLEET_ACK_TAG_LEN]) override;
+  void fleetSha256(uint8_t* out, size_t out_len, const uint8_t* data, size_t len) override;
+  uint32_t fleetRandom(uint32_t max) override;
+  void fleetSavePrefs() override;
+  void fleetSaveReplay() override;
 
 public:
   MyMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh::MillisecondClock& ms, mesh::RNG& rng, mesh::RTCClock& rtc, mesh::MeshTables& tables);

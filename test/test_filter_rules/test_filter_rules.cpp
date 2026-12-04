@@ -7,6 +7,7 @@
 // text parsing, pattern matching and the ordered first-match evaluation with
 // per-rule throttle budgets and probabilistic dosing. Pure functions, so they
 // run on `native`.
+#include "../../examples/simple_repeater/ChannelKey.h"
 #include "../../examples/simple_repeater/SenderRules.h"
 
 // Builds a decrypted GRP_TXT plaintext: 4-byte timestamp, 1 flags byte
@@ -202,6 +203,192 @@ TEST(FilterRulesArgs, RejectsOutOfRangeValues) {
   EXPECT_FALSE(FilterRules::parseArgs("abc", nullptr, &secs, &prob));
   EXPECT_FALSE(FilterRules::parseArgs("60", "0", &secs, &prob)) << "0% is a disabled rule; use remove";
   EXPECT_FALSE(FilterRules::parseArgs("60", "101", &secs, &prob));
+}
+
+// ---- extended patterns -----------------------------------------------------------
+
+static bool name(const char* pat, const char* s) { return FilterRules::matchName(pat, s, strlen(s)); }
+static bool text(const char* pat, const char* s) { return FilterRules::matchText(pat, s, strlen(s)); }
+
+TEST(FilterPatterns, PlainPatternsKeepTheirMeaning) {
+  EXPECT_FALSE(FilterRules::isExtended("Spam*"));
+  EXPECT_FALSE(FilterRules::isExtended("^BEACON"));
+  EXPECT_FALSE(FilterRules::isExtended("www.spam.nl"));
+  EXPECT_FALSE(FilterRules::isExtended("buy now!"));
+  EXPECT_TRUE(text("www.spam.nl", "go to www.spam.nl"));
+  EXPECT_FALSE(text("www.spam.nl", "go to wwwXspamXnl")) << "a lone '.' stays literal";
+  EXPECT_TRUE(name("Bot?", "Bot?"));
+  EXPECT_FALSE(name("Bot?", "Bot1"));
+  EXPECT_TRUE(text("a*b", "xa*by")) << "a '*' inside a text pattern stays literal";
+}
+
+TEST(FilterPatterns, CharacterClasses) {
+  EXPECT_TRUE(name("Bot[0-9]", "Bot7"));
+  EXPECT_FALSE(name("Bot[0-9]", "BotX"));
+  EXPECT_FALSE(name("Bot[0-9]", "Bot77")) << "a sender pattern is matched whole";
+  EXPECT_TRUE(name("[A-Z]bot", "Qbot"));
+  EXPECT_TRUE(name("Bot[^0-9]", "BotX"));
+  EXPECT_FALSE(name("Bot[^0-9]", "Bot3"));
+  EXPECT_TRUE(name("x[-_]y", "x-y")) << "a leading '-' is a member";
+  EXPECT_TRUE(name("x[a-]y", "x-y")) << "a trailing '-' is a member";
+  EXPECT_TRUE(name("x[]]y", "x]y")) << "a ']' right after '[' is a member";
+  EXPECT_TRUE(text("[Bb]uy", "please buy"));
+}
+
+TEST(FilterPatterns, Counts) {
+  EXPECT_TRUE(name("Bot[0-9]{3}", "Bot123"));
+  EXPECT_FALSE(name("Bot[0-9]{3}", "Bot12"));
+  EXPECT_FALSE(name("Bot[0-9]{3}", "Bot1234"));
+  EXPECT_TRUE(name("Bot[0-9]{1,3}", "Bot1"));
+  EXPECT_TRUE(name("Bot[0-9]{1,3}", "Bot123"));
+  EXPECT_FALSE(name("Bot[0-9]{1,3}", "Bot"));
+  EXPECT_TRUE(name("Bot[0-9]{2,}", "Bot123456"));
+  EXPECT_TRUE(name("ab{2}c", "abbc"));
+  EXPECT_TRUE(text("BEACON.{0,8}#", "BEACON 1234 #"));
+  EXPECT_FALSE(text("BEACON.{0,3}#", "BEACON 1234 #"));
+  EXPECT_TRUE(name("Bot[0-9]{0,3}x*", "Bot12xyz")) << "a trailing '*' still makes a prefix";
+}
+
+TEST(FilterPatterns, EndAnchor) {
+  EXPECT_TRUE(text("!!!$", "buy now!!!"));
+  EXPECT_FALSE(text("!!!$", "!!! buy now"));
+  EXPECT_TRUE(text("^ping$", "ping"));
+  EXPECT_FALSE(text("^ping$", "ping me"));
+  EXPECT_TRUE(text("costs 5\\$", "costs 5$ only")) << "an escaped '$' is literal";
+  EXPECT_TRUE(text("5$ off", "get 5$ off")) << "a '$' not at the end is literal";
+}
+
+TEST(FilterPatterns, Alternation) {
+  EXPECT_TRUE(text("buy|sell", "we sell stuff"));
+  EXPECT_TRUE(text("buy|sell", "buy it"));
+  EXPECT_FALSE(text("buy|sell", "rent it"));
+  EXPECT_TRUE(text("^ping$|^test$", "test"));
+  EXPECT_FALSE(text("^ping$|^test$", "a test"));
+  EXPECT_TRUE(name("Spam*|Bot[0-9]", "SpamKing"));
+  EXPECT_TRUE(name("Spam*|Bot[0-9]", "Bot4"));
+  EXPECT_FALSE(name("Spam*|Bot[0-9]", "Alice"));
+  EXPECT_TRUE(text("[|]", "a|b")) << "a '|' inside a class is a member";
+  EXPECT_TRUE(text("a\\|b", "a|b")) << "an escaped '|' is literal";
+}
+
+TEST(FilterPatterns, Escapes) {
+  EXPECT_TRUE(name("Bob\\*", "Bob*")) << "an escaped trailing '*' is literal";
+  EXPECT_FALSE(name("Bob\\*", "Bobby"));
+  EXPECT_TRUE(text("\\[x\\]", "say [x]"));
+  EXPECT_TRUE(text("a\\{2}", "a{2}"));
+}
+
+TEST(FilterPatterns, Validation) {
+  EXPECT_TRUE(FilterRules::validPattern("plain text"));
+  EXPECT_TRUE(FilterRules::validPattern("Bot[0-9]{1,3}*"));
+  EXPECT_TRUE(FilterRules::validPattern("^a|b$"));
+  EXPECT_FALSE(FilterRules::validPattern("Bot[0-9")) << "unclosed class";
+  EXPECT_FALSE(FilterRules::validPattern("a{2")) << "unclosed count";
+  EXPECT_FALSE(FilterRules::validPattern("a{3,1}")) << "max below min";
+  EXPECT_FALSE(FilterRules::validPattern("a{0}"));
+  EXPECT_FALSE(FilterRules::validPattern("a{99}")) << "past the count limit";
+  EXPECT_FALSE(FilterRules::validPattern("{2}")) << "nothing to count";
+  EXPECT_FALSE(FilterRules::validPattern("a||b")) << "empty alternative";
+  EXPECT_TRUE(FilterRules::validPattern("x\\")) << "a trailing backslash is literal";
+  EXPECT_TRUE(text("quoted\\", "say quoted\\ now"));
+  EXPECT_FALSE(FilterRules::validPattern(""));
+
+  SenderRule rules[2] = {};
+  EXPECT_FALSE(FilterRules::addRule(rules, 2, "Bot[0-9", 0, 100)) << "addRule refuses a broken pattern";
+  EXPECT_TRUE(FilterRules::addRule(rules, 2, "Bot[0-9]", 0, 100));
+}
+
+TEST(FilterPatterns, ABrokenPatternNeverMatches) {
+  EXPECT_FALSE(name("Bot[0-9", "Bot[0-9"));
+  EXPECT_FALSE(text("a{2", "a{2"));
+}
+
+TEST(FilterPatterns, StepBudgetStopsRunawayBacktracking) {
+  // Nested counts over a long text that never ends in 'x': without a budget
+  // this backtracks combinatorially. With it the match gives up quickly.
+  std::string s(150, 'a');
+  const char* pat = "a{0,9}a{0,9}a{0,9}x";   // 19 chars, fits a text rule
+  ASSERT_TRUE(FilterRules::validPattern(pat));
+  EXPECT_FALSE(FilterRules::matchText(pat, s.c_str(), s.size()));
+  // and the same budget still finds an honest match on the same input
+  std::string t = s + "x";
+  EXPECT_TRUE(FilterRules::matchText("a{3}x$", t.c_str(), t.size()));
+}
+
+// ---- allow exceptions ------------------------------------------------------------
+
+TEST(FilterAllow, AddFindRemove) {
+  AllowRule rules[FILTER_ALLOW_COUNT] = {};
+  EXPECT_TRUE(FilterRules::addAllow(rules, FILTER_ALLOW_COUNT, "Alice", 0x11, false));
+  EXPECT_TRUE(FilterRules::addAllow(rules, FILTER_ALLOW_COUNT, "Bot[0-9]", 0, true));
+  EXPECT_FALSE(FilterRules::addAllow(rules, FILTER_ALLOW_COUNT, "Alice", 0x11, false)) << "duplicate";
+  EXPECT_TRUE(FilterRules::addAllow(rules, FILTER_ALLOW_COUNT, "Alice", 0x22, false)) << "same sender, other channel";
+  EXPECT_FALSE(FilterRules::addAllow(rules, FILTER_ALLOW_COUNT, "Bot[0", 0, true)) << "broken pattern";
+
+  EXPECT_EQ(0, FilterRules::findAllow(rules, FILTER_ALLOW_COUNT, 0x11, "Alice", 5));
+  EXPECT_EQ(2, FilterRules::findAllow(rules, FILTER_ALLOW_COUNT, 0x22, "Alice", 5));
+  EXPECT_EQ(-1, FilterRules::findAllow(rules, FILTER_ALLOW_COUNT, 0x33, "Alice", 5)) << "not on that channel";
+  EXPECT_EQ(1, FilterRules::findAllow(rules, FILTER_ALLOW_COUNT, 0x33, "Bot7", 4)) << "any channel";
+
+  EXPECT_EQ(-1, FilterRules::removeAllow(rules, FILTER_ALLOW_COUNT, "Alice", 0, true)) << "scope must match";
+  EXPECT_EQ(0, FilterRules::removeAllow(rules, FILTER_ALLOW_COUNT, "Alice", 0x11, false));
+  EXPECT_EQ(-1, FilterRules::findAllow(rules, FILTER_ALLOW_COUNT, 0x11, "Alice", 5));
+}
+
+// ---- CLI parsers -------------------------------------------------------------------
+
+TEST(ChannelKeyParse, AcceptsOnly128Or256BitHex) {
+  uint8_t key[32];
+  EXPECT_EQ(16, ChannelKey::parseHex("8b3387e9c5cdea6ac9e5edbaa115cd72", key));
+  EXPECT_EQ(0x8B, key[0]);
+  EXPECT_EQ(0x72, key[15]);
+  EXPECT_EQ(0, key[16]) << "zero-padded";
+  EXPECT_EQ(32, ChannelKey::parseHex("00112233445566778899AABBCCDDEEFF00112233445566778899aabbccddeeff", key));
+  EXPECT_EQ(0xFF, key[31]);
+  EXPECT_EQ(0, ChannelKey::parseHex("8b3387e9", key)) << "too short";
+  EXPECT_EQ(0, ChannelKey::parseHex("8b3387e9c5cdea6ac9e5edbaa115cd7g", key)) << "not hex";
+  EXPECT_EQ(0, ChannelKey::parseHex("8b3387e9c5cdea6ac9e5edbaa115cd72a", key)) << "odd length";
+  EXPECT_EQ(0, ChannelKey::parseHex(nullptr, key));
+}
+
+TEST(SnrGateParse, DecibelsInQuarterSteps) {
+  int8_t q;
+  ASSERT_TRUE(SnrGate::parse("-7.5", &q));
+  EXPECT_EQ(-30, q);
+  ASSERT_TRUE(SnrGate::parse("4.25", &q));
+  EXPECT_EQ(17, q);
+  ASSERT_TRUE(SnrGate::parse("0", &q));
+  EXPECT_EQ(0, q);
+  ASSERT_TRUE(SnrGate::parse("-7.1", &q));
+  EXPECT_EQ(-29, q) << "rounded down: -7.25";
+  ASSERT_TRUE(SnrGate::parse("-30", &q));
+  EXPECT_EQ(-120, q);
+  ASSERT_TRUE(SnrGate::parse("+20", &q));
+  EXPECT_EQ(80, q);
+  ASSERT_TRUE(SnrGate::parse("off", &q));
+  EXPECT_EQ(FILTER_SNR_OFF, q);
+  EXPECT_FALSE(SnrGate::parse("-31", &q));
+  EXPECT_FALSE(SnrGate::parse("21", &q));
+  EXPECT_FALSE(SnrGate::parse("abc", &q));
+  EXPECT_FALSE(SnrGate::parse("-", &q));
+  EXPECT_FALSE(SnrGate::parse("5.", &q));
+  EXPECT_FALSE(SnrGate::parse("5.123", &q));
+  EXPECT_FALSE(SnrGate::parse("", &q));
+}
+
+TEST(SnrGateFormat, PrintsQuarterDecibels) {
+  char buf[12];
+  SnrGate::format(buf, sizeof(buf), -30); EXPECT_STREQ("-7.5", buf);
+  SnrGate::format(buf, sizeof(buf), 17);  EXPECT_STREQ("4.25", buf);
+  SnrGate::format(buf, sizeof(buf), -1);  EXPECT_STREQ("-0.25", buf);
+  SnrGate::format(buf, sizeof(buf), 8);   EXPECT_STREQ("2", buf);
+}
+
+TEST(SnrGate, DropsOnlyBelowTheMinimum) {
+  EXPECT_FALSE(SnrGate::tooWeak(-120, FILTER_SNR_OFF)) << "off";
+  EXPECT_TRUE(SnrGate::tooWeak(-31, -30));
+  EXPECT_FALSE(SnrGate::tooWeak(-30, -30)) << "at the minimum is enough";
+  EXPECT_FALSE(SnrGate::tooWeak(10, -30));
 }
 
 int main(int argc, char** argv) {
