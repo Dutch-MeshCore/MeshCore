@@ -16,6 +16,7 @@
 #define FILTER_SENDER_LEN  16   // sender pattern incl. NUL
 #define FILTER_TEXT_LEN    24   // text pattern incl. NUL
 #define FILTER_WATCH_COUNT 4    // extra channels decrypted for the rules (Public is always)
+#define FILTER_ALLOW_COUNT 8    // sender exceptions that skip the sender/text rules
 
 struct SenderRule {
   char name[FILTER_SENDER_LEN];   // exact name, or prefix when it ends in '*'; '' = empty slot
@@ -29,6 +30,14 @@ struct TextRule {
   uint16_t secs;
   uint8_t prob;
   uint8_t reserved;
+};
+
+// A sender let through on a channel even when a sender or text rule would
+// drop its message. `name` takes the same patterns as a sender rule.
+struct AllowRule {
+  char name[FILTER_SENDER_LEN];   // sender pattern; '' = empty slot
+  uint8_t channel;                // channel hash byte the exception applies to
+  uint8_t any;                    // 1 = every watched channel (channel unused)
 };
 
 namespace FilterRules {
@@ -69,10 +78,248 @@ namespace FilterRules {
     return false;
   }
 
+  // ---- patterns ------------------------------------------------------------------
+  //
+  // A pattern is one or more alternatives separated by '|'; it matches when any
+  // alternative does. Within an alternative:
+  //   [abc] [a-z] [^0-9]   one byte from (or, with '^', not from) the class
+  //   x{n} x{n,} x{n,m}    the previous item n times, at least n, n to m times
+  //   .{n,m}               any byte, counted ('.' is literal unless '{' follows)
+  //   \c                   c literally (\| \[ \{ \$ \* \\ ...); a trailing \ is literal
+  // and, as before: a sender alternative is matched whole unless it ends in
+  // '*' (prefix), a text alternative is a substring unless it starts with '^'
+  // (prefix); a text alternative ending in '$' must end the text. Everything
+  // else is literal, so a pattern without these characters keeps the exact
+  // meaning it always had, and takes the old byte-compare path. Matching is
+  // byte-wise and case-sensitive. A hard step budget bounds the backtracking:
+  // a pattern that runs out of it counts as no match (the packet is forwarded).
+
+  static const int MATCH_STEPS = 4096;
+  static const int COUNT_MAX = 64;
+
+  // True when the pattern uses any of the extended syntax above.
+  inline bool isExtended(const char* p) {
+    if (p == nullptr) return false;
+    for (; *p; p++) {
+      char c = *p;
+      if (c == '[' || c == '{' || c == '|' || c == '\\' || c == '$') return true;
+    }
+    return false;
+  }
+
+  struct Atom {
+    const char* cls;     // class body (after '[' and any '^'), or nullptr
+    const char* cls_end;
+    bool neg;
+    bool any;
+    uint8_t lit;
+    uint8_t min, max;
+  };
+
+  // Reads a count "{n}", "{n,}" or "{n,m}" at p. Returns the byte after it,
+  // or nullptr when malformed.
+  inline const char* parseCount(const char* p, const char* end, uint8_t* min, uint8_t* max) {
+    if (p >= end || *p != '{') return nullptr;
+    p++;
+    int a = 0, b = -1, digits = 0;
+    while (p < end && *p >= '0' && *p <= '9') { a = a * 10 + (*p++ - '0'); if (++digits > 2) return nullptr; }
+    if (digits == 0) return nullptr;
+    if (p < end && *p == ',') {
+      p++;
+      digits = 0;
+      int v = 0;
+      while (p < end && *p >= '0' && *p <= '9') { v = v * 10 + (*p++ - '0'); if (++digits > 2) return nullptr; }
+      b = digits ? v : COUNT_MAX;
+    } else {
+      b = a;
+    }
+    if (p >= end || *p != '}') return nullptr;
+    if (a > COUNT_MAX || b > COUNT_MAX || b < a || b == 0) return nullptr;
+    *min = (uint8_t)a;
+    *max = (uint8_t)b;
+    return p + 1;
+  }
+
+  // Reads one item (with its optional count) at p. Returns the byte after it,
+  // or nullptr when the syntax is broken.
+  inline const char* parseAtom(const char* p, const char* end, Atom* a) {
+    if (p >= end) return nullptr;
+    a->cls = nullptr;
+    a->cls_end = nullptr;
+    a->neg = false;
+    a->any = false;
+    a->lit = 0;
+    a->min = a->max = 1;
+
+    if (*p == '[') {
+      p++;
+      if (p < end && *p == '^') { a->neg = true; p++; }
+      a->cls = p;
+      bool first = true;
+      while (p < end && (*p != ']' || first)) {   // a ']' right after '[' is a member
+        if (*p == '\\') { p++; if (p >= end) return nullptr; }
+        p++;
+        first = false;
+      }
+      if (p >= end) return nullptr;   // unclosed class
+      a->cls_end = p;
+      if (a->cls == a->cls_end) return nullptr;
+      p++;
+    } else if (*p == '\\') {
+      if (p + 1 >= end) {   // a trailing '\' has nothing to escape: it is literal
+        a->lit = '\\';
+        p++;
+      } else {
+        a->lit = (uint8_t)p[1];
+        p += 2;
+      }
+    } else if (*p == '.' && p + 1 < end && p[1] == '{') {
+      a->any = true;
+      p++;
+    } else if (*p == '{') {
+      return nullptr;   // a count with nothing to count
+    } else {
+      a->lit = (uint8_t)*p++;
+    }
+
+    if (p < end && *p == '{') return parseCount(p, end, &a->min, &a->max);
+    return p;
+  }
+
+  inline bool classHas(const Atom& a, uint8_t c) {
+    bool in = false;
+    const char* p = a.cls;
+    while (p < a.cls_end && !in) {
+      uint8_t lo;
+      if (*p == '\\' && p + 1 < a.cls_end) { lo = (uint8_t)p[1]; p += 2; }
+      else lo = (uint8_t)*p++;
+      uint8_t hi = lo;
+      if (p + 1 < a.cls_end && *p == '-') {   // range, unless the '-' ends the class
+        p++;
+        if (*p == '\\' && p + 1 < a.cls_end) { hi = (uint8_t)p[1]; p += 2; }
+        else hi = (uint8_t)*p++;
+      }
+      if (c >= lo && c <= hi) in = true;
+    }
+    return in != a.neg;
+  }
+
+  inline bool atomHas(const Atom& a, uint8_t c) {
+    if (a.any) return true;
+    if (a.cls != nullptr) return classHas(a, c);
+    return c == a.lit;
+  }
+
+  // Does the item sequence [p, end) match s from i, ending at n when anchored?
+  inline bool matchSeq(const char* p, const char* end, const char* s, size_t n, size_t i,
+                       bool anchor_end, int* steps) {
+    if (--(*steps) < 0) return false;
+    if (p >= end) return !anchor_end || i == n;
+
+    Atom a;
+    const char* next = parseAtom(p, end, &a);
+    if (next == nullptr) return false;
+
+    // greedy: take as many as allowed, then give back one at a time
+    size_t k = 0;
+    while (k < a.max && i + k < n) {
+      if (--(*steps) < 0) return false;
+      if (!atomHas(a, (uint8_t)s[i + k])) break;
+      k++;
+    }
+    if (k < a.min) return false;
+    for (size_t c = k + 1; c-- > a.min;) {
+      if (matchSeq(next, end, s, n, i + c, anchor_end, steps)) return true;
+      if (*steps < 0) return false;
+    }
+    return false;
+  }
+
+  // Number of backslashes right before `at`: odd means `at` is escaped.
+  inline bool escaped(const char* begin, const char* at) {
+    int bs = 0;
+    while (at > begin && at[-1] == '\\') { at--; bs++; }
+    return (bs & 1) != 0;
+  }
+
+  // One alternative [p, end). `name`: sender semantics, else text semantics.
+  inline bool matchAlt(const char* p, const char* end, const char* s, size_t n, bool name, int* steps) {
+    bool anchor_start = name;
+    bool anchor_end = name;
+    if (name) {
+      if (end > p && end[-1] == '*' && !escaped(p, end - 1)) { end--; anchor_end = false; }
+      else if (end > p && end[-1] == '$' && !escaped(p, end - 1)) end--;
+      if (p == end) return !anchor_end;   // a lone '*' matches every sender
+    } else {
+      if (p < end && *p == '^') { p++; anchor_start = true; }
+      if (end > p && end[-1] == '$' && !escaped(p, end - 1)) { end--; anchor_end = true; }
+      if (p == end) return false;
+    }
+    if (anchor_start) return matchSeq(p, end, s, n, 0, anchor_end, steps);
+    for (size_t i = 0; i < n; i++) {
+      if (matchSeq(p, end, s, n, i, anchor_end, steps)) return true;
+      if (*steps < 0) return false;
+    }
+    return false;
+  }
+
+  // Finds the end of the alternative starting at p ('|' outside a class).
+  inline const char* altEnd(const char* p) {
+    bool in_class = false;
+    const char* cls_start = nullptr;
+    while (*p) {
+      if (*p == '\\' && p[1]) { p += 2; continue; }
+      if (in_class) {
+        if (*p == ']' && p != cls_start) in_class = false;
+      } else if (*p == '[') {
+        in_class = true;
+        cls_start = p[1] == '^' ? p + 2 : p + 1;
+      } else if (*p == '|') {
+        break;
+      }
+      p++;
+    }
+    return p;
+  }
+
+  inline bool matchPattern(const char* pattern, const char* s, size_t n, bool name) {
+    int steps = MATCH_STEPS;
+    const char* p = pattern;
+    for (;;) {
+      const char* e = altEnd(p);
+      if (matchAlt(p, e, s, n, name, &steps)) return true;
+      if (steps < 0 || *e != '|') return false;
+      p = e + 1;
+    }
+  }
+
+  // Syntax check for the CLI: every alternative non-empty and well-formed.
+  inline bool validPattern(const char* pattern) {
+    if (pattern == nullptr || pattern[0] == '\0') return false;
+    if (!isExtended(pattern)) return true;
+    const char* p = pattern;
+    for (;;) {
+      const char* e = altEnd(p);
+      if (e == p) return false;   // empty alternative
+      const char* q = p;
+      if (*q == '^') q++;
+      const char* stop = e;
+      if (stop > q && (stop[-1] == '$' || stop[-1] == '*') && !escaped(q, stop - 1)) stop--;
+      while (q < stop) {
+        Atom a;
+        q = parseAtom(q, stop, &a);
+        if (q == nullptr) return false;
+      }
+      if (*e != '|') return true;
+      p = e + 1;
+    }
+  }
+
   // Exact match, or prefix match when the pattern ends in '*' (a lone '*'
-  // matches every sender). Case-sensitive.
+  // matches every sender), plus the extended syntax above. Case-sensitive.
   inline bool matchName(const char* pattern, const char* s, size_t n) {
     if (pattern == nullptr || pattern[0] == '\0' || s == nullptr) return false;
+    if (isExtended(pattern)) return matchPattern(pattern, s, n, true);
     size_t plen = strlen(pattern);
     if (pattern[plen - 1] == '*') {
       plen--;
@@ -81,10 +328,11 @@ namespace FilterRules {
     return n == plen && memcmp(s, pattern, plen) == 0;
   }
 
-  // Substring match, or prefix match when the pattern starts with '^'.
-  // Case-sensitive; `s` need not be NUL-terminated.
+  // Substring match, or prefix match when the pattern starts with '^', plus
+  // the extended syntax above. Case-sensitive; `s` need not be NUL-terminated.
   inline bool matchText(const char* pattern, const char* s, size_t n) {
     if (pattern == nullptr || pattern[0] == '\0' || s == nullptr) return false;
+    if (isExtended(pattern)) return matchPattern(pattern, s, n, false);
     if (pattern[0] == '^') {
       const char* p = pattern + 1;
       size_t plen = strlen(p);
@@ -140,6 +388,7 @@ namespace FilterRules {
     if (rules == nullptr || count <= 0) return false;
     size_t max_len = patternMax(rules[0]);
     if (pattern == nullptr || pattern[0] == '\0' || strlen(pattern) > max_len) return false;
+    if (!validPattern(pattern)) return false;
 
     int free_slot = -1;
     for (int i = 0; i < count; i++) {
@@ -203,5 +452,56 @@ namespace FilterRules {
     *secs = (uint16_t)s;
     *prob = (uint8_t)p;
     return true;
+  }
+
+  // ---- allow exceptions --------------------------------------------------------
+
+  inline bool sameScope(const AllowRule& r, uint8_t channel, bool any) {
+    return any ? r.any != 0 : (r.any == 0 && r.channel == channel);
+  }
+
+  // Stores an exception in the first free slot. Fails on a bad pattern, the
+  // same pattern already present for the same channel scope, or a full list.
+  inline bool addAllow(AllowRule* rules, int count, const char* pattern, uint8_t channel, bool any) {
+    if (rules == nullptr || pattern == nullptr || !validPattern(pattern) || strlen(pattern) > FILTER_SENDER_LEN - 1) return false;
+    int free_slot = -1;
+    for (int i = 0; i < count; i++) {
+      if (rules[i].name[0] == ' ') {
+        if (free_slot < 0) free_slot = i;
+      } else if (strcmp(rules[i].name, pattern) == 0 && sameScope(rules[i], channel, any)) {
+        return false;
+      }
+    }
+    if (free_slot < 0) return false;
+    AllowRule& r = rules[free_slot];
+    memset(&r, 0, sizeof(r));
+    strncpy(r.name, pattern, FILTER_SENDER_LEN - 1);
+    r.channel = any ? 0 : channel;
+    r.any = any ? 1 : 0;
+    return true;
+  }
+
+  // Clears the exception with exactly this pattern and scope; its slot, or -1.
+  inline int removeAllow(AllowRule* rules, int count, const char* pattern, uint8_t channel, bool any) {
+    if (rules == nullptr || pattern == nullptr || pattern[0] == ' ') return -1;
+    for (int i = 0; i < count; i++) {
+      if (rules[i].name[0] != ' ' && strcmp(rules[i].name, pattern) == 0 && sameScope(rules[i], channel, any)) {
+        memset(&rules[i], 0, sizeof(AllowRule));
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  // Slot of the first exception covering this sender on this channel, or -1.
+  inline int findAllow(const AllowRule* rules, int count, uint8_t channel, const char* sender, size_t len) {
+    if (rules == nullptr) return -1;
+    for (int i = 0; i < count; i++) {
+      const AllowRule& r = rules[i];
+      if (r.name[0] == ' ') continue;
+      if (!r.any && r.channel != channel) continue;
+      if (matchName(r.name, sender, len)) return i;
+    }
+    return -1;
   }
 }
