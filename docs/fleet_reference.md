@@ -8,6 +8,10 @@ meant for it (tags), runs it once, and can report the result back.
 Off by default. A repeater that is not enrolled (`fleet off`) ignores all
 fleet traffic and behaves exactly as before.
 
+Not available on the STM32 repeaters (wio-e5, wio-e5-mini, RAK3x72, Tiny Relay,
+Nucleo WL55JC): their 256 KB flash has no room for it, so `fleet` replies
+`ERROR: fleet not supported on this board` there.
+
 Design and security model: [dmc_fleet_design.md](dmc_fleet_design.md).
 
 ## Quick start
