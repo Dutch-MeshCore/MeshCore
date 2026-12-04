@@ -78,7 +78,8 @@ public:
     SRC_PRESET,  // the clock was already set when the feature looked at it
     SRC_ADMIN,   // `time` / `clock sync`
     SRC_GPS,
-    SRC_OTHER    // clock moved away from our own sync
+    SRC_OTHER,   // clock moved away from our own sync
+    SRC_NTP      // observer builds: an NTP server answered
   };
 
   explicit MeshClock(uint32_t min_epoch) : _min_epoch(min_epoch) {
@@ -251,6 +252,7 @@ public:
       case SRC_ADMIN:  return "set by admin";
       case SRC_GPS:    return "GPS";
       case SRC_OTHER:  return "set elsewhere";
+      case SRC_NTP:    return "NTP";
       default:         return "-";
     }
   }

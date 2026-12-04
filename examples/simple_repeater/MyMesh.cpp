@@ -2268,6 +2268,13 @@ void MyMesh::checkMeshClock() {
     _mesh_clock.markExternal(MeshClock::SRC_GPS);
   }
 #endif
+#ifdef WITH_MQTT_BRIDGE
+  // An NTP server set the clock: it is the better source, so mesh time stands
+  // down (the tamper check would only notice a step of more than a minute).
+  if (MQTTBridge::getNtpServerSyncCount() != 0) {
+    _mesh_clock.markExternal(MeshClock::SRC_NTP);
+  }
+#endif
   uint32_t new_time;
   uint32_t now = getRTCClock()->getCurrentTime();
   if (_mesh_clock.poll(now, (uint32_t)(uptime_millis / 1000), &new_time)) {

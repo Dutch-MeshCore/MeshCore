@@ -152,6 +152,9 @@ TEST(CpuFreq, Validation) {
   EXPECT_FALSE(isValidCpuFreqMHz(0, 240));
   EXPECT_FALSE(isValidCpuFreqMHz(80, 0));        // no runtime clock on this platform
   EXPECT_EQ(0, cpuFreqMaxMHz());                 // native build
+  EXPECT_FALSE(isValidCpuFreqMHz(80, 240, 160));  // observer floor: WiFi + TLS need 160 MHz
+  EXPECT_TRUE(isValidCpuFreqMHz(160, 240, 160));
+  EXPECT_TRUE(isValidCpuFreqMHz(240, 240, 160));
 }
 
 int main(int argc, char** argv) {

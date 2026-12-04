@@ -291,6 +291,7 @@ private:
   WiFiUDP _ntp_udp;
   unsigned long _last_ntp_sync;
   bool _ntp_synced;
+  static volatile uint32_t s_ntp_server_syncs;  // written on the MQTT task only
   bool _ntp_sync_pending;  // Flag to trigger NTP sync from loop() instead of event handler
   bool _slots_setup_done;  // Deferred: slots set up after NTP sync
   int _max_active_slots;   // Runtime limit: 5 with PSRAM, 2 without
@@ -751,6 +752,11 @@ private:
   NetworkLink* _network = nullptr;
 
 public:
+  // Times an NTP server answered and set the clock since boot (not the
+  // "existing clock" fallback). Static so it outlives a bridge restart; read by
+  // the repeater's mesh clock, which stands down once NTP owns the clock.
+  static uint32_t getNtpServerSyncCount() { return s_ntp_server_syncs; }
+
   MQTTBridge(MQTTBridgeHost *host, MQTTPrefs *obs, mesh::PacketManager *mgr, mesh::RTCClock *rtc, mesh::LocalIdentity *identity);
 
   void begin() override;

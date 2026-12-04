@@ -22,8 +22,21 @@ static inline uint16_t cpuFreqMaxMHz() {
 #endif
 }
 
-static inline bool isValidCpuFreqMHz(uint16_t mhz, uint16_t max_mhz) {
+// Lowest clock offered. Observer builds keep WiFi, TLS (MQTT broker sessions,
+// JWT signing) and the web config server running next to the radio; at 80 MHz
+// a TLS handshake takes several seconds and broker connects time out, so they
+// refuse 80 MHz. A stored 80 from another build is then ignored at boot
+// (ESP32Board::setCpuFreqMHz rejects it and the build default stays).
+#ifndef CPU_FREQ_MIN_MHZ
+  #if defined(WITH_MQTT_BRIDGE) || defined(WITH_WEBCONFIG)
+    #define CPU_FREQ_MIN_MHZ 160
+  #else
+    #define CPU_FREQ_MIN_MHZ 80
+  #endif
+#endif
+
+static inline bool isValidCpuFreqMHz(uint16_t mhz, uint16_t max_mhz, uint16_t min_mhz = CPU_FREQ_MIN_MHZ) {
   if (max_mhz == 0) return false;
   if (mhz != 80 && mhz != 160 && mhz != 240) return false;
-  return mhz <= max_mhz;
+  return mhz >= min_mhz && mhz <= max_mhz;
 }

@@ -92,6 +92,8 @@ static void fillNtpServerList(const MQTTPrefs* prefs, const char* servers[], int
   }
 }
 
+volatile uint32_t MQTTBridge::s_ntp_server_syncs = 0;
+
 const char* MQTTBridge::effectiveNtpPrimary(const MQTTPrefs* obs) {
   if (obs && obs->mqtt_ntp_server[0] != '\0') {
     return obs->mqtt_ntp_server;
@@ -5412,6 +5414,7 @@ bool MQTTBridge::syncTimeWithNTP(bool force, bool primary_only, int attempts_per
 
     bool was_ntp_synced = _ntp_synced;
     _ntp_synced = true;
+    if (ntp_server_used) s_ntp_server_syncs = s_ntp_server_syncs + 1;
     _last_ntp_sync = millis();
     sync_in_progress = false;
 

@@ -1015,7 +1015,8 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
     if (_board->getCpuFreqMHz() == 0) {
       strcpy(reply, "Error: unsupported");
     } else if (mhz != CPU_FREQ_DEFAULT && !isValidCpuFreqMHz(mhz, max_mhz)) {
-      sprintf(reply, "Error, must be default, 80, 160%s", max_mhz >= 240 ? " or 240" : "");
+      sprintf(reply, "Error, must be default, %s160%s", CPU_FREQ_MIN_MHZ <= 80 ? "80, " : "",
+              max_mhz >= 240 ? " or 240" : "");
     } else if (!_board->setCpuFreqMHz(mhz)) {
       strcpy(reply, "Error: clock change failed");
     } else {

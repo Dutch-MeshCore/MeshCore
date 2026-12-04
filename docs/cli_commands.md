@@ -96,7 +96,7 @@ Lets a repeater without GPS, NTP or a battery-backed clock set its clock from th
 
 **Defaults:** a quorum of 5 is reached within an hour or two on a typical mesh, while quorums of 30 and more were never reached: most adverts a repeater hears come from the same handful of neighbours. A 5 minute window absorbs flood delay and clocks that are a minute or two off, and is precise enough for `filter age` and the malformed timestamp check, which work in minutes and days.
 
-**Status:** e.g. `> on, waiting, src 3/5 w300s t360m, last never, now 20:50 15/5/2024 UTC`, `> on, synced, src 0/5 w300s t360m, last 14:00 4/12/2026 +2y202d, now 14:02 4/12/2026 UTC` (sources in the batch / quorum, window, timeout, time and step of the last sync), `> on, standby (set by admin), now 14:02 4/12/2026 UTC` (`clock already set`, `set by admin`, `GPS` or `set elsewhere`), or `> off, now ...`.
+**Status:** e.g. `> on, waiting, src 3/5 w300s t360m, last never, now 20:50 15/5/2024 UTC`, `> on, synced, src 0/5 w300s t360m, last 14:00 4/12/2026 +2y202d, now 14:02 4/12/2026 UTC` (sources in the batch / quorum, window, timeout, time and step of the last sync), `> on, standby (set by admin), now 14:02 4/12/2026 UTC` (`clock already set`, `set by admin`, `GPS`, `NTP` on observer builds once an NTP server answered, or `set elsewhere`), or `> off, now ...`.
 
 **Note:** public adverts are not a root of trust. Anyone can create identities and sign adverts with any timestamp, so a mesh-synced clock is a plausible time, not an authoritative one; the quorum and majority only make it harder to push a wrong time. A wrong clock makes `filter age` drop or pass the wrong messages, so use GPS, a battery-backed clock or `clock sync` from a companion where accuracy matters. Once synced, the clock is past 2026-01-01, so `filter age` and the malformed timestamp check (both inactive on an unset clock) start working.
 
@@ -853,6 +853,7 @@ Refer to the node's manual for the correct settings to use.
 
 **Notes:**
 - ESP32 only. Other boards reply `unsupported`. Applies immediately and again at boot.
+- Observer (MQTT) builds refuse `80`: WiFi, TLS broker sessions and the web config server need `160` or more. A stored `80` is ignored there at boot.
 - See [rx_power_save.md](rx_power_save.md).
 
 ---
