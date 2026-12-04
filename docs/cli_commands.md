@@ -414,10 +414,15 @@ the second preset go out on the second preset. The packet filter, hop limits,
 region scopes and `dc.gate` apply to both presets, and each preset has its own
 duty-cycle budget (from its own frequency when `dutycycle` is automatic).
 
+**This is not a bridge.** There is one radio, so the repeater only hears the
+second preset during its windows (about 5 % of the time with the defaults).
+Adverts are re-sent regularly and usually get across; a one-off channel message
+on the second preset is mostly missed. Use it to make a neighbouring network's
+nodes visible, not to link two meshes.
+
 **Cost:** the repeater cannot hear the home preset for `window` every `period`
 (5 % with the defaults), so direct messages routed through it are lost during a
-window. Do not use it on a backbone hop. It is a sampling bridge: it only hears
-packets that are on air during its window.
+window. Do not use it on a backbone hop.
 
 **Commands:**
 - `radio2` — show the settings

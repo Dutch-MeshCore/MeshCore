@@ -9,7 +9,8 @@ A repeater with one LoRa chip keeps its normal preset as the protected
 **alt** preset (freq/BW/SF/CR) to listen and, by policy, to carry adverts
 and group-channel floods between the two networks (for example the Dutch
 preset and a neighbouring country's preset near a border). It can also run
-listen-only. With `radio2 off` (default) no code path changes: the alt
+listen-only. It is not a bridge: with one radio it hears the alt preset
+only during its windows (see Risks). With `radio2 off` (default) no code path changes: the alt
 preset is never tuned, no packet is tagged for it, and every hook falls
 through to today's behaviour.
 
@@ -120,7 +121,7 @@ Effects:
 
 ## Risks
 
-1. **It is a sampling bridge, not a full one.** We hear an alt packet only
+1. **It is not a bridge, only a sampler.** We hear an alt packet only
    if it is on air during our window: ~window/period (5 %) for a single
    transmission, more for floods because several alt repeaters re-send
    them. Adverts (re-sent periodically) cross well; one-off channel
