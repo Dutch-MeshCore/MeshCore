@@ -83,6 +83,8 @@ public:
   uint8_t dc_gate_hysteresis = 10;// recover margin in %: re-enable regions below (threshold - hysteresis)
   uint8_t dutycycle_auto = 1;   // derive the duty cycle limit from freq (boolean)
   uint8_t extra_sf[4];
+  uint8_t rx_powersave = 0;     // radio receive duty cycle level: 0 = off, 1-3 (see RxDutyCycle.h)
+  uint16_t cpu_freq_mhz = 0;    // ESP32 CPU clock: 0 = build default, else 80/160/240
 
 private:
   class RadioPrefs : public CommonRadioPrefs {
@@ -107,6 +109,7 @@ private:
       def("agc_int", _parent->agc_reset_interval);
       def("hash_mode", _parent->path_hash_mode);
       def("multi_ack", _parent->multi_acks);
+      def("rxps", _parent->rx_powersave);
     }
   public:
     RadioPrefs(NodePrefs* parent) : _parent(parent) { }
@@ -147,6 +150,9 @@ private:
     void setFEMRxGain(uint8_t g) override { _parent->radio_fem_rxgain = g; markDirty(); }
     uint8_t getFEMTxGain() const override { return _parent->radio_fem_txgain; }
     void setFEMTxGain(uint8_t g) override { _parent->radio_fem_txgain = g; markDirty(); }
+    bool hasRxPowerSave() const override { return true; }
+    uint8_t getRxPowerSave() const override { return _parent->rx_powersave; }
+    void setRxPowerSave(uint8_t level) override { _parent->rx_powersave = level; markDirty(); }
   };
   RadioPrefs radio;
 
@@ -218,6 +224,7 @@ private:
     void structure() override {
       def("adc_mult", _parent->adc_multiplier);
       def("pwr_sav_en", _parent->powersaving_enabled);
+      def("cpu_mhz", _parent->cpu_freq_mhz);
     }
   public:
     PowerPrefs(NodePrefs* parent) : _parent(parent) { }

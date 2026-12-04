@@ -487,6 +487,24 @@ Refer to the node's manual for the correct settings to use.
 
 ---
 
+#### View or change the receive duty cycle (rx power save)
+**Usage:**
+- `get radio.rxps`
+- `set radio.rxps <level>`
+
+**Parameters:**
+- `level`: `off`, or `1` (most margin) to `3` (most saving)
+
+**Default:** `off`
+
+**Notes:**
+- SX1262, SX1268 and LLCC68 only. Other radios reply `unsupported`. Applies immediately.
+- The radio sleeps between short listen windows. The window is computed from SF, bandwidth and preamble so a preamble is always caught. At SF9 and above there is little or no room to sleep.
+- Nodes on firmware older than v1.16 send a shorter preamble at SF7/8, and their packets can be missed.
+- See [rx_power_save.md](rx_power_save.md) for the math, figures and trade-offs.
+
+---
+
 #### View or change the LoRa FEM receive-path gain state on supported boards
 **Usage:**
 - `get radio.fem.rxgain`
@@ -685,6 +703,22 @@ Refer to the node's manual for the correct settings to use.
 **Default:** `off`
 
 **Note:** When enabled, device enters sleep mode between radio transmissions
+
+---
+
+#### View or change the CPU clock (ESP32)
+**Usage:**
+- `get cpu.freq`
+- `set cpu.freq <mhz>`
+
+**Parameters:**
+- `mhz`: `default`, `80`, `160` or `240` (`240` not on ESP32-C3/C6/H2)
+
+**Default:** `default` (the clock the firmware was built with)
+
+**Notes:**
+- ESP32 only. Other boards reply `unsupported`. Applies immediately and again at boot.
+- See [rx_power_save.md](rx_power_save.md).
 
 ---
 
