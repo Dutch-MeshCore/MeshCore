@@ -11,6 +11,7 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 - [Logging](#logging)
 - [Information](#info)
 - [Packet Filter](#packet-filter-repeater-only)
+- [Fleet Jobs](#fleet-jobs-repeater-only)
 - [Companion Receive Filter](#companion-receive-filter-companion-only)
 - [Companion SNMP, OTA and MAC](#companion-snmp-ota-and-mac-companion-only)
 - [Configuration](#configuration)
@@ -246,6 +247,24 @@ Flags stay set until the node reboots or `clear stats` is run.
 
 ### Show the hardware name
 **Usage:** `board`
+
+---
+
+## Fleet Jobs (Repeater Only)
+
+Run signed CLI jobs on many repeaters at once over a fleet channel. Off by default. Full guide: [fleet_reference.md](fleet_reference.md).
+
+**Usage:**
+- `fleet` / `fleet status` — state and last job
+- `fleet stats` — counters
+- `fleet on` / `fleet off`
+- `fleet channel <hex secret>` / `fleet channel #name` (local / admin login only)
+- `fleet key` — list key slots
+- `fleet key set <0|1> <pubkey hex or base64> <read|config|admin|keys>`
+- `fleet key del <0|1>`
+- `fleet tags <a,b,c>` / `fleet tags -`
+- `fleet maxlevel <read|config|admin|keys>` (local / admin login only, default `config`)
+- `fleet ack.spread <0-600>` — seconds, default 30
 
 ---
 
