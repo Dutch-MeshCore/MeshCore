@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Mesh.h>
+#include <helpers/radiolib/RxDutyCycle.h>
 
 class ESPNOWRadio : public mesh::Radio {
 protected:
@@ -40,6 +41,12 @@ public:
    */
   virtual bool setRxBoostedGainMode(bool) { }
   virtual bool getRxBoostedGainMode() const { return false; }
+
+  // no receive duty cycle on ESP-NOW
+  bool supportsRxPowerSave() const { return false; }
+  bool setRxPowerSave(uint8_t level) { return level == RXPS_LEVEL_OFF; }
+  uint8_t getRxPowerSave() const { return RXPS_LEVEL_OFF; }
+  RxDutyResult getRxPowerSaveTiming(RxDutyTiming* t) { return RXPS_ERR_PARAMS; }
 
   uint32_t intID();
   void setTxPower(uint8_t dbm);

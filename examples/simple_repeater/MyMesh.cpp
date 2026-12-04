@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <helpers/sensors/LPPDataHelpers.h>
 #include <helpers/UTF8Helpers.h>
+#include <SHA256.h>
 
 /* ------------------------------ Config -------------------------------- */
 
@@ -1000,6 +1001,14 @@ void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32
       putNeighbour(id, timestamp, packet->getSNR());
     }
   }
+
+  // mesh clock sync: every verified advert (signature checked by Mesh) is a
+  // time sample, except shared contacts, which may be stale re-sends
+  if (_mesh_clock.isEnabled() && !isShare(packet)) {
+    if (_mesh_clock.addSample(id.pub_key, timestamp, (uint32_t)(uptime_millis / 1000))) {
+      checkMeshClock();
+    }
+  }
 }
 
 void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, const uint8_t *secret,
@@ -1216,7 +1225,9 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
       telemetry(MAX_PACKET_PAYLOAD - 4),
       discover_limiter(4, 120),  // max 4 every 2 minutes
       anon_limiter(4, 180),   // max 4 every 3 minutes
-      _filter(acl, rtc)
+      _filter(acl, rtc),
+      // samples stamped before this firmware was built are not plausible
+      _mesh_clock(DateTime(__DATE__, __TIME__).unixtime() - 86400)
 #if defined(WITH_RS232_BRIDGE)
       , bridge(&_prefs, WITH_RS232_BRIDGE, _mgr, &rtc)
 #endif
@@ -1238,6 +1249,7 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
   memset(&_r2_stats, 0, sizeof(_r2_stats));
   _r2_reapply = false;
   _r2_alt_max_pkt_ms = 0;
+  next_mesh_clock_check = 0;
 
 #if MAX_NEIGHBOURS
   memset(neighbours, 0, sizeof(neighbours));
@@ -1270,6 +1282,12 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
   _prefs.dc_gate_enabled = 0;
   _prefs.dc_gate_threshold = 35;  // start gating above 35% true TX duty cycle
   _prefs.dc_gate_hysteresis = 10; // recover below 25%
+
+  // mesh clock sync defaults (feature is opt-in, off by default)
+  _prefs.clock_mesh = 0;
+  _prefs.clock_mesh_quorum = MeshClock::QUORUM_DEFAULT;
+  _prefs.clock_mesh_window = MeshClock::WINDOW_DEFAULT;
+  _prefs.clock_mesh_timeout = MeshClock::TIMEOUT_DEFAULT;
 
   // bridge defaults
   _prefs.bridge_enabled = 1;    // enabled
@@ -1313,6 +1331,8 @@ void MyMesh::begin(FILESYSTEM *fs) {
   region_map.load(_fs);
   _filter.setRadio(_radio);   // for the saved-airtime estimate on drops
   _filter.load(_fs);
+  loadFleet();
+  applyMeshClockPrefs();
 
   // establish default-scope
   {
@@ -1344,6 +1364,8 @@ void MyMesh::begin(FILESYSTEM *fs) {
   radio_driver.setTxPower(_prefs.tx_power_dbm);
 
   radio_driver.setRxBoostedGainMode(_prefs.rx_boosted_gain);
+  radio_driver.setRxPowerSave(_prefs.rx_powersave);   // 0 = off: continuous receive as before
+  if (_prefs.cpu_freq_mhz != 0) board.setCpuFreqMHz(_prefs.cpu_freq_mhz);   // 0 = keep the build default clock
   MESH_DEBUG_PRINTLN("RX Boosted Gain Mode: %s",
                      radio_driver.getRxBoostedGainMode() ? "Enabled" : "Disabled");
 
@@ -1563,6 +1585,7 @@ void MyMesh::clearStats() {
   _filter.resetStats();
   memset(&_r2_stats, 0, sizeof(_r2_stats));
   _r2_sched.resetCounters();
+  _fleet.resetStats();
 }
 
 void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply) {
@@ -1653,13 +1676,121 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     }
   } else if (memcmp(command, "radio2", 6) == 0 && (command[6] == 0 || command[6] == ' ')) {
     handleRadio2Command(&command[6], reply);
+  } else if (memcmp(command, "fleet", 5) == 0 && (command[5] == 0 || command[5] == ' ')) {
+    _fleet.handleCommand(command, reply);
+  } else if (memcmp(command, "clock mesh", 10) == 0 && (command[10] == 0 || command[10] == ' ')) {
+    handleMeshClockCommand(&command[10], reply);
   } else if (memcmp(command, "filter", 6) == 0) {
     _filter.handleCommand(_fs, command, reply);
   } else if (strcmp(command, "get dc.gate.status") == 0) {
     sprintf(reply, "> duty %d%%, gate level %d/%d", (int)getTxDutyCyclePercent(),
             (int)dc_gate_level, (int)region_map.getMaxGateLevel());
   } else{
+    // an admin setting the clock takes it over from mesh clock sync
+    bool sets_clock = memcmp(command, "time ", 5) == 0 || memcmp(command, "clock sync", 10) == 0;
     _cli.handleCommand(sender_timestamp, command, reply);  // common CLI commands
+    if (sets_clock && memcmp(reply, "OK", 2) == 0) {
+      _mesh_clock.markExternal(MeshClock::SRC_ADMIN);
+    }
+  }
+}
+
+void MyMesh::applyMeshClockPrefs() {
+  // out-of-range stored values fall back to the defaults
+  if (!_mesh_clock.setQuorum(_prefs.clock_mesh_quorum)) _prefs.clock_mesh_quorum = _mesh_clock.getQuorum();
+  if (!_mesh_clock.setWindow(_prefs.clock_mesh_window)) _prefs.clock_mesh_window = _mesh_clock.getWindow();
+  if (!_mesh_clock.setTimeout(_prefs.clock_mesh_timeout)) _prefs.clock_mesh_timeout = _mesh_clock.getTimeout();
+  _mesh_clock.setEnabled(_prefs.clock_mesh != 0);
+}
+
+void MyMesh::checkMeshClock() {
+#if ENV_INCLUDE_GPS == 1
+  // GPS owns the clock once it has a fix: mesh time never competes with it
+  LocationProvider* loc = sensors.getLocationProvider();
+  if (_prefs.gps_enabled && loc != NULL && loc->hasValidFix()) {
+    _mesh_clock.markExternal(MeshClock::SRC_GPS);
+  }
+#endif
+  uint32_t new_time;
+  uint32_t now = getRTCClock()->getCurrentTime();
+  if (_mesh_clock.poll(now, (uint32_t)(uptime_millis / 1000), &new_time)) {
+    getRTCClock()->setCurrentTime(new_time);
+    MESH_DEBUG_PRINTLN("mesh clock: set to %lu (was %lu)", (unsigned long)new_time, (unsigned long)now);
+  }
+}
+
+static bool parseClockArg(const char* s, uint32_t* out) {
+  if (*s == 0) return false;
+  uint32_t v = 0;
+  for (; *s; s++) {
+    if (*s < '0' || *s > '9' || v > 100000) return false;
+    v = v * 10 + (*s - '0');
+  }
+  *out = v;
+  return true;
+}
+
+static void formatClockTime(uint32_t t, char* out, size_t out_size) {
+  DateTime dt = DateTime(t);
+  snprintf(out, out_size, "%02d:%02d %d/%d/%d", dt.hour(), dt.minute(), dt.day(), dt.month(), dt.year());
+}
+
+void MyMesh::handleMeshClockCommand(const char* args, char* reply) {
+  while (*args == ' ') args++;
+  uint32_t v;
+  if (*args == 0) {   // status
+    char now_s[24], last_s[24], step_s[16];
+    formatClockTime(getRTCClock()->getCurrentTime(), now_s, sizeof(now_s));
+    MeshClock::State st = _mesh_clock.getState();
+    if (st == MeshClock::OFF) {
+      sprintf(reply, "> off, now %s UTC", now_s);
+    } else if (st == MeshClock::STANDBY) {
+      sprintf(reply, "> on, standby (%s), now %s UTC", MeshClock::sourceName(_mesh_clock.getSource()), now_s);
+    } else {
+      if (_mesh_clock.getSyncCount() > 0) {
+        formatClockTime(_mesh_clock.getLastSyncTime(), last_s, sizeof(last_s));
+        MeshClock::formatStep(_mesh_clock.getLastStep(), step_s, sizeof(step_s));
+      } else {
+        strcpy(last_s, "never");
+        step_s[0] = 0;
+      }
+      sprintf(reply, "> on, %s, src %d/%d w%us t%um, last %s%s%s, now %s UTC",
+              MeshClock::stateName(st), _mesh_clock.getSourceCount(), (int)_mesh_clock.getQuorum(),
+              (unsigned)_mesh_clock.getWindow(), (unsigned)_mesh_clock.getTimeout(),
+              last_s, step_s[0] ? " " : "", step_s, now_s);
+    }
+  } else if (strcmp(args, "on") == 0 || strcmp(args, "off") == 0) {
+    _prefs.clock_mesh = args[1] == 'n' ? 1 : 0;
+    _mesh_clock.setEnabled(_prefs.clock_mesh != 0);
+    savePrefs();
+    if (_prefs.clock_mesh) checkMeshClock();   // decide ownership right away
+    strcpy(reply, "OK");
+  } else if (memcmp(args, "quorum ", 7) == 0) {
+    if (parseClockArg(&args[7], &v) && _mesh_clock.setQuorum(v)) {
+      _prefs.clock_mesh_quorum = (uint8_t)v;
+      savePrefs();
+      strcpy(reply, "OK");
+    } else {
+      sprintf(reply, "Err - quorum %d-%d", (int)MeshClock::QUORUM_MIN, (int)MeshClock::QUORUM_MAX);
+    }
+  } else if (memcmp(args, "window ", 7) == 0) {
+    if (parseClockArg(&args[7], &v) && _mesh_clock.setWindow(v)) {
+      _prefs.clock_mesh_window = (uint16_t)v;
+      savePrefs();
+      strcpy(reply, "OK");
+    } else {
+      sprintf(reply, "Err - window %u-%u secs", (unsigned)MeshClock::WINDOW_MIN, (unsigned)MeshClock::WINDOW_MAX);
+    }
+  } else if (memcmp(args, "timeout ", 8) == 0) {
+    if (parseClockArg(&args[8], &v) && _mesh_clock.setTimeout(v)) {
+      _prefs.clock_mesh_timeout = (uint16_t)v;
+      savePrefs();
+      strcpy(reply, "OK");
+    } else {
+      sprintf(reply, "Err - timeout %u-%u mins", (unsigned)MeshClock::TIMEOUT_MIN, (unsigned)MeshClock::TIMEOUT_MAX);
+    }
+  } else {
+    strcpy(reply, "Err - clock mesh [on|off|quorum N|window secs|timeout mins]");
   }
 }
 
@@ -1690,6 +1821,8 @@ void MyMesh::loop() {
     radio_driver.setParams(pending_freq, pending_bw, pending_sf, pending_cr);
     MESH_DEBUG_PRINTLN("Temp radio params");
   }
+
+  _fleet.loop(getRTCClock()->getCurrentTime(), millis());
 
   if (revert_radio_at && millisHasNowPassed(revert_radio_at)) { // revert radio params to orig
     revert_radio_at = 0;                                        // clear timer
@@ -1746,6 +1879,12 @@ void MyMesh::loop() {
     dirty_contacts_expiry = 0;
   }
 
+  // mesh clock sync: notice a clock set elsewhere, re-sync for drift
+  if (_mesh_clock.isEnabled() && millisHasNowPassed(next_mesh_clock_check)) {
+    checkMeshClock();
+    next_mesh_clock_check = futureMillis(60000);
+  }
+
   // duty-cycle region gating: progressively shed outer regions when TX duty cycle is high,
   // restoring them inside-out (with jitter) once it recovers. Purely transient (rt_flags);
   // never persisted, so a reboot or 'region save' can't leave regions permanently gated.
@@ -1788,4 +1927,133 @@ bool MyMesh::hasPendingWork() const {
 #endif
   if (_r2_sched.isRunning() || _r2_queue.count() > 0) return true;   // radio2 schedule needs the MCU awake
   return _mgr->getOutboundTotal() > 0;
+}
+
+// ---------------------------------------------------------------------------
+// Fleet jobs
+
+void MyMesh::loadFleet() {
+  if (_fs->exists(FLEET_PREFS_FILE)) {
+#if defined(RP2040_PLATFORM)
+    File file = _fs->open(FLEET_PREFS_FILE, "r");
+#else
+    File file = _fs->open(FLEET_PREFS_FILE);
+#endif
+    if (file) {
+      _fleet.prefs().loadSerial(file);
+      file.close();
+    }
+  }
+  if (_fs->exists(FLEET_REPLAY_FILE)) {
+#if defined(RP2040_PLATFORM)
+    File file = _fs->open(FLEET_REPLAY_FILE, "r");
+#else
+    File file = _fs->open(FLEET_REPLAY_FILE);
+#endif
+    if (file) {
+      FleetReplayPrefs rp(_fleet.replay());
+      rp.loadSerial(file);
+      file.close();
+    }
+  }
+  _fleet.begin(this, self_id.pub_key);
+}
+
+bool MyMesh::saveFleetFile(const char* filename, ConfigSerializer& obj) {
+#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
+  _fs->remove(filename);
+  File file = _fs->open(filename, FILE_O_WRITE);
+#elif defined(RP2040_PLATFORM)
+  File file = _fs->open(filename, "w");
+#else
+  File file = _fs->open(filename, "w", true);
+#endif
+  if (!file) return false;
+  bool ok = obj.saveSerial(file);
+  file.close();
+  return ok;
+}
+
+void MyMesh::fleetSavePrefs() {
+  saveFleetFile(FLEET_PREFS_FILE, _fleet.prefs());
+}
+
+void MyMesh::fleetSaveReplay() {
+  FleetReplayPrefs rp(_fleet.replay());
+  saveFleetFile(FLEET_REPLAY_FILE, rp);
+}
+
+int MyMesh::searchChannelsByHash(const uint8_t* hash, mesh::GroupChannel channels[], int max_matches) {
+  if (max_matches < 1 || !_fleet.channelMatches(hash[0])) return 0;
+  channels[0].hash[0] = _fleet.channelHash();
+  memcpy(channels[0].secret, _fleet.channelSecret(), PUB_KEY_SIZE);
+  return 1;
+}
+
+void MyMesh::onGroupDataRecv(mesh::Packet* packet, uint8_t type, const mesh::GroupChannel& channel, uint8_t* data, size_t len) {
+  // only fleet jobs: GRP_DATA of our data type on the fleet channel (our own acks are GRP_TXT)
+  if (type != PAYLOAD_TYPE_GRP_DATA || !_fleet.channelMatches(channel.hash[0]) || len < 3) return;
+  uint16_t data_type = (uint16_t)data[0] | ((uint16_t)data[1] << 8);
+  size_t blob_len = data[2];
+  if (data_type != FLEET_DATA_TYPE || 3 + blob_len > len) return;
+  _fleet.onJob(&data[3], blob_len, packet->path, (uint8_t)packet->path_len,
+               getRTCClock()->getCurrentTime(), millis());
+}
+
+bool MyMesh::fleetVerify(const uint8_t* pub, const uint8_t* sig, const uint8_t* msg, size_t len) {
+  mesh::Identity id(pub);
+  return id.verify(sig, msg, (int)len);
+}
+
+void MyMesh::fleetExec(char* cmd, char* reply) {
+  // a non-zero sender timestamp: the command is treated like a remote admin's,
+  // never like the serial console (no erase, prv.key, log dump, ...)
+  uint32_t ts = getRTCClock()->getCurrentTime();
+  handleCommand(ts ? ts : 1, cmd, reply);
+}
+
+bool MyMesh::fleetAckAllowed() {
+  // no acks of our own while the duty-cycle gate holds back traffic.
+  // A low-battery forwarding gate should be checked here too once it exists.
+  return dc_gate_level == 0;
+}
+
+void MyMesh::fleetSendAck(const char* line, const uint8_t* path, uint8_t path_len) {
+  mesh::GroupChannel ch;
+  ch.hash[0] = _fleet.channelHash();
+  memcpy(ch.secret, _fleet.channelSecret(), PUB_KEY_SIZE);
+
+  uint8_t data[5 + 32 + 2 + FLEET_ACK_MAX + 1];
+  uint32_t ts = getRTCClock()->getCurrentTimeUnique();
+  memcpy(data, &ts, 4);
+  data[4] = 0;   // TXT_TYPE_PLAIN, attempt 0
+  int n = snprintf((char*)&data[5], sizeof(data) - 5, "%s: %s", _prefs.node_name, line);
+  if (n < 0) return;
+  size_t len = 5 + std::min((size_t)n, sizeof(data) - 6);
+
+  mesh::Packet* pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, ch, data, len);
+  if (pkt == NULL) return;
+  if ((path_len & 63) == 0) {
+    sendZeroHop(pkt);
+  } else {
+    sendDirect(pkt, path, path_len);
+  }
+}
+
+void MyMesh::fleetAckTag(const uint8_t* signer_pub, const uint8_t* msg, size_t len, uint8_t tag[FLEET_ACK_TAG_LEN]) {
+  uint8_t secret[PUB_KEY_SIZE];
+  self_id.calcSharedSecret(secret, signer_pub);
+  SHA256 sha;
+  sha.resetHMAC(secret, PUB_KEY_SIZE);
+  sha.update(msg, len);
+  sha.finalizeHMAC(secret, PUB_KEY_SIZE, tag, FLEET_ACK_TAG_LEN);
+  memset(secret, 0, sizeof(secret));
+}
+
+void MyMesh::fleetSha256(uint8_t* out, size_t out_len, const uint8_t* data, size_t len) {
+  mesh::Utils::sha256(out, out_len, data, (int)len);
+}
+
+uint32_t MyMesh::fleetRandom(uint32_t max) {
+  return max ? getRNG()->nextInt(0, max) : 0;
 }

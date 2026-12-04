@@ -11,6 +11,12 @@
 #define NUM_NOISE_FLOOR_SAMPLES  64
 #define SAMPLING_THRESHOLD  14
 
+// With rx power save on, the noise floor is sampled in one short burst of
+// continuous receive at this interval, instead of every loop.
+#ifndef RXPS_NOISE_FLOOR_INTERVAL_MS
+  #define RXPS_NOISE_FLOOR_INTERVAL_MS  60000
+#endif
+
 static volatile uint8_t state = STATE_IDLE;
 
 // this function is called when a complete packet
@@ -61,6 +67,14 @@ void RadioLibWrapper::idle() {
 
 void RadioLibWrapper::triggerNoiseFloorCalibrate(int threshold) {
   _threshold = threshold;
+  if (_rx_duty) {
+    // per-loop RSSI reads would each stall on BUSY until the next listen window
+    if ((int32_t)(millis() - _rxps_next_cal) >= 0) {
+      _rxps_cal_due = true;
+      _rxps_next_cal = millis() + RXPS_NOISE_FLOOR_INTERVAL_MS;
+    }
+    return;
+  }
   if (_num_floor_samples >= NUM_NOISE_FLOOR_SAMPLES) {  // ignore trigger if currently sampling
     _num_floor_samples = 0;
     _floor_sample_sum = 0;
@@ -88,6 +102,14 @@ void RadioLibWrapper::resetAGC() {
 }
 
 void RadioLibWrapper::loop() {
+  if (_rxps_rearm && state == STATE_RX && !isReceivingPacket()) {
+    _rxps_rearm = false;
+    tryStartRxDuty();   // stays in continuous receive if this fails
+  }
+  if (_rx_duty) {
+    if (_rxps_cal_due && state == STATE_RX) rxpsNoiseFloorBurst();
+    return;
+  }
   if (state == STATE_RX && _num_floor_samples < NUM_NOISE_FLOOR_SAMPLES) {
     if (!isReceivingPacket()) {
       int rssi = getCurrentRSSI();
@@ -109,7 +131,108 @@ void RadioLibWrapper::loop() {
   }
 }
 
+bool RadioLibWrapper::tryStartRxDuty() {
+  _rx_duty = false;
+  if (_rxps_level == RXPS_LEVEL_OFF) return false;
+
+  RxDutyTiming t;
+  if (getRxPowerSaveTiming(&t) != RXPS_OK) return false;   // no room at these radio params: continuous receive
+  int err = startRxDutyCycle(t.rx_us, t.sleep_us);
+  if (err != RADIOLIB_ERR_NONE) {
+    MESH_DEBUG_PRINTLN("RadioLibWrapper: error: startRxDutyCycle(%d)", err);
+    return false;
+  }
+  _rx_duty = true;
+  state = STATE_RX;
+  return true;
+}
+
+RxDutyResult RadioLibWrapper::getRxPowerSaveTiming(RxDutyTiming* t) {
+  uint8_t sf; float bw; uint32_t transition_us;
+  if (_rxps_level == RXPS_LEVEL_OFF || !rxDutyInputs(sf, bw, transition_us)) return RXPS_ERR_PARAMS;
+  // the preamble every MeshCore node sends at this SF
+  return calcRxDutyTiming(sf, bw, preambleLengthForSF(sf), _rxps_level, transition_us, t);
+}
+
+bool RadioLibWrapper::setRxPowerSave(uint8_t level) {
+  if (level > RXPS_LEVEL_MAX) return false;
+  if (level != RXPS_LEVEL_OFF && !supportsRxPowerSave()) return false;
+  _rxps_level = level;
+  if (level == RXPS_LEVEL_OFF) {
+    _rxps_rearm = false;
+    _rxps_cal_due = false;
+    if (_rx_duty) {
+      _rx_duty = false;
+      if (state == STATE_RX) state = STATE_IDLE;   // recvRaw() restarts continuous receive
+      _num_floor_samples = 0;                      // and the normal noise floor sampling
+      _floor_sample_sum = 0;
+    }
+  } else {
+    if (_num_floor_samples < NUM_NOISE_FLOOR_SAMPLES) {   // drop a half-done per-loop sampling run
+      _num_floor_samples = NUM_NOISE_FLOOR_SAMPLES;
+      _floor_sample_sum = 0;
+    }
+    _rxps_next_cal = millis();
+    if (state == STATE_RX) {
+      if (_rx_duty) state = STATE_IDLE;   // new level: re-arm with new timing
+      else _rxps_rearm = true;            // switch over once nothing is being received
+    }
+  }
+  return true;
+}
+
+// Samples the noise floor in one burst of continuous receive, then goes back
+// to duty-cycled receive. If a packet starts during the burst the radio stays
+// in continuous receive until it is done (recvRaw() re-arms afterwards).
+void RadioLibWrapper::rxpsNoiseFloorBurst() {
+  _rxps_cal_due = false;
+  if (_radio->startReceive() != RADIOLIB_ERR_NONE) {
+    _rx_duty = false;
+    state = STATE_IDLE;   // recvRaw() retries
+    return;
+  }
+  _rx_duty = false;
+  state = STATE_RX;
+  delayMicroseconds(500);   // let the RSSI settle
+
+  int32_t sum = 0;
+  int n = 0;
+  for (int i = 0; i < NUM_NOISE_FLOOR_SAMPLES * 2 && n < NUM_NOISE_FLOOR_SAMPLES; i++) {
+    if (isReceivingPacket()) {
+      _rxps_rearm = true;
+      return;
+    }
+    int rssi = getCurrentRSSI();
+    if (rssi < _noise_floor + SAMPLING_THRESHOLD) {
+      sum += rssi;
+      n++;
+    }
+    delayMicroseconds(250);
+  }
+  if (n >= NUM_NOISE_FLOOR_SAMPLES / 4) {
+    _noise_floor = sum / n;
+    if (_noise_floor < -120) _noise_floor = -120;
+    #ifdef MESH_DEBUG_NOISE_FLOOR
+    MESH_DEBUG_PRINTLN("RadioLibWrapper: noise_floor = %d (rx power save burst)", (int)_noise_floor);
+    #endif
+  }
+  if (!tryStartRxDuty()) _rxps_rearm = true;
+}
+
+bool RadioLibWrapper::isReceiving() {
+  // In duty-cycled receive an SPI access can wake the chip into standby (see
+  // SX126xRxDuty.h), leaving it deaf. Then nothing was being received: start a
+  // fresh listen window before checking.
+  if (_rx_duty && state == STATE_RX && !radioIsInRx()) {
+    tryStartRxDuty();
+  }
+  if (isReceivingPacket()) return true;
+
+  return isChannelActive();
+}
+
 void RadioLibWrapper::startRecv() {
+  if (tryStartRxDuty()) return;
   #if defined(USE_LR2021)
   _radio->standby(); // without this LR2021 can throw -706 when calling startReceive after hardware CAD when side detectors are enabled
   #endif
@@ -135,6 +258,12 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
       if (err == RADIOLIB_ERR_NONE && !lastRxHadCRC()) {
         err = RADIOLIB_ERR_LORA_HEADER_DAMAGED;  // header says no CRC, so the payload was never checked
       }
+      _rxps_cached = _rx_duty;
+      if (_rx_duty) {
+        // read now: after the re-arm below each read would stall until the next listen window
+        _rxps_rssi = _radio->getRSSI();
+        _rxps_snr = _radio->getSNR();
+      }
       if (err != RADIOLIB_ERR_NONE) {
         MESH_DEBUG_PRINTLN("RadioLibWrapper: error: readData(%d)", err);
         len = 0;
@@ -151,7 +280,7 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
     #endif
   }
 
-  if (state != STATE_RX) {
+  if (state != STATE_RX && !tryStartRxDuty()) {
     int err = _radio->startReceive();
     if (err == RADIOLIB_ERR_NONE) {
       state = STATE_RX;
@@ -231,10 +360,10 @@ bool RadioLibWrapper::isChannelActive() {
 }
 
 float RadioLibWrapper::getLastRSSI() const {
-  return _radio->getRSSI();
+  return _rxps_cached ? _rxps_rssi : _radio->getRSSI();
 }
 float RadioLibWrapper::getLastSNR() const {
-  return _radio->getSNR();
+  return _rxps_cached ? _rxps_snr : _radio->getSNR();
 }
 
 // Approximate SNR threshold per SF for successful reception (based on Semtech datasheets)
