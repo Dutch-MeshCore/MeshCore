@@ -448,6 +448,15 @@ TEST(CompanionFilterPrefs, SanitizeClampsHandEditedValues) {
   EXPECT_EQ(100, f.prefs().sender_rules[0].prob);
 }
 
+// Same reply as the repeater for a pattern that does not parse, rather than a
+// bare "Failed" that reads like a full list.
+TEST(CompanionFilterCli, BadPatternSaysSo) {
+  CompanionFilter f;
+  EXPECT_EQ("> Filter: error bad <pattern> syntax", cmd(f, "filter sender add Bot[1-"));
+  EXPECT_EQ("> Filter: error bad <pattern> syntax", cmd(f, "filter text add a||b"));
+  EXPECT_EQ("None", cmd(f, "filter sender list"));
+}
+
 // Per-slot counters belong to the rule in the slot: a new rule must not show
 // the drops of the one it replaced.
 TEST(CompanionFilterCli, ANewRuleDoesNotInheritTheCountsOfARemovedOne) {
