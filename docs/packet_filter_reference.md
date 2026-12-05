@@ -450,13 +450,17 @@ filter path remove A1B2
 
 Two things to know:
 
-* A prefix is compared against whole path entries, aligned to the packet's
-  path hash size. `A1B2` is one 2-byte ID: it matches a 2-byte entry starting
-  `A1B2`, never the two 1-byte entries `A1` then `B2`. A prefix **longer** than
-  the packet's hash size never matches, so to catch a repeater that floods with
-  1-byte hashes, block its 1-byte prefix (`A1`).
-* Short prefixes collide: `A1` also drops every other repeater whose ID starts
-  with `A1`. Use the longest prefix the traffic's hash size allows.
+* A prefix is compared against one path entry at a time, aligned to the
+  packet's path hash size, on the bytes both have. `A1B2` is one 2-byte ID: on
+  2-byte traffic it matches an entry starting `A1B2`, never the two 1-byte
+  entries `A1` then `B2`. A prefix **longer** than the packet's hash size
+  matches an entry equal to its first bytes: `A1B2C3D4` drops 1-byte traffic
+  with entry `A1`, 2-byte traffic with `A1B2` and 3-byte traffic with `A1B2C3`.
+  The hash size is chosen by whoever sent the packet (most use 1 byte), so a
+  full repeater ID catches that repeater whatever the sender picked.
+* Short entries collide: on 1-byte traffic `A1B2` also drops every other
+  repeater whose ID starts with `A1`, because the packet holds nothing more.
+  A longer prefix only narrows the match on 2- and 3-byte traffic.
 
 Drops per prefix are reported by `filter stats path`.
 
@@ -1313,7 +1317,7 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 * Channel blocking only affects `GRP_TXT` packets.
 * Malformed message validation only applies to `GRP_TXT` packets.
 * Rate limits are applied per packet type, not per sender. The advert window is the exception: it is per origin.
-* Path prefixes are matched against whole path entries; a prefix longer than the packet's hash size never matches.
+* Path prefixes are matched against one path entry at a time, on the bytes both have; a prefix longer than the packet's hash size matches an entry equal to its first bytes.
 * Sender and text rules read only Public and watched channels (`#name` or private), only plain group texts, and match names as text, not verified identities.
 * The minimum SNR applies to every relayed flood; direct-routed and priority packets bypass it.
 * The message age limit reads the same channels and trusts the repeater's clock; it is inactive while that clock is not set.
