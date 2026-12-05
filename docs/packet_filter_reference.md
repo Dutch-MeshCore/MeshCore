@@ -593,6 +593,10 @@ The name must start with `#`, since the key is derived from the whole name;
 `filter watch add bots` is refused. A name without `#` is only accepted
 together with a key (below).
 
+Channels share a one-byte hash, so a watched channel may share it with another
+watched channel or with Public. Every key with the packet's hash byte is tried
+until one opens it, so each of them is read.
+
 Up to **4** watched channels. A watched channel is *read*, not blocked; to block one use
 `filter channel add`. A message on a watched channel is only decrypted when
 at least one sender or text rule exists or the [message age limit](#message-age-limit)
