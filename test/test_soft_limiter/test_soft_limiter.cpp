@@ -84,6 +84,37 @@ TEST(SoftLimiter, WindowResetRestoresAllowance) {
   EXPECT_TRUE(lim.allow(100, 0));  // now beyond window -> reset to count 1
 }
 
+// The count must not wrap: at 65536 packets inside one window a 16-bit count
+// rolled over to 0 and the type was let through again.
+TEST(SoftLimiter, CountDoesNotWrapInsideALongWindow) {
+  Limiter lim;
+  lim.init(/*limit=*/10, /*secs=*/86400, /*soft=*/0);
+  int allowed = 0;
+  for (int i = 0; i < 70000; i++) {
+    if (lim.allow(1000, 0)) allowed++;
+  }
+  EXPECT_EQ(10, allowed);
+}
+
+// A clock stepped back (a wrong time corrected) must start a new window, not
+// keep the type blocked until the clock catches up with the old one.
+TEST(SoftLimiter, ClockSteppedBackStartsANewWindow) {
+  Limiter lim;
+  lim.init(/*limit=*/2, /*secs=*/60, /*soft=*/0);
+  EXPECT_TRUE(lim.allow(1790000000, 0));
+  EXPECT_TRUE(lim.allow(1790000001, 0));
+  EXPECT_FALSE(lim.allow(1790000002, 0));
+  EXPECT_TRUE(lim.allow(1780000000, 0)) << "clock went back a few days";
+}
+
+// A long window must not overflow start + secs and so never limit.
+TEST(SoftLimiter, LongWindowDoesNotOverflow) {
+  Limiter lim;
+  lim.init(/*limit=*/1, /*secs=*/3000000000UL, /*soft=*/0);
+  EXPECT_TRUE(lim.allow(3500000000UL, 0));    // opens a window; start + secs overflows uint32
+  EXPECT_FALSE(lim.allow(3500000001UL, 0));
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
