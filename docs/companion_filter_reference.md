@@ -126,9 +126,11 @@ filter path add A1B2
 
 Drops flood adverts, group text and group data whose path contains a repeater ID
 starting with the prefix (2–8 hex digits, up to 8 prefixes). Use it when one
-repeater keeps injecting junk. A prefix longer than the packet's path hash size
-never matches. Note that a blocked advert also no longer refreshes an existing
-contact.
+repeater keeps injecting junk. A full repeater ID works: the path only holds
+the first 1, 2 or 3 bytes of each repeater's ID (the sender picks the size, most
+use 1), and a prefix is compared on the bytes the path holds. On 1-byte traffic
+`A1B2` therefore also drops other repeaters starting `A1`. Note that a blocked
+advert also no longer refreshes an existing contact.
 
 ---
 
