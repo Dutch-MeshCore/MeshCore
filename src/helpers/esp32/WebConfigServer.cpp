@@ -599,9 +599,11 @@ void WebConfigServer::drainBatch(uint32_t now) {
       if (e.reply[0] == 0) strcpy(e.reply, "OK");
       // The upstream `password` command echoes the new password back in its
       // reply, and replies are served to the client over the open setup AP.
-      // Overwrite it: the command cannot fail, so there is nothing to report.
+      // Overwrite a success; a rejection (a password equal to the guest or
+      // read-only one) carries no secret and is passed through as an error.
       // Config entries carry the key; a CLI entry is matched on the command.
-      const bool set_admin_pwd = wcIsAdminPasswordKey(e.key) || wcCliEchoesSecret(e.cmd);
+      const bool set_admin_pwd = (wcIsAdminPasswordKey(e.key) || wcCliEchoesSecret(e.cmd)) &&
+                                 !WebConfigBatch::cliReplyIsFailure(e.reply);
       if (set_admin_pwd) strcpy(e.reply, "OK");
       // Satisfies the initial-setup invariant for the rest of this session, so
       // the operator can set the password and configure WiFi in separate steps
@@ -956,6 +958,8 @@ void WebConfigServer::handleConfigGet(AsyncWebServerRequest* req) {
     radio["lon"] = _prefs->node_lon;
     radio["advert_interval"] = _prefs->advert_interval * 2;      // stored as mins/2
     radio["flood_advert_interval"] = _prefs->flood_advert_interval;  // hours
+    // Masked like wifi.pwd: "" means read-only logins are disabled.
+    radio["ro_password"] = _prefs->ro_password[0] ? SECRET_SENTINEL : "";
 
     JsonObject wifi = doc.createNestedObject("wifi");
     wifi["ssid"] = (const char*)_obs->wifi_ssid;
@@ -1123,6 +1127,13 @@ void WebConfigServer::handleConfigPost(AsyncWebServerRequest* req) {
       return;
     }
     if (isSecretKey(key) && strcmp(val, SECRET_SENTINEL) == 0) continue;  // unchanged
+    // Blank is valid here (CommonCLI: blank disables read-only logins), so only
+    // the length/line-break rule applies, checked after the sentinel skip.
+    if (wcIsReadOnlyPasswordKey(key) && !wcIsValidReadOnlyPassword(val)) {
+      req->send(400, "application/json",
+                "{\"error\":\"read-only password must be at most 15 characters with no line breaks\"}");
+      return;
+    }
     if (count >= MAX_BATCH) {
       req->send(400, "application/json", "{\"error\":\"too many changes\"}");
       return;

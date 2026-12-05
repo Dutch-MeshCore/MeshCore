@@ -9,6 +9,7 @@
 #ifdef WITH_MQTT_BRIDGE
   #include "helpers/RadioWatchdog.h"
 #endif
+#include "helpers/TxBudget.h"
 
 namespace mesh {
 
@@ -151,9 +152,11 @@ class Dispatcher {
   bool  prev_isrecv_mode;
   uint32_t n_sent_flood, n_sent_direct;
   uint32_t n_recv_flood, n_recv_direct;
-  unsigned long tx_budget_ms;
-  unsigned long last_budget_update;
+  TxBudget _budget[2];     // airtime budget per radio preset (0 = home; 1 only used by radio2)
   unsigned long duty_cycle_window_ms;
+  uint8_t _active_preset;  // preset the radio is tuned to (0 = home)
+  uint8_t _ctx_preset;     // preset of the packet being processed: new packets inherit it
+  unsigned long _preset_air_time[2];
   TxDutyWindow _tx_duty;   // rolling-window true TX duty cycle (metric + gate)
 
   void processRecvPacket(Packet* pkt);
@@ -176,10 +179,10 @@ protected:
     _err_flags = 0;
     radio_nonrx_start = 0;
     prev_isrecv_mode = true;
-    tx_budget_ms = 0;
-    last_budget_update = 0;
     duty_cycle_window_ms = 3600000;
     last_radio_active_ms = 0;
+    _active_preset = _ctx_preset = 0;
+    _preset_air_time[0] = _preset_air_time[1] = 0;
     _tx_duty.reset(ms.getMillis());
   }
 
@@ -193,6 +196,8 @@ protected:
   virtual const char* getLogDateTime() { return ""; }
 
   virtual float getAirtimeBudgetFactor() const;
+  // airtime budget factor for a preset; preset 0 (home) is getAirtimeBudgetFactor()
+  virtual float getAirtimeBudgetFactorFor(uint8_t preset) const { return getAirtimeBudgetFactor(); }
   virtual int calcRxDelay(float score, uint32_t air_time) const;
   virtual uint32_t getCADFailRetryDelay() const;
   virtual uint32_t getCADFailMaxDuration() const;
@@ -204,6 +209,21 @@ protected:
   virtual uint32_t getRadioWatchdogMillis() const;  // observer-only radio recovery
 #endif
 
+  // Outbound queue hooks. The defaults are the plain packet manager queue;
+  // radio2 overrides them to keep a separate queue for the alt preset.
+  virtual void enqueueOutbound(Packet* packet, uint8_t priority, uint32_t scheduled_for) {
+    _mgr->queueOutbound(packet, priority, scheduled_for);
+  }
+  // a received packet the mesh layer wants retransmitted
+  virtual void routeRetransmit(Packet* packet, uint8_t priority, uint32_t delay_millis) {
+    enqueueOutbound(packet, priority, futureMillis(delay_millis));
+  }
+  virtual int outboundCount(uint32_t now) { return _mgr->getOutboundCount(now); }
+  virtual Packet* nextOutbound(uint32_t now) { return _mgr->getNextOutbound(now); }
+
+  // the radio has been retuned to 'preset' (0 = home)
+  void setActivePreset(uint8_t preset);
+
 public:
   void begin();
   void loop();
@@ -214,7 +234,11 @@ public:
 
   unsigned long getTotalAirTime() const { return total_air_time; }
   unsigned long getReceiveAirTime() const {return rx_air_time; }
-  unsigned long getRemainingTxBudget() const { return tx_budget_ms; }
+  unsigned long getRemainingTxBudget() const { return _budget[_active_preset].budget_ms; }
+  unsigned long getRemainingTxBudgetFor(uint8_t preset) const { return _budget[preset & 1].budget_ms; }
+  unsigned long getPresetAirTime(uint8_t preset) const { return _preset_air_time[preset & 1]; }
+  uint8_t getActivePreset() const { return _active_preset; }
+  bool isSending() const { return outbound != NULL; }
   uint8_t getTxDutyCyclePercent();   // true TX duty cycle, 0..100 (% of wall-clock spent transmitting, ~60s window)
   uint32_t getNumSentFlood() const { return n_sent_flood; }
   uint32_t getNumSentDirect() const { return n_sent_direct; }

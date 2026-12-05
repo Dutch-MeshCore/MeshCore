@@ -64,6 +64,7 @@ SCAN_SECS = 0.8
 LEN_LIMITS = {
     "name": 31, "wifi.ssid": 31, "wifi.pwd": 63, "mqtt.origin": 31,
     "mqtt.email": 63, "mqtt.ntp": 63, "timezone": 31, "snmp.community": 23,
+    "ro.password": 15,   # NodePrefs::ro_password[16]
 }
 # "filter" is absent on purpose: it is a bitmask, not a text buffer, so it has
 # no destination-buffer limit. It is still bounded by the shared CLI command
@@ -108,6 +109,7 @@ def default_config(setup_mode):
             "flood_max_unscoped": 8, "loop_detect": "moderate",
             "name": "MockNode", "lat": 39.7392, "lon": -104.9903,
             "advert_interval": 240, "flood_advert_interval": 6,
+            "ro_password": "",   # stored raw; masked on GET, "" = disabled
         },
         "wifi": {
             # setup mode = unconfigured (empty ssid -> wizard); LAN mode = joined
@@ -184,6 +186,7 @@ class State:
         c = copy.deepcopy(self.cfg)
         c.pop("cli")                       # CLI-only settings: not part of this contract
         c["wifi"]["pwd"] = SENTINEL if self.cfg["wifi"]["pwd"] else ""
+        c["radio"]["ro_password"] = SENTINEL if self.cfg["radio"]["ro_password"] else ""
         for s in c["mqtt"]["slots"]:
             s["password"] = SENTINEL if s["password"] else ""
             s["token"] = SENTINEL if s["token"] else ""
@@ -239,7 +242,7 @@ STR_KEYS = {"name": ("radio", "name"), "wifi.ssid": ("wifi", "ssid"),
             "mqtt.origin": ("mqtt", "origin"), "mqtt.ntp": ("mqtt", "ntp"),
             "mqtt.email": ("mqtt", "email"), "timezone": ("mqtt", "timezone"),
             "snmp.community": ("mqtt", "snmp_community"), "mqtt.tx": ("mqtt", "tx")}
-SECRET_STR_KEYS = {"wifi.pwd": ("wifi", "pwd")}
+SECRET_STR_KEYS = {"wifi.pwd": ("wifi", "pwd"), "ro.password": ("radio", "ro_password")}
 
 # The CLI-only settings, typed the same way so apply_set/cli_read_key reach them
 # through the existing lookups rather than a parallel code path.
@@ -274,6 +277,14 @@ def apply_set(cfg, key, val):
         # reply carries no secret either.
         global ADMIN_PASSWORD
         ADMIN_PASSWORD = val
+        return True, "OK"
+
+    if key == "ro.password":
+        # CommonCLI: blank disables read-only logins; a non-blank value must
+        # differ from the admin and guest passwords.
+        if val and val in (ADMIN_PASSWORD, cfg["cli"]["guest.password"]):
+            return False, "Error, must differ from admin and guest passwords"
+        cfg["radio"]["ro_password"] = val
         return True, "OK"
 
     if key == "dutycycle":
@@ -962,6 +973,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": "admin password must be 1-15 characters with no line breaks"})
         elif ST.setup_mode and ST.initial_setup and (reboot or "wifi.ssid" in setmap):
             return self._json(400, {"error": "admin password required for initial setup"})
+        # Blank is valid (disables read-only logins); the sentinel means unchanged.
+        ro = setmap.get("ro.password")
+        if ro is not None and ro != SENTINEL:
+            ro = str(ro)
+            if len(ro) > 15 or "\r" in ro or "\n" in ro:
+                return self._json(400, {"error": "read-only password must be at most 15 characters with no line breaks"})
 
         with ST.lock:
             if ST.batch.get("state") != "idle" and ST.batch.get("reqid") == reqid:

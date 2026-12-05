@@ -7,10 +7,12 @@ The filter can selectively block forwarded packets based on:
 * Hop count
 * Per-packet-type rate limits
 * Per-origin advert window (each node's advert at most once per N hours)
+* Minimum SNR of a received flood
 * Blocked path prefixes (isolate one upstream repeater)
 * Minimum path hash size
 * Name of a group channel
-* Sender name or message text of a group text (block, throttle, or dose)
+* Sender name or message text of a group text (block, throttle, or dose),
+  with allow exceptions for senders that must always get through
 * Malformed group text messages
 * Packet type
 
@@ -53,6 +55,8 @@ that setting actually dropped. See [Statistics](#statistics).
 | `filter advert` | Current per-origin advert window and cache fill |
 | `filter advert <hours>` | Set the window (0-720 h; 0 = off) |
 | `filter advert clear` | Forget every remembered advert origin |
+| `filter snr` | Current minimum SNR and its drops |
+| `filter snr <dB>` / `filter snr off` | Do not relay floods heard below this SNR (-30 to 20 dB; see [Minimum SNR](#minimum-snr)) |
 | `filter path list` | Blocked path prefixes |
 | `filter path add <hex>` / `filter path remove <hex>` | Block or unblock a path prefix |
 | `filter sender list` | Sender rules, in evaluation order |
@@ -61,6 +65,9 @@ that setting actually dropped. See [Statistics](#statistics).
 | `filter text list` / `filter text add <pattern> [secs] [prob]` / `filter text remove <pattern>` | The same for message text |
 | `filter watch list` | Channels the rules can read (Public plus the watch list) |
 | `filter watch add <#name>` / `filter watch remove <#name>` | Add or remove a channel the rules read |
+| `filter watch add <name> <hex key>` | Add a private channel by its key (see [Private channels](#private-channels)) |
+| `filter allow list` | Allow exceptions |
+| `filter allow add <sender> [channel]` / `filter allow remove <sender> [channel]` | Let a sender past the sender/text rules (see [Allow exceptions](#allow-exceptions)) |
 | `filter age` | Current message age limit and its drops |
 | `filter age <minutes>` / `filter age off` | Drop group texts stamped more than this far in the past or future (1-10080 min; see [Message age limit](#message-age-limit)) |
 | `filter stats <topic>` | Drops for one topic, in detail |
@@ -69,7 +76,7 @@ The same list is available on the device:
 
 ```text
 filter help
-> filter [ help | on | off | reset | dryrun | types | count | stats | hops | rate | channel | hash | malformed | advert | path | sender | text | watch | age ]
+> filter [help|on|off|reset|dryrun|types|count|stats|hops|rate|channel|hash|malformed|advert|path|sender|text|watch|allow|age|snr]
 ```
 
 Commands that change a setting reply `> Filter: OK` unless noted otherwise.
@@ -318,7 +325,7 @@ Display the current window:
 
 ```text
 filter advert
-> Filter: advert origin window 0h (cache 0/256)
+> Filter: advert origin window 0h (cache 0/2048)
 ```
 
 Set the window:
@@ -335,10 +342,24 @@ filter advert 48
 ```
 
 Each origin is now re-flooded at most once every 48 hours. Allowed values are
-`0` to `720` hours (30 days); `0` turns the window off. Origins are keyed on
-the first 4 bytes of the advert's public key and kept in a 256-entry cache;
-when it fills, the oldest entry is forgotten. The cache lives in RAM, so after
-a reboot every origin gets one free pass.
+`0` to `720` hours (30 days); `0` turns the window off, and changing it
+forgets every remembered origin. Origins are keyed on the advert's full
+32-byte public key.
+
+The memory used is fixed (4 KB) however many nodes advertise: the window is
+cut into 8 time slices, and each slice remembers the origins that passed in it
+as a compact bit pattern rather than a list. Consequences:
+
+* A repeat inside the window is always caught, also with thousands of nodes.
+* An origin is held back for at least the window and at most one slice (1/7
+  of the window) longer.
+* Rarely a node that never passed looks like one that did, and its advert is
+  held back until the slices responsible age out. The cache is sized for
+  2048 origins per window, where that happens to about 2 adverts in 100;
+  beyond it the share rises gradually.
+* `cache` counts the origins remembered in the current window.
+
+The cache lives in RAM, so after a reboot every origin gets one free pass.
 
 Forget every remembered origin without changing the window:
 
@@ -355,6 +376,35 @@ Default:
 
 ```text
 0 (off)
+```
+
+---
+
+# Minimum SNR
+
+A flood heard very faintly usually comes from far away, where other repeaters
+are closer to it and relay it anyway. With a minimum SNR set, the repeater
+does not relay a flood it heard below that signal-to-noise ratio:
+
+```text
+filter snr
+> Filter: min SNR off
+filter snr -7.5
+> Filter: OK
+```
+
+Values run from `-30` to `20` dB, in the radio's quarter-dB steps (`-7`,
+`-7.5`, `-7.25`); `off` turns the check off. Direct-routed packets and
+priority packets of ACL contacts are never affected. Drops are reported by
+`filter stats snr`.
+
+Set it with care: a repeater at the edge of the mesh may be the *only* one
+that hears a weak node. Try it in [dry-run](#dry-run) first.
+
+Default:
+
+```text
+off
 ```
 
 ---
@@ -428,8 +478,8 @@ filter text add <pattern> [secs] [prob]
 
 | Argument | Meaning |
 | -------- | ------- |
-| `name` | Sender name, exact and case-sensitive. End it with `*` for a prefix (`Bot*` matches `Bot1`, `BotXY`); a lone `*` matches every sender. Up to 15 characters. |
-| `pattern` | Text to find anywhere in the message, case-sensitive. Start it with `^` to match only at the beginning. One word, no spaces. Up to 23 characters. |
+| `name` | Sender name, exact and case-sensitive. End it with `*` for a prefix (`Bot*` matches `Bot1`, `BotXY`); a lone `*` matches every sender. Up to 15 characters. See also [Pattern syntax](#pattern-syntax). |
+| `pattern` | Text to find anywhere in the message, case-sensitive. Start it with `^` to match only at the beginning, end it with `$` to match only at the end. One word, no spaces. Up to 23 characters. See also [Pattern syntax](#pattern-syntax). |
 | `secs` | `0` (default) blocks. `1`–`65535` throttles: one matching message per that many seconds passes, the excess is dropped. |
 | `prob` | `1`–`100` (default `100`): the share of matches the rule decides. `50` drops half. `0` is rejected: remove the rule instead. |
 
@@ -461,6 +511,57 @@ How the rules are applied:
 * Up to **8 sender rules** and **8 text rules**. Adding a rule that already
   exists, or beyond the limit, fails.
 
+## Pattern syntax
+
+Beyond the forms above, a sender name or text pattern can use:
+
+| Syntax | Meaning | Example |
+| ------ | ------- | ------- |
+| `[abc]` `[a-z]` `[^0-9]` | One character from the set (with `^`: not from it) | `Bot[0-9]` matches `Bot7` |
+| `x{n}` `x{n,}` `x{n,m}` | The previous character or set exactly n, at least n, or n to m times (0-64) | `Bot[0-9]{2,4}` |
+| `.{n,m}` | Any characters, counted (a `.` without a count is a plain dot) | `^BEACON.{0,6}#` |
+| `a\|b` | Either alternative; each one follows the sender/text rules on its own | `^ping$\|^test$` |
+| `$` at the end | Text must end here (text rules) | `!!!$` |
+| `\c` | The character `c` literally (a `\` at the very end is a plain backslash) | `5\$`, `Bob\*` |
+
+A pattern without `[`, `{`, `|`, `\` or `$` is matched exactly as before.
+Matching is byte by byte, so a set holds plain ASCII characters, not
+multi-byte emoji. A pattern with broken syntax (`Bot[0-9`, `a{2`) is refused
+with `> Filter: error bad <pattern> syntax`. The matcher works within a fixed
+step budget, so no pattern can stall the repeater: one that runs out counts
+as *no match* and the message is forwarded.
+
+## Allow exceptions
+
+An allow exception lets a sender's messages past every sender and text rule,
+for example a club station that must always get through a catch-all:
+
+```text
+filter allow add <sender> [channel]
+filter allow remove <sender> [channel]
+filter allow list
+```
+
+`sender` takes the same patterns as a sender rule. `channel` is `Public`, a
+channel on the watch list (a private one by its name), or a `#name`; leave it
+out (or write `any`) for every channel the rules read. Remove an exception
+with the same channel it was added with.
+
+```text
+filter sender add *                  # nobody may talk ...
+filter allow add PA1XYZ Public       # ... except PA1XYZ on Public
+> Filter: allow PA1XYZ on Public added
+filter allow list
+PA1XYZ@Public
+filter stats allow
+PA1XYZ@Public: 14
+```
+
+An exception only skips the sender and text rules. The rate limit, the
+message age limit and channel blocking still apply. Up to **8** exceptions;
+like the rules they match the name *in the message*, not a verified identity.
+`filter stats allow` counts the messages each exception let past the rules.
+
 ## Which channels the rules can read
 
 The rules only see traffic the repeater can decrypt. **Public** is always
@@ -474,11 +575,29 @@ filter watch list
 Public (11),#bots (a3)
 ```
 
-Up to **4** watched channels. Private channels with a shared key cannot be
-watched. A watched channel is *read*, not blocked; to block one use
+Up to **4** watched channels. A watched channel is *read*, not blocked; to block one use
 `filter channel add`. A message on a watched channel is only decrypted when
 at least one sender or text rule exists or the [message age limit](#message-age-limit)
 is on, so the watch list costs nothing until you use it.
+
+### Private channels
+
+A private channel has a random key instead of one derived from a name. Add it
+with that key, as 32 hex digits (128-bit) or 64 hex digits (256-bit), and a
+name of your choice to refer to it:
+
+```text
+filter watch add ops 8b3387e9c5cdea6ac9e5edbaa115cd72
+> Filter: watch ops added (private key)
+filter watch list
+Public (11),#bots (a3),ops (5f key)
+```
+
+The key is never shown again: not in the reply, the list or the statistics.
+It is stored in `/filter_prefs` (like the companion apps store their channel
+keys), so anyone with access to the repeater's admin CLI or its flash can read
+the channel. Only add a key you are entitled to use, and remove it with
+`filter watch remove ops`, which also wipes it from the file.
 
 Drops per rule are reported by `filter stats sender` and `filter stats text`;
 throttle passes are shown alongside.
@@ -675,7 +794,10 @@ clock or GPS starts at a default date after a reboot, until it is synced (for
 example with `clock sync` from a companion app). While the clock reads earlier
 than 2026, the age limit does nothing, and `filter age` shows
 `(clock not set, inactive)`. A clock that is set but wrong makes the limit
-wrong in the same way, so check `clock` before relying on it.
+wrong in the same way, so check `clock` before relying on it. A repeater that
+cannot be synced by hand can take its time from the adverts it hears with
+`clock mesh on` (see the CLI reference); that time is plausible, not
+authoritative.
 
 **Choose a margin for other people's clocks.** A phone or node whose clock runs
 behind stamps its messages in the past, one whose clock runs ahead stamps them
@@ -726,7 +848,7 @@ detail that would not fit on the summary line.
 
 ```text
 filter stats
-> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | age ]
+> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr ]
 ```
 
 An unknown topic returns that same list.
@@ -747,6 +869,8 @@ printing an empty table:
 | `filter stats air` | `> Filter: no airtime saved yet` |
 | `filter stats sender` / `filter stats text` | `None`, when no rule is set |
 | `filter stats age` | `> Filter: message age limit off`, when no limit is set |
+| `filter stats allow` | `None`, when no exception is set |
+| `filter stats snr` | `> Filter: min SNR off`, when no minimum is set |
 
 The counters live in RAM, so this is also what you see after a reboot or a
 `clear stats`.
@@ -822,11 +946,19 @@ totals.
 
 ```text
 filter stats advert
-> Advert origins: window 48h, dropped 132, cache 87/256
+> Advert origins: window 48h, dropped 132, cache 87/2048
 ```
 
 The window in force, the adverts dropped because their origin had already
-passed inside it, and how many origins the cache currently remembers.
+passed inside it, and how many origins the cache remembers against the number
+it is sized for (more still work; see [Per-Origin Advert Window](#per-origin-advert-window)).
+
+### snr
+
+```text
+filter stats snr
+> Min SNR: -7.5dB, dropped 204
+```
 
 ### age
 
@@ -893,14 +1025,17 @@ counter set plus the per-type configuration is sent uncut.
 
 The message carries: an identity envelope (`origin`, `origin_id`, `timestamp`,
 `uptime_secs`, `boot_id`, `enabled`, `dryrun`); `totals` per reason (`hops`,
-`rate`, `channel`, `hash`, `malformed`, `advert`, `path`, `sender`, `text`, `age`); `air_ms`, the
+`rate`, `channel`, `hash`, `malformed`, `advert`, `path`, `sender`, `text`, `age`, `snr`, `allow`); `air_ms`, the
 estimated time-on-air the drops saved; per-type `hops` and `rate` drops
 (non-zero types only); the `hash` size split and top blocked types;
 `malformed` reasons; per-channel `channels`; the worst `top_sources`; the
 `advert` window state; the `age` limit state; the blocked `paths` with their drops; the `senders` and
-`texts` rules with their drops and passes, and the `watch` list; a `config`
-block with each type's `limit`/`secs`/`soft`/`hops_max`; and a `region_gate`
-block with the live duty-cycle region-gating state.
+`texts` rules with their drops and passes, the `watch` list (and
+`watch_private`), the `allow` exceptions and the `snr` minimum; a `config`
+block with each type's `limit`/`secs`/`soft`/`hops_max`; a `region_gate`
+block with the live duty-cycle region-gating state; a `battery_gate` block
+with the live battery-gate state; and `clock_mesh`, `radio2` and `fleet`
+blocks with the state of those repeater features.
 
 ### dryrun, advert, age, paths, air_ms
 
@@ -924,6 +1059,9 @@ block with the live duty-cycle region-gating state.
 | `totals.sender` / `totals.text` | Drops by the [sender and text rules](#sender-and-text-rules). |
 | `senders[]` / `texts[]` | One entry per rule, in evaluation order: `pattern`, `secs` (0 = block), `prob`, `drops`, and `pass` (throttle passes within budget). Omitted when no rule is set. |
 | `watch[]` | Channel names the rules may read besides Public. Omitted when empty. |
+| `watch_private[]` | The names from `watch[]` that are [private channels](#private-channels) (a stored key). The key itself is never published. Omitted when there are none. |
+| `totals.allow` / `allow[]` | Group texts an [allow exception](#allow-exceptions) kept from the sender/text rules, in total and per exception: `pattern`, `channel` (`any`, `Public`, a watched channel's name, or `null` when the channel is no longer on the watch list), `hash` (the channel hash byte, absent for `any`) and `hits`. `allow[]` is omitted when none is set. |
+| `totals.snr` / `snr.min_db` | Flood packets not relayed because they were heard below the [minimum SNR](#minimum-snr), and the configured minimum in dB (`null` = off). |
 | `totals.age` | Group texts dropped by the [message age limit](#message-age-limit). |
 | `age.max_mins` | The configured limit in minutes, `0` = off. |
 | `age.clock_set` | `false` while the repeater's clock is not set; the limit is then inactive and drops nothing. |
@@ -967,6 +1105,76 @@ shedding inter-region traffic and how hard — the intended congestion signal.
 `enabled: false` means the repeater is not gating; `duty` is still reported and
 is useful on its own.
 
+### battery_gate
+
+The current state of the [battery gate](cli_commands.md#battery-gate-repeater-only)
+(`get bat.gate.status` in the CLI). Always present; read `enabled` first.
+
+```json
+"battery_gate": {
+  "enabled": true,
+  "state": "suspended",
+  "mv": 3381,
+  "cut_mv": 3400,
+  "resume_mv": 3600,
+  "secs_in_state": 1260,
+  "suspends": 1,
+  "held": 412
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `enabled` | Whether the gate is switched on (`set bat.gate on`). |
+| `state` | `forwarding` or `suspended` (not relaying other nodes' traffic). |
+| `mv` | Last battery reading the gate used; `null` when the board has no battery reading (it then never suspends) or the gate has not read it yet. |
+| `cut_mv` / `resume_mv` | Config: suspend below `cut_mv`, resume at or above `resume_mv`. |
+| `secs_in_state` | Seconds since the last change of `state` (or since the gate was switched on). |
+| `suspends` | Times relaying was suspended. Cumulative; reset by `clear stats` and on reboot. |
+| `held` | Packets not relayed while suspended. Cumulative, saturating; reset by `clear stats` and on reboot. |
+
+### clock_mesh, radio2, fleet
+
+State of [mesh clock sync](cli_commands.md) (`clock mesh`), the second LoRa
+preset (`radio2 status` / `radio2 stats`) and [fleet jobs](fleet_reference.md)
+(`fleet stats`). Always present; read `enabled` first.
+
+```json
+"clock_mesh": { "enabled": true, "state": "standby", "source": "NTP", "sources": 0, "quorum": 5,
+                "syncs": 0, "last_sync": null, "last_step_s": 0, "refused": 0, "rejected": 2 },
+"radio2": { "enabled": true, "state": "home", "queue": 1, "queue_size": 8,
+            "rx": [1520, 37], "tx": [880, 12], "air_s": [410, 9], "cross_in": 30, "cross_out": 11,
+            "windows": { "run": 140, "skipped": 3, "cut": 0 },
+            "drops": { "full": 0, "expired": 1, "listen": 0, "pool": 0 } },
+"fleet": { "enabled": true, "busy": false, "rx": 6, "run": 4, "failed": 0, "bad": 0, "untargeted": 1,
+           "dup": 1, "stale": 0, "bad_sig": 0, "denied": 0, "expired": 0, "rate_limited": 0,
+           "busy_refused": 0, "acks": 4, "ack_suppressed": 0 }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `clock_mesh.state` | `off`, `waiting` (collecting adverts for the first sync), `synced` (the mesh set the clock) or `standby` (someone else owns the clock). |
+| `clock_mesh.source` | In `standby` only: `clock already set`, `set by admin`, `GPS`, `NTP` (an NTP server answered; on observers this is the usual state) or `set elsewhere`. |
+| `clock_mesh.sources` / `quorum` | Distinct origins in the current batch, and how many must agree. |
+| `clock_mesh.syncs` / `last_sync` / `last_step_s` | Times the mesh set the clock, the RTC time right after the last one (`null` = never) and the step it made in seconds. |
+| `clock_mesh.refused` / `rejected` | Re-syncs refused as too large a step; samples ignored as implausible. |
+| `radio2.state` | `off`, `home`, `waiting` (for home to go quiet before a window) or `alt` (on the second preset). |
+| `radio2.queue` / `queue_size` | Packets waiting for the alt preset, and the queue capacity. |
+| `radio2.rx` / `tx` / `air_s` | Per preset, `[home, alt]`: packets received and sent, and TX airtime in seconds. |
+| `radio2.cross_in` / `cross_out` | Packets carried alt → home and home → alt. |
+| `radio2.windows` / `drops` | Alt windows run, skipped and cut short; packets for alt dropped because the queue was full, they expired, alt is listen-only, or the packet pool was empty. |
+| `fleet.enabled` / `busy` | Fleet jobs switched on (with a channel set); a job running or scheduled. |
+| `fleet.*` counters | Same as `fleet stats`: jobs received, run, failed; refused as malformed, not for this node, duplicate, stale, bad signature, denied, expired, rate-limited (`rate_limited` = verify + exec limits), or busy (`busy_refused`); acks sent and suppressed (duty-cycle or battery gate). |
+
+All counters are cumulative and reset by `clear stats` and on reboot.
+
+The `config` topic carries the matching settings: `radio.rxps`,
+`power.cpu_freq` (configured, `0` = build default) and `power.cpu_mhz` (the
+clock now), `clock_mesh` (`enabled`, `quorum`, `window`, `timeout`), `radio2`
+(`enabled`, `freq`, `bw`, `sf`, `cr`, `period_s`, `window_ms`, `wait_ms`,
+`ttl_s`, `tx`, `cross`, `dir`) and `fleet.enabled`. Fleet keys and the fleet
+channel secret are never published.
+
 ## Interval
 
 ```text
@@ -998,7 +1206,8 @@ The following settings persist across reboots:
 * Dry-run
 * Advert window (hours)
 * Blocked path prefixes
-* Sender rules, text rules and the watch list
+* Sender rules, text rules, allow exceptions and the watch list (including private channel keys)
+* Minimum SNR
 * Message age limit
 
 Files written by older firmware are shorter; the settings they do not contain
@@ -1105,7 +1314,8 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 * Malformed message validation only applies to `GRP_TXT` packets.
 * Rate limits are applied per packet type, not per sender. The advert window is the exception: it is per origin.
 * Path prefixes are matched against whole path entries; a prefix longer than the packet's hash size never matches.
-* Sender and text rules read only Public and watched `#` channels, only plain group texts, and match names as text, not verified identities.
+* Sender and text rules read only Public and watched channels (`#name` or private), only plain group texts, and match names as text, not verified identities.
+* The minimum SNR applies to every relayed flood; direct-routed and priority packets bypass it.
 * The message age limit reads the same channels and trusts the repeater's clock; it is inactive while that clock is not set.
 * Statistics live in RAM only. They are cleared on reboot and by `clear stats`, and they are never written to `/filter_prefs`.
 * Counters saturate at their maximum rather than wrapping around to zero.
@@ -1129,11 +1339,15 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 | `> Filter: error path prefix is 2-8 hex digits` | Path prefix empty, odd-length, longer than 4 bytes, or not hex |
 | `> Filter: error <secs> range is 0-65535, <prob> range is 1-100` | Sender/text rule argument out of range or not a number |
 | `> Filter: error <pattern> max 15 chars` / `max 23 chars` | Sender name or text pattern too long |
+| `> Filter: error bad <pattern> syntax` | Unclosed `[` or `{`, a bad count or an empty alternative |
+| `> Filter: error <sender> max 15 chars` | Allow exception sender pattern too long |
+| `> Filter: error <hex key> is 32 or 64 hex digits` | Private channel key of the wrong length or not hex |
+| `> Filter: error <dB> range is -30 to 20, or off` | Minimum SNR out of range or not a number |
 | `> Filter: syntax error 'filter malformed <on \| off>'` | Wrong argument |
 | `> Filter: syntax error 'filter dryrun <on \| off>'` | Wrong argument |
 | `> Filter: syntax error 'filter hops <type> <max_hops>'` | Wrong number of arguments |
 | `> Filter: syntax error 'filter rate <type> <limit> <secs>'` | Wrong number of arguments |
 | `> Filter: syntax error 'filter channel [list \| add [hash] \| remove] <#name \| Public>'` | Wrong number of arguments |
-| `Failed` | `filter channel add` with the list full or a name over 31 characters, or `remove` with no such channel; `filter path add` with the list full or the prefix already blocked, or `remove` with no such prefix; the same for `filter sender`, `filter text` and `filter watch` (`watch add Public` also fails: it is always watched) |
+| `Failed` | `filter channel add` with the list full or a name over 31 characters, or `remove` with no such channel; `filter path add` with the list full or the prefix already blocked, or `remove` with no such prefix; the same for `filter sender`, `filter text`, `filter watch` and `filter allow` (`watch add Public` also fails: it is always watched; `allow add` fails for a channel that is not Public, watched or a `#name`, and `allow remove` needs the channel the exception was added with) |
 
 An unknown `filter stats` topic is not an error: it returns the list of topics.

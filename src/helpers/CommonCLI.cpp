@@ -2,6 +2,7 @@
 #include "CommonCLI.h"
 #include "DutyCycleLimits.h"
 #include "GpsDefault.h"
+#include "CpuFreq.h"
 #include "TxtDataHelpers.h"
 #include "AdvertDataHelpers.h"
 #include "AlertReporter.h"  // for alertReporterBannedChannelMatch()
@@ -381,6 +382,15 @@ void CommonCLI::loadPrefsInt(FILESYSTEM* fs, const char* filename) {  // Legacy 
     _prefs->dc_gate_enabled = constrain(_prefs->dc_gate_enabled, 0, 1);       // boolean
     _prefs->dc_gate_threshold = constrain(_prefs->dc_gate_threshold, 1, 100); // true TX duty cycle %
     _prefs->dc_gate_hysteresis = constrain(_prefs->dc_gate_hysteresis, 0, 50);// percent margin
+
+    // battery gate: a hand-edited or corrupt pair that leaves no hysteresis
+    // band (resume <= cut) or is out of range falls back to the defaults
+    _prefs->bat_gate_enabled = constrain(_prefs->bat_gate_enabled, 0, 1);    // boolean
+    if (_prefs->bat_gate_cut_mv < 2000 || _prefs->bat_gate_resume_mv > 30000
+        || _prefs->bat_gate_resume_mv <= _prefs->bat_gate_cut_mv) {
+      _prefs->bat_gate_cut_mv = 3400;
+      _prefs->bat_gate_resume_mv = 3600;
+    }
 
     file.close();
   }
@@ -996,6 +1006,24 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
     savePrefs();
     strcpy(reply, "OK");
 #endif
+  } else if (memcmp(config, "cpu.freq ", 9) == 0) {
+    const char* arg = &config[9];
+    uint16_t mhz = 0xFFFF;   // invalid
+    if (strcmp(arg, "default") == 0) mhz = CPU_FREQ_DEFAULT;
+    else if (arg[0] >= '0' && arg[0] <= '9') mhz = (uint16_t)atoi(arg);   // "0" = default too
+    uint16_t max_mhz = cpuFreqMaxMHz();
+    if (_board->getCpuFreqMHz() == 0) {
+      strcpy(reply, "Error: unsupported");
+    } else if (mhz != CPU_FREQ_DEFAULT && !isValidCpuFreqMHz(mhz, max_mhz)) {
+      sprintf(reply, "Error, must be default, %s160%s", CPU_FREQ_MIN_MHZ <= 80 ? "80, " : "",
+              max_mhz >= 240 ? " or 240" : "");
+    } else if (!_board->setCpuFreqMHz(mhz)) {
+      strcpy(reply, "Error: clock change failed");
+    } else {
+      _prefs->cpu_freq_mhz = mhz;
+      savePrefs();
+      sprintf(reply, "OK - %d MHz", (int)_board->getCpuFreqMHz());
+    }
   } else if (memcmp(config, "adc.multiplier ", 15) == 0) {
     _prefs->adc_multiplier = atof(&config[15]);
     if (_board->setAdcMultiplier(_prefs->adc_multiplier)) {
@@ -1154,6 +1182,13 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
   #else
       strcpy(reply, "Error: unsupported");
   #endif
+  } else if (memcmp(config, "cpu.freq", 8) == 0) {
+    uint16_t mhz = _board->getCpuFreqMHz();
+    if (mhz == 0) {
+      strcpy(reply, "Error: unsupported");
+    } else {
+      sprintf(reply, "> %d MHz%s", (int)mhz, _prefs->cpu_freq_mhz == CPU_FREQ_DEFAULT ? " (default)" : "");
+    }
   } else if (memcmp(config, "adc.multiplier", 14) == 0) {
     float adc_mult = _board->getAdcMultiplier();
     if (adc_mult == 0.0f) {
