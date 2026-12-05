@@ -670,6 +670,7 @@ bool Filter::removeSenderRule(const char* name) {
   int i = FilterRules::removeRule(_prefs.sender_rules, FILTER_RULE_COUNT, name);
   if (i < 0) return false;
   _sender_last[i] = 0;
+  FilterStat::forgetEmptyRules(_prefs.sender_rules, _cnt.sender_slot, _cnt.sender_pass);
   return true;
 }
 
@@ -681,6 +682,7 @@ bool Filter::removeTextRule(const char* text) {
   int i = FilterRules::removeRule(_prefs.text_rules, FILTER_RULE_COUNT, text);
   if (i < 0) return false;
   _text_last[i] = 0;
+  FilterStat::forgetEmptyRules(_prefs.text_rules, _cnt.text_slot, _cnt.text_pass);
   return true;
 }
 
@@ -907,6 +909,7 @@ bool Filter::removeChannel(const char* name) {
     if (strcmp(ch.name, name) == 0) {
       ch.name[0] = '\0';
       _prefs.channel_hash_only[i] = 0;
+      _cnt.channel_slot[i] = 0;   // the next channel added here starts from zero
       return true;
     }
   }
@@ -920,7 +923,9 @@ bool Filter::addPath(const char* hex, char* formatted) {
 }
 
 bool Filter::removePath(const char* hex, char* formatted) {
-  return FilterPath::remove(_prefs.path_block, FILTER_PATH_COUNT, hex, formatted);
+  if (!FilterPath::remove(_prefs.path_block, FILTER_PATH_COUNT, hex, formatted)) return false;
+  FilterStat::forgetEmptyPaths(_cnt, _prefs.path_block);
+  return true;
 }
 
 // Public, or a hashtag channel: any other name derives a key no app uses.

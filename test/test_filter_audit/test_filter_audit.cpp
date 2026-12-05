@@ -175,6 +175,49 @@ TEST_F(AuditTest, AnAdvertTheRateLimitDroppedIsNotHeldBackForTheWindow) {
   EXPECT_FALSE(filter.allowPacketForward(&a)) << "a was relayed, so the window still holds it back";
 }
 
+// ---- per-slot counters follow the slot, not the rule -------------------------------
+
+TEST_F(AuditTest, ANewSenderRuleDoesNotInheritTheDropsOfARemovedOne) {
+  run("filter sender add Spammer");
+  mesh::Packet p = publicText("Spammer: buy");
+  ASSERT_FALSE(filter.allowPacketForward(&p));
+  ASSERT_EQ("Spammer: 1", run("filter stats sender"));
+  run("filter sender remove Spammer");
+  run("filter sender add Other");
+  EXPECT_EQ("Other: 0", run("filter stats sender"));
+}
+
+TEST_F(AuditTest, ANewTextRuleDoesNotInheritTheDropsOfARemovedOne) {
+  run("filter text add buy");
+  mesh::Packet p = publicText("Spammer: buy");
+  ASSERT_FALSE(filter.allowPacketForward(&p));
+  run("filter text remove buy");
+  run("filter text add sell");
+  EXPECT_EQ("sell: 0", run("filter stats text"));
+}
+
+TEST_F(AuditTest, ANewPathPrefixDoesNotInheritTheDropsOfARemovedOne) {
+  run("filter path add A1");
+  mesh::Packet p = publicText("Alice: hi", 0xA1);
+  ASSERT_FALSE(filter.allowPacketForward(&p));
+  ASSERT_EQ("A1: 1", run("filter stats path"));
+  run("filter path remove A1");
+  run("filter path add B2");
+  EXPECT_EQ("B2: 0", run("filter stats path"));
+}
+
+TEST_F(AuditTest, ANewBlockedChannelDoesNotInheritTheDropsOfARemovedOne) {
+  mesh::GroupChannel gc;
+  Filter::getChannelHash("#spam", &gc);   // the key the filter derives, mock SHA-256 or not
+  run("filter channel add #spam");
+  mesh::Packet p = groupText(gc.secret, gc.hash[0], "Alice: hi");
+  ASSERT_FALSE(filter.allowPacketForward(&p));
+  ASSERT_NE(std::string::npos, run("filter stats channel").find(": 1"));
+  run("filter channel remove #spam");
+  run("filter channel add #bots");
+  EXPECT_EQ(std::string::npos, run("filter stats channel").find(": 1")) << run("filter stats channel");
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
