@@ -633,16 +633,36 @@ jobs:
             gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file notes.md
           fi
 
+          # GitHub's secondary rate limit allows only a few hundred content-changing requests
+          # an hour, and a full set (uploads + prune) comes close. So: one request at a time
+          # with a short pause, a long wait and a retry on refusal, and nothing re-sent that
+          # is already there. Asset names carry the commit hash, so a name already on the
+          # release is this build's file: a rerun of this job continues where it stopped.
+          retry() {
+            local n=0
+            until "$@"; do
+              n=$((n + 1))
+              if [ "$n" -ge 8 ]; then echo "::error::gave up after $n tries: $*"; return 1; fi
+              echo "::warning::refused (try $n), waiting 120 s: $*"
+              sleep 120
+            done
+            sleep 2
+          }
+
           # From here on assets may have changed, also if the upload or the prune fails.
           echo "touched=true" >> "$GITHUB_OUTPUT"
-          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" out/* --clobber
+          have=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name')
+          for f in out/*; do
+            grep -qxF "$(basename "$f")" <<<"$have" && continue
+            retry gh release upload "$TAG" -R "$GITHUB_REPOSITORY" "$f" --clobber
+          done
 
           # Prune assets from older builds (the new set is already up, so no gap).
           keep=$(ls out)
-          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' |
-            while read -r asset; do
-              grep -qxF "$asset" <<<"$keep" || gh release delete-asset "$TAG" "$asset" -R "$GITHUB_REPOSITORY" --yes
-            done
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' > existing.txt
+          while read -r asset; do
+            grep -qxF "$asset" <<<"$keep" || retry gh release delete-asset "$TAG" "$asset" -R "$GITHUB_REPOSITORY" --yes
+          done < existing.txt
 
       # Runs after a failed upload or prune too. The token is in this step only.
       - name: Tell the Toolbox to refresh its firmware lists
@@ -693,9 +713,17 @@ jobs:
           id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
                  -f tag_name="$TAG" -f target_commitish="$SHA" -f name="$TITLE" \
                  -F draft=true -F prerelease=true -F body=@notes.md -q .id)
+          # Paced and retried: see the secondary rate limit note in the rolling release step.
           for f in out/*; do
-            gh api -X POST "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?name=$(basename "$f")" \
-              -H "Content-Type: application/octet-stream" --input "$f" >/dev/null
+            n=0
+            until gh api -X POST "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?name=$(basename "$f")" \
+                    -H "Content-Type: application/octet-stream" --input "$f" >/dev/null; do
+              n=$((n + 1))
+              if [ "$n" -ge 8 ]; then echo "::error::gave up uploading $f after $n tries"; exit 1; fi
+              echo "::warning::upload of $f refused (try $n), waiting 120 s"
+              sleep 120
+            done
+            sleep 2
           done
           echo "Draft release id $id created for $TAG"
 
