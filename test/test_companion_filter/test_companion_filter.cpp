@@ -256,6 +256,24 @@ TEST(CompanionFilter, PathBlockDropsGroupAndAdvertFloodsOnly) {
   EXPECT_EQ(CFilterVerdict::PASS, f.checkPath(&grp));
 }
 
+TEST(CompanionFilter, PathBlockByAFullRepeaterIdCatchesMultiByteFloods) {
+  // What a user copies from the app is a repeater's ID, 4-8 hex digits. It
+  // must catch that repeater on 2- and 3-byte traffic, but is never cut down
+  // to one byte, where it would also hit unrelated repeaters.
+  CompanionFilter f;
+  f.prefs().enabled = true;
+  EXPECT_EQ("> Filter: path A1B2C3D4 added", cmd(f, "filter path add a1b2c3d4"));
+
+  const uint8_t path1[] = { 0x10, 0xA1 };
+  const uint8_t path2[] = { 0x10, 0x20, 0xA1, 0xB2 };
+  mesh::Packet one = floodPacket(PAYLOAD_TYPE_GRP_TXT, path1, 1, 2);
+  mesh::Packet two = floodPacket(PAYLOAD_TYPE_ADVERT, path2, 2, 2);
+
+  EXPECT_EQ(CFilterVerdict::PASS, f.checkPath(&one));
+  EXPECT_EQ(CFilterVerdict::DROP, f.checkPath(&two));
+  EXPECT_EQ("A1B2C3D4: 1", cmd(f, "filter stats path"));
+}
+
 TEST(CompanionFilter, RemembersRecentlyJudgedPacketsSoRelayedCopiesAreNotRecounted) {
   CompanionFilter f;
   uint8_t h[MAX_HASH_SIZE] = { 1 };
@@ -446,6 +464,79 @@ TEST(CompanionFilterPrefs, SanitizeClampsHandEditedValues) {
   EXPECT_EQ(FILTER_AGE_MAX_MINS, f.prefs().age_mins);
   EXPECT_EQ(0, f.prefs().path_block[0].len);
   EXPECT_EQ(100, f.prefs().sender_rules[0].prob);
+}
+
+// Same reply as the repeater for a pattern that does not parse, rather than a
+// bare "Failed" that reads like a full list.
+TEST(CompanionFilterCli, BadPatternSaysSo) {
+  CompanionFilter f;
+  EXPECT_EQ("> Filter: error bad <pattern> syntax", cmd(f, "filter sender add Bot[1-"));
+  EXPECT_EQ("> Filter: error bad <pattern> syntax", cmd(f, "filter text add a||b"));
+  EXPECT_EQ("None", cmd(f, "filter sender list"));
+}
+
+// Per-slot counters belong to the rule in the slot: a new rule must not show
+// the drops of the one it replaced.
+TEST(CompanionFilterCli, ANewRuleDoesNotInheritTheCountsOfARemovedOne) {
+  CompanionFilter f;
+  cmd(f, "filter on");
+  cmd(f, "filter sender add Bot*");
+  cmd(f, "filter text add buy 60");
+  uint8_t buf[64];
+  ASSERT_EQ(CFilterVerdict::HIDE, f.checkGroupText(buf, plaintext(buf, NOW, "BotNL: hi"), NOW, 1000, 0));
+  ASSERT_EQ(CFilterVerdict::PASS, f.checkGroupText(buf, plaintext(buf, NOW, "Alice: buy"), NOW, 1000, 0));
+  ASSERT_EQ("Bot*: 1", cmd(f, "filter stats sender"));
+  ASSERT_EQ("buy: 0 (pass 1)", cmd(f, "filter stats text"));
+
+  cmd(f, "filter sender remove Bot*");
+  cmd(f, "filter sender add Eve");
+  cmd(f, "filter text remove buy");
+  cmd(f, "filter text add sell");
+  EXPECT_EQ("Eve: 0", cmd(f, "filter stats sender"));
+  EXPECT_EQ("sell: 0", cmd(f, "filter stats text"));
+}
+
+TEST(CompanionFilterCli, ANewPathPrefixDoesNotInheritTheCountsOfARemovedOne) {
+  CompanionFilter f;
+  cmd(f, "filter on");
+  cmd(f, "filter path add A1");
+  const uint8_t path[] = { 0xA1 };
+  mesh::Packet grp = floodPacket(PAYLOAD_TYPE_GRP_TXT, path, 1, 1);
+  ASSERT_EQ(CFilterVerdict::DROP, f.checkPath(&grp));
+  cmd(f, "filter path remove A1");
+  cmd(f, "filter path add B2");
+  EXPECT_EQ("B2: 0", cmd(f, "filter stats path"));
+}
+
+// The hook may ask the mesh's duplicate table (which counts a duplicate) only
+// where Mesh::onRecvPacket() would ask it itself; then the count is unchanged.
+TEST(CompanionFilter, AsksTheDuplicateTableOnlyWhereTheMeshWould) {
+  uint8_t self[PUB_KEY_SIZE];
+  memset(self, 0xA5, sizeof(self));
+  const uint8_t path[] = { 0x10 };
+
+  mesh::Packet grp = floodPacket(PAYLOAD_TYPE_GRP_TXT, path, 1, 1);
+  grp.payload_len = 20;
+  EXPECT_TRUE(CompanionFilter::meshChecksSeen(&grp, self));
+  grp.payload_len = 3;   // the mesh logs "incomplete data packet" and never asks
+  EXPECT_FALSE(CompanionFilter::meshChecksSeen(&grp, self));
+
+  mesh::Packet dat = floodPacket(PAYLOAD_TYPE_GRP_DATA, path, 1, 1);
+  dat.payload_len = 20;
+  EXPECT_TRUE(CompanionFilter::meshChecksSeen(&dat, self));
+
+  mesh::Packet adv = floodPacket(PAYLOAD_TYPE_ADVERT, path, 1, 1);
+  adv.payload_len = PUB_KEY_SIZE + 4 + SIGNATURE_SIZE + 10;
+  memset(adv.payload, 0x11, PUB_KEY_SIZE);
+  EXPECT_TRUE(CompanionFilter::meshChecksSeen(&adv, self));
+  memcpy(adv.payload, self, PUB_KEY_SIZE);   // our own advert: the mesh returns before asking
+  EXPECT_FALSE(CompanionFilter::meshChecksSeen(&adv, self));
+  memset(adv.payload, 0x11, PUB_KEY_SIZE);
+  adv.payload_len = PUB_KEY_SIZE + 4 + SIGNATURE_SIZE - 1;   // incomplete advert
+  EXPECT_FALSE(CompanionFilter::meshChecksSeen(&adv, self));
+
+  mesh::Packet dm = floodPacket(PAYLOAD_TYPE_TXT_MSG, path, 1, 1);
+  EXPECT_FALSE(CompanionFilter::meshChecksSeen(&dm, self)) << "not a type the filter judges";
 }
 
 int main(int argc, char** argv) {
