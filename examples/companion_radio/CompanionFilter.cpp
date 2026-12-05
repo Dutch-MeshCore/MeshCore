@@ -225,6 +225,7 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
       bool ok = is_add ? FilterPath::add(_prefs.path_block, FILTER_PATH_COUNT, parts[3], hex)
                        : FilterPath::remove(_prefs.path_block, FILTER_PATH_COUNT, parts[3], hex);
       if (ok) {
+        if (!is_add) FilterStat::forgetEmptyPaths(_cnt, _prefs.path_block);
         sprintf(reply, "> Filter: path %s %s", hex, is_add ? "added" : "removed");
         changed = true;
       } else if (hex[0] == '\0') {
@@ -264,6 +265,12 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
                            : FilterRules::removeRule(_prefs.text_rules, FILTER_RULE_COUNT, parts[3]);
       if (slot >= 0) {
         (is_sender ? _sender_last : _text_last)[slot] = 0;
+        // the next rule added in this slot starts from zero
+        if (is_sender) {
+          FilterStat::forgetEmptyRules(_prefs.sender_rules, _cnt.sender_slot, _cnt.sender_pass);
+        } else {
+          FilterStat::forgetEmptyRules(_prefs.text_rules, _cnt.text_slot, _cnt.text_pass);
+        }
         snprintf(reply, CFILTER_REPLY_SIZE, "> Filter: %s %s removed", sub, parts[3]);
         changed = true;
       } else {
