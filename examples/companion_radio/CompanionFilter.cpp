@@ -14,6 +14,8 @@ static const char CFILTER_RULE_HELP[] =
     "> filter sender|text [ list | add <pattern> [secs] [prob] | remove <pattern> ]";
 static const char CFILTER_RULE_ARGS_ERR[] =
     "> Filter: error <secs> range is 0-65535, <prob> range is 1-100";
+static const char CFILTER_PATTERN_ERR[] =
+    "> Filter: error bad <pattern> syntax";
 
 static_assert(sizeof(CFILTER_HELP) <= CFILTER_REPLY_SIZE, "filter help text no longer fits the reply buffer");
 static_assert(sizeof(CFILTER_STATS_HELP) <= CFILTER_REPLY_SIZE, "filter stats help text no longer fits the reply buffer");
@@ -251,6 +253,8 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
       size_t max_len = is_sender ? FILTER_SENDER_LEN - 1 : FILTER_TEXT_LEN - 1;
       if (strlen(parts[3]) > max_len) {
         sprintf(reply, "> Filter: error <pattern> max %u chars", (unsigned)max_len);
+      } else if (!FilterRules::validPattern(parts[3])) {
+        strcpy(reply, CFILTER_PATTERN_ERR);
       } else if (!FilterRules::parseArgs(n >= 5 ? parts[4] : nullptr, n >= 6 ? parts[5] : nullptr, &secs, &prob)) {
         strcpy(reply, CFILTER_RULE_ARGS_ERR);
       } else if (is_sender ? FilterRules::addRule(_prefs.sender_rules, FILTER_RULE_COUNT, parts[3], secs, prob)
