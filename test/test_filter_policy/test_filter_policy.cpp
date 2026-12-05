@@ -288,14 +288,66 @@ TEST(PathBlockMatch, ReturnsMinusOneWhenNothingMatches) {
   EXPECT_EQ(-1, FilterPath::findMatch(path, 1, 0, list, 1)) << "empty path";
 }
 
-TEST(PathBlockMatch, NeverMatchesAPrefixLongerThanThePathHashes) {
-  const uint8_t path[] = { 0xA1, 0xB2 };   // two 1-byte hashes: A1, B2
+TEST(PathBlockMatch, APrefixWiderThanThePathHashesMatchesOnTheBytesThePathCarries) {
+  // A 2-byte path entry A1B2 is all the packet says about that repeater, and a
+  // repeater whose ID starts A1B2C3 also starts A1B2. A strict width check made
+  // every prefix longer than the sender's hash size dead.
+  const uint8_t path[] = { 0x10, 0x20, 0xA1, 0xB2 };   // two 2-byte hashes: 1020, A1B2
   PathPrefix list[1];
-  const char* hex[] = { "A1B2" };
+  const char* hex[] = { "A1B2C3" };
   ASSERT_EQ(1, slots(list, 1, hex));
 
-  EXPECT_EQ(-1, FilterPath::findMatch(path, 1, 2, list, 1))
-      << "A1B2 is one 2-byte ID, not the two 1-byte IDs A1 then B2";
+  EXPECT_EQ(0, FilterPath::findMatch(path, 2, 2, list, 1));
+}
+
+TEST(PathBlockMatch, AWiderPrefixIsNeverCutDownToOneByte) {
+  // One byte is shared by 1 in 256 repeaters: a full ID cut down to A1 would
+  // also drop whatever nearby repeater happens to start A1. On 1-byte traffic
+  // only an explicit 2-digit prefix matches.
+  const uint8_t path[] = { 0x10, 0xA1 };   // two 1-byte hashes: 10, A1
+  PathPrefix list[2];
+  const char* hex[] = { "A1B2", "A1" };
+  ASSERT_EQ(2, slots(list, 2, hex));
+
+  EXPECT_EQ(-1, FilterPath::findMatch(path, 1, 2, list, 1));
+  EXPECT_EQ(1, FilterPath::findMatch(path, 1, 2, list, 2));
+}
+
+TEST(PathBlockMatch, AWiderPrefixStillComparesEveryByteThePathCarries) {
+  const uint8_t path[] = { 0xA1, 0xFF, 0xC3, 0xD4 };   // two 2-byte hashes: A1FF, C3D4
+  PathPrefix list[1];
+  const char* hex[] = { "A1B2C3" };
+  ASSERT_EQ(1, slots(list, 1, hex));
+
+  EXPECT_EQ(-1, FilterPath::findMatch(path, 2, 2, list, 1))
+      << "A1FF is a different repeater than A1B2...";
+}
+
+TEST(PathBlockMatch, AFourBytePrefixCanMatch) {
+  // Path hashes are at most 3 bytes (size 4 is reserved and rejected on
+  // receive), so an 8-digit prefix used to be accepted and never match.
+  const uint8_t path3[] = { 0xA1, 0xB2, 0xC3 };
+  const uint8_t path1[] = { 0xA1 };
+  PathPrefix list[1];
+  const char* hex[] = { "A1B2C3D4" };
+  ASSERT_EQ(1, slots(list, 1, hex));
+
+  const uint8_t path2[] = { 0xA1, 0xB2 };
+  EXPECT_EQ(0, FilterPath::findMatch(path3, 3, 1, list, 1));
+  EXPECT_EQ(0, FilterPath::findMatch(path2, 2, 1, list, 1));
+  EXPECT_EQ(-1, FilterPath::findMatch(path1, 1, 1, list, 1));
+}
+
+TEST(PathBlockMatch, AWiderPrefixNeverSpansTwoPathEntries) {
+  const uint8_t path[] = { 0x10, 0x20, 0xC3, 0xD4 };   // two 2-byte hashes: 1020, C3D4
+  PathPrefix list[1];
+  const char* hex[] = { "1020C3" };
+  ASSERT_EQ(1, slots(list, 1, hex));
+
+  EXPECT_EQ(0, FilterPath::findMatch(path, 2, 2, list, 1))
+      << "matches entry 1020 on its own, not 1020 then C3 read as one ID";
+  const uint8_t straddle[] = { 0xFF, 0x10, 0x20, 0xC3 };   // FF10, 20C3
+  EXPECT_EQ(-1, FilterPath::findMatch(straddle, 2, 2, list, 1));
 }
 
 TEST(PathBlockMatch, ComparesAlignedToTheHashSize) {
