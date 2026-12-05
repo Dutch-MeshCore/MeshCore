@@ -141,6 +141,25 @@ TEST_F(AuditTest, AdvertRefusesJunkButKeepsOff) {
   EXPECT_EQ(0, run("filter advert").find("> Filter: advert origin window 0h"));
 }
 
+// ---- channel names: a name without '#' derives a key no app uses ------------------
+
+TEST_F(AuditTest, ChannelAddNeedsAHashtagNameOrPublic) {
+  EXPECT_EQ("> Filter: error channel is #name or Public", run("filter channel add bots"));
+  EXPECT_EQ("> Filter: error channel is #name or Public", run("filter channel add hash"));
+  EXPECT_EQ("> Filter: error channel is #name or Public", run("filter channel add hash public"));
+  EXPECT_EQ("None", run("filter channel list"));
+  EXPECT_EQ("> Filter: channel #bots added", run("filter channel add #bots"));
+  EXPECT_EQ("> Filter: channel Public added (hash only)", run("filter channel add hash Public"));
+}
+
+TEST_F(AuditTest, WatchAddNeedsAHashtagNameUnlessAKeyIsGiven) {
+  EXPECT_EQ("> Filter: error watch is #name, or <name> <hex key>", run("filter watch add bots"));
+  EXPECT_EQ("Public (11)", run("filter watch list"));
+  EXPECT_EQ("> Filter: watch #bots added", run("filter watch add #bots"));
+  EXPECT_EQ("> Filter: watch ops added (private key)",
+            run("filter watch add ops 0123456789abcdef0123456789abcdef"));
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
