@@ -508,6 +508,37 @@ TEST(CompanionFilterCli, ANewPathPrefixDoesNotInheritTheCountsOfARemovedOne) {
   EXPECT_EQ("B2: 0", cmd(f, "filter stats path"));
 }
 
+// The hook may ask the mesh's duplicate table (which counts a duplicate) only
+// where Mesh::onRecvPacket() would ask it itself; then the count is unchanged.
+TEST(CompanionFilter, AsksTheDuplicateTableOnlyWhereTheMeshWould) {
+  uint8_t self[PUB_KEY_SIZE];
+  memset(self, 0xA5, sizeof(self));
+  const uint8_t path[] = { 0x10 };
+
+  mesh::Packet grp = floodPacket(PAYLOAD_TYPE_GRP_TXT, path, 1, 1);
+  grp.payload_len = 20;
+  EXPECT_TRUE(CompanionFilter::meshChecksSeen(&grp, self));
+  grp.payload_len = 3;   // the mesh logs "incomplete data packet" and never asks
+  EXPECT_FALSE(CompanionFilter::meshChecksSeen(&grp, self));
+
+  mesh::Packet dat = floodPacket(PAYLOAD_TYPE_GRP_DATA, path, 1, 1);
+  dat.payload_len = 20;
+  EXPECT_TRUE(CompanionFilter::meshChecksSeen(&dat, self));
+
+  mesh::Packet adv = floodPacket(PAYLOAD_TYPE_ADVERT, path, 1, 1);
+  adv.payload_len = PUB_KEY_SIZE + 4 + SIGNATURE_SIZE + 10;
+  memset(adv.payload, 0x11, PUB_KEY_SIZE);
+  EXPECT_TRUE(CompanionFilter::meshChecksSeen(&adv, self));
+  memcpy(adv.payload, self, PUB_KEY_SIZE);   // our own advert: the mesh returns before asking
+  EXPECT_FALSE(CompanionFilter::meshChecksSeen(&adv, self));
+  memset(adv.payload, 0x11, PUB_KEY_SIZE);
+  adv.payload_len = PUB_KEY_SIZE + 4 + SIGNATURE_SIZE - 1;   // incomplete advert
+  EXPECT_FALSE(CompanionFilter::meshChecksSeen(&adv, self));
+
+  mesh::Packet dm = floodPacket(PAYLOAD_TYPE_TXT_MSG, path, 1, 1);
+  EXPECT_FALSE(CompanionFilter::meshChecksSeen(&dm, self)) << "not a type the filter judges";
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
