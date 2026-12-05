@@ -125,6 +125,21 @@ bool CompanionFilter::alreadyJudged(const uint8_t hash[MAX_HASH_SIZE]) {
 
 // ---- CLI -----------------------------------------------------------------------
 
+// Mirrors the checks Mesh::onRecvPacket() makes before it calls wasSeen().
+bool CompanionFilter::meshChecksSeen(const mesh::Packet* packet, const uint8_t* self_pub_key) {
+  if (packet == nullptr) return false;
+  switch (packet->getPayloadType()) {
+    case PAYLOAD_TYPE_GRP_TXT:
+    case PAYLOAD_TYPE_GRP_DATA:
+      return packet->payload_len > PATH_HASH_SIZE + 2;   // "incomplete data packet" otherwise
+    case PAYLOAD_TYPE_ADVERT:
+      if (packet->payload_len < PUB_KEY_SIZE + 4 + SIGNATURE_SIZE) return false;   // incomplete advert
+      return self_pub_key == nullptr || memcmp(packet->payload, self_pub_key, PUB_KEY_SIZE) != 0;   // own advert
+    default:
+      return false;
+  }
+}
+
 bool CompanionFilter::isCommand(const char* command) {
   return command != nullptr && strncmp(command, "filter", 6) == 0 && (command[6] == '\0' || command[6] == ' ');
 }
