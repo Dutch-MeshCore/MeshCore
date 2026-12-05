@@ -218,6 +218,75 @@ TEST_F(AuditTest, ANewBlockedChannelDoesNotInheritTheDropsOfARemovedOne) {
   EXPECT_EQ(std::string::npos, run("filter stats channel").find(": 1")) << run("filter stats channel");
 }
 
+// ---- watched channels sharing a hash byte -------------------------------------------
+
+namespace {
+
+// A 128-bit key, as hex, whose channel hash byte is `want`: the first of a
+// counted series that lands on it.
+std::string keyWithHash(uint8_t want, uint8_t* secret, int skip = 0) {
+  for (uint32_t i = 0; i < 0x10000; i++) {   // the first two key bytes, every value
+    uint8_t k[16] = {};
+    for (int b = 0; b < 16; b++) k[b] = (uint8_t)(0x5A ^ b);
+    k[0] = (uint8_t)i;
+    k[1] = (uint8_t)(i >> 8);   // the mock MAC depends on the first key bytes
+    uint8_t h;
+    mesh::Utils::sha256(&h, 1, k, 16);
+    if (h != want || skip-- > 0) continue;
+    memcpy(secret, k, 16);
+    char hex[33];
+    mesh::Utils::toHex(hex, k, 16);
+    return hex;
+  }
+  return "";
+}
+
+}  // namespace
+
+TEST_F(AuditTest, RulesReadASecondWatchedChannelWithTheSameHashByte) {
+  uint8_t a[32] = {}, b[32] = {};
+  std::string ka = keyWithHash(0x42, a);
+  std::string kb = keyWithHash(0x42, b, 1);
+  ASSERT_FALSE(ka.empty());
+  ASSERT_FALSE(kb.empty());
+  ASSERT_NE(ka, kb);
+  ASSERT_EQ("> Filter: watch ops added (private key)", run(("filter watch add ops " + ka).c_str()));
+  ASSERT_EQ("> Filter: watch crew added (private key)", run(("filter watch add crew " + kb).c_str()));
+  run("filter sender add Spammer");
+
+  mesh::Packet pa = groupText(a, 0x42, "Spammer: one");
+  mesh::Packet pb = groupText(b, 0x42, "Spammer: two");
+  EXPECT_FALSE(filter.allowPacketForward(&pa));
+  EXPECT_FALSE(filter.allowPacketForward(&pb)) << "crew shares ops' hash byte but must still be read";
+}
+
+TEST_F(AuditTest, RulesReadAWatchedChannelThatSharesPublicsHashByte) {
+  uint8_t k[32] = {};
+  std::string hex = keyWithHash(PUBLIC_CHANNEL_HASH, k);
+  ASSERT_FALSE(hex.empty());
+  run(("filter watch add ops " + hex).c_str());
+  run("filter sender add Spammer");
+
+  mesh::Packet priv = groupText(k, PUBLIC_CHANNEL_HASH, "Spammer: hi");
+  EXPECT_FALSE(filter.allowPacketForward(&priv)) << "the Public key fails, the watched key opens it";
+  mesh::Packet pub = publicText("Spammer: hi");
+  EXPECT_FALSE(filter.allowPacketForward(&pub));
+}
+
+TEST_F(AuditTest, TheMalformedScanStillJudgesPublicOnly) {
+  uint8_t k[32] = {};
+  std::string hex = keyWithHash(PUBLIC_CHANNEL_HASH, k);
+  ASSERT_FALSE(hex.empty());
+  run(("filter watch add ops " + hex).c_str());
+  run("filter sender add Nobody");
+  run("filter malformed on");
+
+  mesh::Packet priv = groupText(k, PUBLIC_CHANNEL_HASH, "");   // empty text: malformed on Public
+  EXPECT_TRUE(filter.allowPacketForward(&priv)) << "not Public, so not scanned";
+  mesh::Packet pub = publicText("");
+  EXPECT_FALSE(filter.allowPacketForward(&pub));
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

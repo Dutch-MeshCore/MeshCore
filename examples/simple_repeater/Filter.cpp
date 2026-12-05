@@ -138,18 +138,27 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
     }
 
     // Content checks need the plaintext: the malformed scan (Public only), and
-    // the age limit and sender/text rules (Public plus the watch list). Decrypt once.
+    // the age limit and sender/text rules (Public plus the watch list).
     bool want_malformed = _prefs.filter_malformed && channel_hash == PUBLIC_CHANNEL_HASH;
     bool want_rules = hasContentRules();
-    const uint8_t* secret = (want_rules || _prefs.age_mins > 0) ? watchedSecret(channel_hash) : nullptr;
-    if (want_malformed || secret != nullptr) {
+    bool want_content = want_rules || _prefs.age_mins > 0;
+    if (want_malformed || want_content) {
       uint8_t data[MAX_PACKET_PAYLOAD + 1];
-      int len = mesh::Utils::MACThenDecrypt(secret != nullptr ? secret : PUBLIC_CHANNEL_SECRET, data,
-                                            &packet->payload[PATH_HASH_SIZE], packet->payload_len - PATH_HASH_SIZE);
+      // The hash byte is shared by about one channel in 256, so every key that
+      // has it is tried until one's MAC checks out: Public's first, then the
+      // watch list's. len stays 0 when none opens it (a channel without a key here).
+      int len = 0;
+      bool is_public = false;
+      if (channel_hash == PUBLIC_CHANNEL_HASH) {
+        len = mesh::Utils::MACThenDecrypt(PUBLIC_CHANNEL_SECRET, data, &packet->payload[PATH_HASH_SIZE],
+                                          packet->payload_len - PATH_HASH_SIZE);
+        is_public = len > 0;
+      }
+      if (len <= 0 && want_content) len = decryptWatched(packet, channel_hash, data);
+      bool readable = want_content && len > 0;
 
-      // malformed; len == 0 means the Public key did not open it (a private
-      // channel whose hash collides with Public's), so there is no content to judge
-      if (want_malformed && len > 0) {
+      // malformed: Public only, so not a private channel sharing Public's hash byte
+      if (want_malformed && is_public) {
         uint8_t reason;
         if (!validMessageContent(data, len, &reason)) {
           FilterStat::recordMalformed(_cnt, reason);
@@ -157,9 +166,8 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
         }
       }
 
-      // message age; len < 4 covers a failed MAC (hash collision with a
-      // channel we do not hold the key for), which has no timestamp to read
-      if (secret != nullptr && _prefs.age_mins > 0 && len >= 4) {
+      // message age; only a readable message has a timestamp to read
+      if (readable && _prefs.age_mins > 0 && len >= 4) {
         uint32_t ts;
         memcpy(&ts, &data[0], 4);
         if (MessageAge::outsideLimit(ts, _rtc->getCurrentTime(), _prefs.age_mins)) {
@@ -168,9 +176,8 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
         }
       }
 
-      // sender / text rules; len == 0 means the MAC failed (hash collision with
-      // a channel we do not hold the key for), so there is nothing to match
-      if (secret != nullptr && want_rules && len > 0) {
+      // sender / text rules, on a message one of our keys opened
+      if (readable && want_rules) {
         FilterRules::GroupText gt;
         int allow_slot = -1;
         bool parsed = FilterRules::parseGroupText(data, len, &gt);
@@ -691,16 +698,19 @@ bool Filter::hasContentRules(void) const {
          FilterRules::anyRule(_prefs.text_rules, FILTER_RULE_COUNT);
 }
 
-// The key to decrypt a group text with, when the rules may read it: Public is
-// always readable, plus every channel on the watch list. nullptr otherwise.
-const uint8_t* Filter::watchedSecret(uint8_t channel_hash) const {
-  if (channel_hash == PUBLIC_CHANNEL_HASH) return PUBLIC_CHANNEL_SECRET;
+// Decrypts a group text with the first watched channel that has its hash byte
+// and whose MAC checks out. Every match is tried: two watched channels may
+// share a hash byte, and one may share Public's. Returns the plaintext length,
+// 0 when no watched key opens it.
+int Filter::decryptWatched(const mesh::Packet* packet, uint8_t channel_hash, uint8_t* data) const {
   for (int i = 0; i < FILTER_WATCH_COUNT; i++) {
     const FilterChannel& ch = _prefs.watch_channels[i];
-    if (ch.name[0] == '\0') continue;
-    if (ch.channel.hash[0] == channel_hash) return ch.channel.secret;
+    if (ch.name[0] == '\0' || ch.channel.hash[0] != channel_hash) continue;
+    int len = mesh::Utils::MACThenDecrypt(ch.channel.secret, data, &packet->payload[PATH_HASH_SIZE],
+                                          packet->payload_len - PATH_HASH_SIZE);
+    if (len > 0) return len;
   }
-  return nullptr;
+  return 0;
 }
 
 // Without a key the channel is a #name one whose key is derived from the name;
