@@ -206,6 +206,12 @@ filter hops 05 16
 > Filter: OK
 ```
 
+A flood packet that already carries `max_hops` hops is not relayed, so the
+copies this repeater sends carry at most `max_hops`. Hops are counted as path
+entries, whatever the path hash size (a 3-hop path of 2-byte hashes is 3
+hops). `0` stops the type entirely. The type and the count must be whole
+numbers: anything else, `GRP_TXT` for example, is refused.
+
 The drops this limit caused are reported by `filter stats hops`.
 
 Default limits:
@@ -268,6 +274,11 @@ The drops this limit caused are reported by `filter stats rate`.
 This allows up to **20 Group Text packets every 60 seconds**.
 
 Setting the limit to **0** disables rate limiting for that packet type.
+
+All arguments must be whole numbers. Do not use a window of `0` seconds: it
+restarts on every packet, so the limit never applies. Set the limit to `0`
+instead to turn rate limiting off. A window longer than `2147483647` seconds
+is stored as `2147483647`.
 
 Group Text (type 05) is counted last: after the channel block list, the
 malformed scan, the age limit and the sender/text rules. Traffic those already
@@ -342,7 +353,7 @@ filter advert 48
 ```
 
 Each origin is now re-flooded at most once every 48 hours. Allowed values are
-`0` to `720` hours (30 days); `0` turns the window off, and changing it
+`0` to `720` hours (30 days); `0` or `off` turns the window off, and changing it
 forgets every remembered origin. Origins are keyed on the advert's full
 32-byte public key.
 
@@ -369,7 +380,9 @@ filter advert clear
 ```
 
 The window runs *before* the per-type advert rate limit, so a repeat advert
-never consumes the budget of a legitimate one. Drops are reported by
+never consumes the budget of a legitimate one. An origin's window only starts
+when its advert is actually relayed: an advert the rate limit dropped is not
+held back for the rest of the window as well. Drops are reported by
 `filter stats advert`.
 
 Default:
@@ -450,13 +463,17 @@ filter path remove A1B2
 
 Two things to know:
 
-* A prefix is compared against whole path entries, aligned to the packet's
-  path hash size. `A1B2` is one 2-byte ID: it matches a 2-byte entry starting
-  `A1B2`, never the two 1-byte entries `A1` then `B2`. A prefix **longer** than
-  the packet's hash size never matches, so to catch a repeater that floods with
-  1-byte hashes, block its 1-byte prefix (`A1`).
-* Short prefixes collide: `A1` also drops every other repeater whose ID starts
-  with `A1`. Use the longest prefix the traffic's hash size allows.
+* A prefix is compared against one path entry at a time, aligned to the
+  packet's path hash size (chosen by whoever sent the packet). `A1B2` is one
+  2-byte ID: it matches an entry starting `A1B2`, never the two 1-byte entries
+  `A1` then `B2`. A prefix **longer** than a 2- or 3-byte hash matches an entry
+  equal to its first bytes, so a full repeater ID (`A1B2C3D4`) catches that
+  repeater on 2-byte (`A1B2`) and 3-byte (`A1B2C3`) traffic.
+* A longer prefix is never cut down to a **1-byte** entry: one byte is shared
+  by about 1 in 256 repeaters, and a nearby one that happens to share it would
+  be blocked too. To block 1-byte traffic through a repeater, add its 2-digit
+  prefix (`A1`) as well, knowing it drops every repeater starting with `A1`;
+  or drop 1-byte traffic altogether with `filter hash 2`.
 
 Drops per prefix are reported by `filter stats path`.
 
@@ -560,7 +577,8 @@ PA1XYZ@Public: 14
 An exception only skips the sender and text rules. The rate limit, the
 message age limit and channel blocking still apply. Up to **8** exceptions;
 like the rules they match the name *in the message*, not a verified identity.
-`filter stats allow` counts the messages each exception let past the rules.
+`filter stats allow` counts every message from a sender an exception covers,
+whether or not a rule would have dropped it.
 
 ## Which channels the rules can read
 
@@ -574,6 +592,14 @@ filter watch add #bots
 filter watch list
 Public (11),#bots (a3)
 ```
+
+The name must start with `#`, since the key is derived from the whole name;
+`filter watch add bots` is refused. A name without `#` is only accepted
+together with a key (below).
+
+Channels share a one-byte hash, so a watched channel may share it with another
+watched channel or with Public. Every key with the packet's hash byte is tried
+until one opens it, so each of them is read.
 
 Up to **4** watched channels. A watched channel is *read*, not blocked; to block one use
 `filter channel add`. A message on a watched channel is only decrypted when
@@ -636,8 +662,11 @@ The channel hash is one byte, so about one channel in 256 shares it with
 MAC also checks out under the key of `#bot` (the key the apps derive from the
 name). Other channels with the same hash byte are still forwarded.
 
-A channel name is at most 31 characters, including the `#`. A longer name is
-refused with `Failed`.
+A channel name starts with `#` (the key is derived from the whole name, `#`
+included), or is `Public`. Any other name, `bots` or `public` for example,
+would block a channel no app uses, so it is refused with
+`> Filter: error channel is #name or Public`. A name is at most 31
+characters, including the `#`; a longer one is refused with `Failed`.
 
 Block on the hash byte alone, including every other channel that shares it:
 
@@ -783,8 +812,9 @@ filter age off
 * It checks the time the **sender** put in the message against the repeater's
   own clock. The same limit applies to stamps in the future: with
   `filter age 60` a message stamped more than an hour ahead is dropped too.
-* Only channels the repeater can read are checked: **Public**, plus any `#`
-  channel on the [watch list](#which-channels-the-rules-can-read). Direct
+* Only channels the repeater can read are checked: **Public**, plus every
+  channel on the [watch list](#which-channels-the-rules-can-read) (`#name` or
+  private). Direct
   messages and other channels are encrypted with keys the repeater does not
   have, so their age cannot be read and they are never dropped by this.
 * It works independently of `filter malformed`.
@@ -1007,7 +1037,10 @@ on a shared channel.
 ## Limits
 
 Counters saturate rather than wrap, so a busy repeater reports `4294967295`
-instead of rolling back to a small number. Any reply clipped by the 160-byte
+instead of rolling back to a small number. A per-entry count (channel, path
+prefix, sender or text rule) belongs to the entry: removing it clears its
+count, so the next entry added in its place starts from zero. The totals keep
+every drop. Any reply clipped by the 160-byte
 reply buffer ends in `..`.
 
 Statistics are reset together with the repeater statistics.
@@ -1313,7 +1346,7 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 * Channel blocking only affects `GRP_TXT` packets.
 * Malformed message validation only applies to `GRP_TXT` packets.
 * Rate limits are applied per packet type, not per sender. The advert window is the exception: it is per origin.
-* Path prefixes are matched against whole path entries; a prefix longer than the packet's hash size never matches.
+* Path prefixes are matched against one path entry at a time; a prefix longer than a 2- or 3-byte hash matches an entry equal to its first bytes, and is never cut down to a 1-byte entry.
 * Sender and text rules read only Public and watched channels (`#name` or private), only plain group texts, and match names as text, not verified identities.
 * The minimum SNR applies to every relayed flood; direct-routed and priority packets bypass it.
 * The message age limit reads the same channels and trusts the repeater's clock; it is inactive while that clock is not set.
@@ -1329,12 +1362,12 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 | Reply | Cause |
 | ----- | ----- |
 | `> Filter: command error` | Unrecognised subcommand |
-| `> Filter: error <type> range is 0-11` | Packet type outside `00`–`11` |
-| `> Filter: error <max_hops> range is 0-64` | Hop limit outside `0`–`64` |
-| `> Filter: error <limit> and <soft> range is 0-65535` | Rate limit or soft cutoff out of range |
+| `> Filter: error <type> range is 0-11` | Packet type outside `00`–`11`, or not a number |
+| `> Filter: error <max_hops> range is 0-64` | Hop limit outside `0`–`64`, or not a number |
+| `> Filter: error <limit> and <soft> range is 0-65535` | Rate limit or soft cutoff out of range, or not a number |
 | `> Filter: error <secs> must not be negative` | Negative rate window |
-| `> Filter: error hash bytes range is 1-3` | Minimum path hash size outside `1`–`3` |
-| `> Filter: error <hours> range is 0-720` | Advert window outside `0`–`720` |
+| `> Filter: error hash bytes range is 1-3` | Minimum path hash size outside `1`–`3`, or not a number |
+| `> Filter: error <hours> range is 0-720` | Advert window outside `0`–`720`, or not a number or `off` |
 | `> Filter: error <minutes> range is 1-10080, or off` | Message age limit out of range or not a number |
 | `> Filter: error path prefix is 2-8 hex digits` | Path prefix empty, odd-length, longer than 4 bytes, or not hex |
 | `> Filter: error <secs> range is 0-65535, <prob> range is 1-100` | Sender/text rule argument out of range or not a number |
@@ -1346,7 +1379,9 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 | `> Filter: syntax error 'filter malformed <on \| off>'` | Wrong argument |
 | `> Filter: syntax error 'filter dryrun <on \| off>'` | Wrong argument |
 | `> Filter: syntax error 'filter hops <type> <max_hops>'` | Wrong number of arguments |
-| `> Filter: syntax error 'filter rate <type> <limit> <secs>'` | Wrong number of arguments |
+| `> Filter: syntax error 'filter rate <type> <limit> <secs> [soft]'` | Wrong number of arguments, or a window that is not a number |
+| `> Filter: error channel is #name or Public` | `filter channel add` with a name that does not start with `#` and is not `Public` (also `filter channel add hash` without a name) |
+| `> Filter: error watch is #name, or <name> <hex key>` | `filter watch add` without a key and with a name that does not start with `#` |
 | `> Filter: syntax error 'filter channel [list \| add [hash] \| remove] <#name \| Public>'` | Wrong number of arguments |
 | `Failed` | `filter channel add` with the list full or a name over 31 characters, or `remove` with no such channel; `filter path add` with the list full or the prefix already blocked, or `remove` with no such prefix; the same for `filter sender`, `filter text`, `filter watch` and `filter allow` (`watch add Public` also fails: it is always watched; `allow add` fails for a channel that is not Public, watched or a `#name`, and `allow remove` needs the channel the exception was added with) |
 
