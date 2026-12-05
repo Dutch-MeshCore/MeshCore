@@ -448,6 +448,39 @@ TEST(CompanionFilterPrefs, SanitizeClampsHandEditedValues) {
   EXPECT_EQ(100, f.prefs().sender_rules[0].prob);
 }
 
+// Per-slot counters belong to the rule in the slot: a new rule must not show
+// the drops of the one it replaced.
+TEST(CompanionFilterCli, ANewRuleDoesNotInheritTheCountsOfARemovedOne) {
+  CompanionFilter f;
+  cmd(f, "filter on");
+  cmd(f, "filter sender add Bot*");
+  cmd(f, "filter text add buy 60");
+  uint8_t buf[64];
+  ASSERT_EQ(CFilterVerdict::HIDE, f.checkGroupText(buf, plaintext(buf, NOW, "BotNL: hi"), NOW, 1000, 0));
+  ASSERT_EQ(CFilterVerdict::PASS, f.checkGroupText(buf, plaintext(buf, NOW, "Alice: buy"), NOW, 1000, 0));
+  ASSERT_EQ("Bot*: 1", cmd(f, "filter stats sender"));
+  ASSERT_EQ("buy: 0 (pass 1)", cmd(f, "filter stats text"));
+
+  cmd(f, "filter sender remove Bot*");
+  cmd(f, "filter sender add Eve");
+  cmd(f, "filter text remove buy");
+  cmd(f, "filter text add sell");
+  EXPECT_EQ("Eve: 0", cmd(f, "filter stats sender"));
+  EXPECT_EQ("sell: 0", cmd(f, "filter stats text"));
+}
+
+TEST(CompanionFilterCli, ANewPathPrefixDoesNotInheritTheCountsOfARemovedOne) {
+  CompanionFilter f;
+  cmd(f, "filter on");
+  cmd(f, "filter path add A1");
+  const uint8_t path[] = { 0xA1 };
+  mesh::Packet grp = floodPacket(PAYLOAD_TYPE_GRP_TXT, path, 1, 1);
+  ASSERT_EQ(CFilterVerdict::DROP, f.checkPath(&grp));
+  cmd(f, "filter path remove A1");
+  cmd(f, "filter path add B2");
+  EXPECT_EQ("B2: 0", cmd(f, "filter stats path"));
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
