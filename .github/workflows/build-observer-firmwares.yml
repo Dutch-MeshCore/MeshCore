@@ -8,7 +8,7 @@ on:
 
 env:
   # Version embedded in firmware filenames. Bump here when the observer version changes.
-  FIRMWARE_VERSION: v1.18.0
+  FIRMWARE_VERSION: v1.19.0
   # Rolling release tag that hosts the latest observer binaries.
   RELEASE_TAG: observer-mqtt-latest
 
