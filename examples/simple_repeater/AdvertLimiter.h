@@ -147,9 +147,12 @@ public:
   }
 
   // True when the advert from `key` (ADVERT_KEY_LEN bytes) may be forwarded
-  // now, and records it; false when the same origin already passed inside the
-  // current window (or, rarely, a false hit stands in for it).
-  bool allow(const uint8_t* key, uint32_t now_ms) {
+  // now, without recording it: false when the same origin already passed
+  // inside the current window (or, rarely, a false hit stands in for it).
+  // A caller with later checks of its own records the origin with record()
+  // only once the advert is really relayed, so an advert some later check
+  // drops is not held back for the whole window as well.
+  bool check(const uint8_t* key, uint32_t now_ms) {
     if (_hours == 0 || key == nullptr) return true;
 
     advance(now_ms);
@@ -159,9 +162,24 @@ public:
     for (int b = 0; b < ADVERT_BUCKETS; b++) {
       if (_count[b] > 0 && holds(b, pos)) return false;
     }
+    return true;
+  }
 
+  // Records an origin as relayed in the current bucket. Call right after a
+  // check() that returned true.
+  void record(const uint8_t* key) {
+    if (_hours == 0 || key == nullptr || !_started) return;
+    uint16_t pos[ADVERT_PROBES];
+    positions(key, pos);
     for (int i = 0; i < ADVERT_PROBES; i++) _bits[_cur][pos[i] >> 3] |= (uint8_t)(1u << (pos[i] & 7));
     if (_count[_cur] < 0xFFFF) _count[_cur]++;
+  }
+
+  // check() and record() in one: true when the advert may be forwarded now,
+  // and then it is recorded.
+  bool allow(const uint8_t* key, uint32_t now_ms) {
+    if (!check(key, now_ms)) return false;
+    record(key);
     return true;
   }
 };

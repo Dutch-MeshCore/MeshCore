@@ -95,12 +95,11 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
     }
     // per-origin advert window, ahead of the per-type limiter so a repeat
     // advert never eats the budget of a legitimate one
-    if (type == PAYLOAD_TYPE_ADVERT && packet->payload_len >= ADVERT_KEY_LEN) {
-      if (!_advert.allow(packet->payload, millis())) {   // payload starts with the origin's pub_key
-        FilterStat::recordAdvert(_cnt);
-        if (have_src) FilterStat::recordSrc(_cnt, src);
-        return drop(packet);
-      }
+    bool advert_window = type == PAYLOAD_TYPE_ADVERT && packet->payload_len >= ADVERT_KEY_LEN;
+    if (advert_window && !_advert.check(packet->payload, millis())) {   // payload starts with the origin's pub_key
+      FilterStat::recordAdvert(_cnt);
+      if (have_src) FilterStat::recordSrc(_cnt, src);
+      return drop(packet);
     }
     // rate limiter (with optional probabilistic soft cutoff). Group text is
     // limited last instead, after the channel block and the content rules, so
@@ -110,6 +109,9 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
       if (have_src) FilterStat::recordSrc(_cnt, src);
       return drop(packet);
     }
+    // only an advert that is really relayed starts its origin's window; one
+    // the rate limit dropped must not be held back for hours on top of that
+    if (advert_window) _advert.record(packet->payload);
   }
 
   // channels
