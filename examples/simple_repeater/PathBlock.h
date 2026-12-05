@@ -98,18 +98,24 @@ namespace FilterPath {
     return false;
   }
 
-  // Index of the first prefix that matches the start of any path entry, or -1.
-  // A prefix longer than the packet's hash size never matches: A1B2 is one
-  // 2-byte ID, not the two 1-byte IDs A1 then B2.
+  // Index of the first prefix that matches any path entry, or -1. Entries are
+  // compared one at a time, aligned to the packet's hash size. A prefix no
+  // longer than the hash matches the start of an entry. A longer one (a full
+  // repeater ID) matches a 2- or 3-byte entry equal to its first bytes, since
+  // that is all the packet says about the repeater, but is never cut down to a
+  // 1-byte entry: one byte is shared by 1 in 256 repeaters, and blocking those
+  // takes an explicit 2-digit prefix. A1B2C3 never matches the 2-byte entries
+  // A1B2 then C3xx as one ID.
   inline int findMatch(const uint8_t* path, uint8_t hash_size, uint8_t hash_count,
                        const PathPrefix* list, int count) {
     if (path == nullptr || list == nullptr || hash_size == 0) return -1;
 
     for (int s = 0; s < count; s++) {
       const PathPrefix& p = list[s];
-      if (p.len == 0 || p.len > hash_size) continue;
+      if (p.len == 0 || (p.len > hash_size && hash_size < 2)) continue;
+      uint8_t n = p.len < hash_size ? p.len : hash_size;
       for (uint8_t h = 0; h < hash_count; h++) {
-        if (memcmp(path + (size_t)h * hash_size, p.bytes, p.len) == 0) return s;
+        if (memcmp(path + (size_t)h * hash_size, p.bytes, n) == 0) return s;
       }
     }
     return -1;
