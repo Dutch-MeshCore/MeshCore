@@ -288,14 +288,53 @@ TEST(PathBlockMatch, ReturnsMinusOneWhenNothingMatches) {
   EXPECT_EQ(-1, FilterPath::findMatch(path, 1, 0, list, 1)) << "empty path";
 }
 
-TEST(PathBlockMatch, NeverMatchesAPrefixLongerThanThePathHashes) {
-  const uint8_t path[] = { 0xA1, 0xB2 };   // two 1-byte hashes: A1, B2
+TEST(PathBlockMatch, APrefixWiderThanThePathHashesMatchesOnTheBytesThePathCarries) {
+  // A 1-byte path entry A1 is all the packet says about that repeater, and a
+  // repeater whose ID starts A1B2 also starts A1. Most traffic floods with
+  // 1-byte hashes, so a strict width check made any 4+ digit prefix dead.
+  const uint8_t path[] = { 0x10, 0xA1 };   // two 1-byte hashes: 10, A1
   PathPrefix list[1];
   const char* hex[] = { "A1B2" };
   ASSERT_EQ(1, slots(list, 1, hex));
 
-  EXPECT_EQ(-1, FilterPath::findMatch(path, 1, 2, list, 1))
-      << "A1B2 is one 2-byte ID, not the two 1-byte IDs A1 then B2";
+  EXPECT_EQ(0, FilterPath::findMatch(path, 1, 2, list, 1));
+}
+
+TEST(PathBlockMatch, AWiderPrefixStillComparesEveryByteThePathCarries) {
+  const uint8_t path[] = { 0xA1, 0xFF, 0xC3, 0xD4 };   // two 2-byte hashes: A1FF, C3D4
+  PathPrefix list[1];
+  const char* hex[] = { "A1B2C3" };
+  ASSERT_EQ(1, slots(list, 1, hex));
+
+  EXPECT_EQ(-1, FilterPath::findMatch(path, 2, 2, list, 1))
+      << "A1FF is a different repeater than A1B2...";
+}
+
+TEST(PathBlockMatch, AFourBytePrefixCanMatch) {
+  // Path hashes are at most 3 bytes (size 4 is reserved and rejected on
+  // receive), so an 8-digit prefix used to be accepted and never match.
+  const uint8_t path3[] = { 0xA1, 0xB2, 0xC3 };
+  const uint8_t path1[] = { 0xA1 };
+  PathPrefix list[1];
+  const char* hex[] = { "A1B2C3D4" };
+  ASSERT_EQ(1, slots(list, 1, hex));
+
+  EXPECT_EQ(0, FilterPath::findMatch(path3, 3, 1, list, 1));
+  EXPECT_EQ(0, FilterPath::findMatch(path1, 1, 1, list, 1));
+}
+
+TEST(PathBlockMatch, AWiderPrefixNeverSpansTwoPathEntries) {
+  const uint8_t path[] = { 0x10, 0xB2 };   // two 1-byte hashes: 10, B2
+  PathPrefix list[1];
+  const char* hex[] = { "10B2" };
+  ASSERT_EQ(1, slots(list, 1, hex));
+
+  EXPECT_EQ(0, FilterPath::findMatch(path, 1, 2, list, 1))
+      << "matches entry 10 on its own, not 10 then B2 read as one ID";
+  const uint8_t other[] = { 0x20, 0x10 };
+  EXPECT_EQ(0, FilterPath::findMatch(other, 1, 2, list, 1));
+  const uint8_t none[] = { 0xB2, 0x20 };
+  EXPECT_EQ(-1, FilterPath::findMatch(none, 1, 2, list, 1));
 }
 
 TEST(PathBlockMatch, ComparesAlignedToTheHashSize) {
