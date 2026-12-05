@@ -148,8 +148,15 @@ filter text add ^!ping 300
 Up to 8 sender rules and 8 text rules, checked top to bottom; the first rule that
 decides hides the message.
 
-* **Sender**: exact name, or a prefix when it ends in `*`. Case-sensitive.
-* **Text**: substring, or the start of the message when it begins with `^`.
+* **Sender**: exact name, or a prefix when it ends in `*`. Case-sensitive. Up
+  to 15 characters.
+* **Text**: substring, or the start of the message when it begins with `^`,
+  or the end when it ends in `$`. Case-sensitive. Up to 23 characters.
+* Both take the repeater filter's extended syntax as well: `a|b` alternatives,
+  `[a-z]` / `[^0-9]` classes, `{n,m}` counts, `.{n,m}` for any characters and
+  `\` to escape. See [Pattern syntax](packet_filter_reference.md#pattern-syntax).
+  A pattern that does not parse is refused with
+  `> Filter: error bad <pattern> syntax`.
 * **secs** (optional): `0` (default) hides every match. Otherwise one match per
   `secs` seconds is shown and the rest are hidden, which slows a chatty bot down
   instead of muting it.
@@ -181,8 +188,15 @@ Per topic:
 | `filter stats path` | `A1B2: 12` per prefix, or `None` |
 | `filter stats sender` / `text` | `Bot*: 41` per rule, with `(pass N)` for throttle passes |
 
+The summary says `Hidden`, but its malformed, age and path counts are drops
+(see [Hidden or dropped](#hidden-or-dropped)); the wording is kept because
+tools parse it.
+
 Counters live in RAM and restart at zero after a reboot. A message is counted
-once, even when several repeaters relay it.
+once, even when several repeaters relay it, and a relayed copy of a message
+this companion sent itself is not counted at all. A per-rule or per-prefix
+count belongs to its entry: removing the entry clears it, so the next one
+added in its place starts from zero.
 
 ---
 
@@ -204,4 +218,5 @@ filesystem, apart from the main `/prefs.json`. A missing file means defaults
 | `> Filter: error path prefix is 2-8 hex digits` | bad path prefix |
 | `> Filter: error <pattern> max N chars` | sender pattern over 15, text pattern over 23 characters |
 | `> Filter: error <secs> range is 0-65535, <prob> range is 1-100` | bad rule arguments |
+| `> Filter: error bad <pattern> syntax` | unclosed `[` or `{`, a bad count or an empty alternative |
 | `Failed` | duplicate entry, list full, or nothing to remove |
