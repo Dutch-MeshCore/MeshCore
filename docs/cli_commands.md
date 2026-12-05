@@ -350,6 +350,8 @@ filter
 - `filter stats air` — estimated time-on-air the drops saved (in dry-run: would have saved)
 - `filter stats sender` / `filter stats text` — drops (and throttle passes) per sender/text rule
 - `filter stats age` — group texts dropped by the message age limit (`filter age <minutes>|off`)
+- `filter stats allow` — per allow exception, the messages from senders it covers
+- `filter stats snr` — floods dropped by the minimum SNR
 
 **Example:**
 ```text
@@ -424,6 +426,99 @@ filter stats hops
 - `filter malformed off`
 
 **Note:** When enabled, group-text packets on the public channel are decrypted and dropped if their timestamp is zero or more than a week off (once the clock is set), or their text is empty or not valid UTF-8. `filter stats malformed` splits the drops by rejection reason.
+
+---
+
+### Per-origin advert window
+**Usage:**
+- `filter advert` — show the window and how many origins are remembered
+- `filter advert <hours>|off`
+- `filter advert clear` — forget every remembered origin, keeping the window
+
+**Parameters:**
+- `hours`: `0`–`720`; `0` or `off` turns the window off. Changing it forgets every origin.
+
+**Note:** Each origin's flood advert (keyed on its full public key) is relayed at most once per window. The window starts only when an advert is actually relayed, so one the advert rate limit dropped is not held back as well. The cache lives in RAM. Drops are reported by `filter stats advert`.
+
+---
+
+### Minimum SNR
+**Usage:**
+- `filter snr` — show the current minimum
+- `filter snr <dB>|off`
+
+**Parameters:**
+- `dB`: `-30` to `20`, in quarter-dB steps (`-7`, `-7.5`, `-7.25`).
+
+**Note:** A flood heard below this SNR is not relayed. Direct-routed and priority packets are never affected. Drops are reported by `filter stats snr`.
+
+---
+
+### Blocked path prefixes
+**Usage:**
+- `filter path list`
+- `filter path add <hex>`
+- `filter path remove <hex>`
+
+**Parameters:**
+- `hex`: Repeater ID prefix, 2–8 hex digits (whole bytes). Up to 8 prefixes.
+
+**Note:** Drops flood packets whose path contains a repeater ID starting with the prefix. See [packet_filter_reference.md](packet_filter_reference.md#blocked-path-prefixes) for how a prefix is matched against the packet's path hash size. Drops per prefix are reported by `filter stats path`.
+
+---
+
+### Sender and text rules (GRP_TXT)
+**Usage:**
+- `filter sender list`
+- `filter sender add <pattern> [secs] [prob]`
+- `filter sender remove <pattern>`
+- `filter text list`
+- `filter text add <pattern> [secs] [prob]`
+- `filter text remove <pattern>`
+
+**Parameters:**
+- `pattern`: Sender: exact name, `*` at the end for a prefix (up to 15 characters). Text: substring, `^` at the start or `$` at the end to anchor it (up to 23 characters). Both take the extended syntax (`a|b`, `[a-z]`, `{n,m}`, `\` escapes); see [Pattern syntax](packet_filter_reference.md#pattern-syntax).
+- `secs` (optional): `0` (default) drops every match; otherwise one match per `secs` seconds passes (throttle), `0`–`65535`.
+- `prob` (optional): `1`–`100` (default `100`), the share of matches the rule decides.
+
+**Note:** Up to 8 rules of each kind, checked top to bottom. They read only Public and watched channels, and only plain group texts. Drops (and throttle passes) per rule are reported by `filter stats sender` / `filter stats text`.
+
+---
+
+### Watched channels
+**Usage:**
+- `filter watch list`
+- `filter watch add <#name>`
+- `filter watch add <name> <hex key>` — a private channel by its key (32 or 64 hex digits)
+- `filter watch remove <name>`
+
+**Note:** Channels the sender/text rules and the age limit can read, besides Public, which is always read. Up to 4. Without a key the name must start with `#`. A private key is stored but never shown again.
+
+---
+
+### Allow exceptions
+**Usage:**
+- `filter allow list`
+- `filter allow add <sender> [channel]`
+- `filter allow remove <sender> [channel]`
+
+**Parameters:**
+- `sender`: A sender pattern, as for `filter sender`.
+- `channel` (optional): `Public`, a watched channel's name, or a `#name`; omitted or `any` means every channel the rules read.
+
+**Note:** Up to 8. An exception only skips the sender and text rules, not the rate limit, the age limit or channel blocking. Remove one with the channel it was added with. Counts are reported by `filter stats allow`.
+
+---
+
+### Message age limit
+**Usage:**
+- `filter age` — show the limit and its drops
+- `filter age <minutes>|off`
+
+**Parameters:**
+- `minutes`: `1`–`10080`; `0` or `off` turns it off.
+
+**Note:** Drops group text stamped more than this many minutes before or after the repeater's clock, on Public and watched channels. Inactive while the clock is not set. Drops are reported by `filter stats age`.
 
 ---
 
