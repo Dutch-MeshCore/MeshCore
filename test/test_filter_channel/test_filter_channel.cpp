@@ -113,11 +113,13 @@ TEST_F(ChannelFilterTest, RemoveClearsTheHashMode) {
   EXPECT_TRUE(filter.allowPacketForward(&other)) << "the freed slot must not keep the hash mode";
 }
 
-TEST_F(ChannelFilterTest, ChannelNamedHashIsStillAKeyEntry) {
+// "hash" is not a channel name (no '#'): it would derive a key no app uses, so
+// the add is refused instead of adding an entry that never matches.
+TEST_F(ChannelFilterTest, AddHashWithoutAChannelIsRefused) {
   command(filter, fs, "filter channel add hash", reply);
+  EXPECT_STREQ("> Filter: error channel is #name or Public", reply);
   command(filter, fs, "filter channel list", reply);
-  EXPECT_NE(nullptr, strstr(reply, "hash (")) << reply;
-  EXPECT_EQ(nullptr, strstr(reply, " hash)")) << reply;
+  EXPECT_STREQ("None", reply);
 }
 
 TEST_F(ChannelFilterTest, StatsSeparatesEntriesWithCommaAndSpace) {

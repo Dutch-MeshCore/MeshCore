@@ -16,6 +16,13 @@ namespace ChannelKey {
     return -1;
   }
 
+  // A hashtag channel name as the apps use it: '#' plus at least one byte. The
+  // key is derived from the whole name including the '#', so "bots" would
+  // derive a key no app uses and never match anything.
+  inline bool isHashtagName(const char* name) {
+    return name != nullptr && name[0] == '#' && name[1] != '\0';
+  }
+
   // A channel PSK as 32 or 64 hex digits (a 128- or 256-bit key). Fills the
   // 32-byte `out`, zero-padded, and returns the key length in bytes; 0 when
   // the text is not a key (nothing is written then).

@@ -157,6 +157,24 @@ namespace FilterStat {
     c.air_ms = (c.air_ms > 0xFFFFFFFFu - est_ms) ? 0xFFFFFFFFu : c.air_ms + est_ms;
   }
 
+  // Per-slot counters belong to whatever sits in the slot. After a remove, the
+  // counters of every empty slot are zeroed so the next entry added there does
+  // not show the drops of the one it replaced. Totals are kept.
+  inline void forgetEmptyPaths(Counters& c, const PathPrefix* list) {
+    for (int i = 0; i < FILTER_PATH_COUNT; i++) {
+      if (list[i].len == 0) c.path_slot[i] = 0;
+    }
+  }
+
+  template <typename Rule>
+  inline void forgetEmptyRules(const Rule* rules, uint32_t* drops, uint32_t* passes) {
+    for (int i = 0; i < FILTER_RULE_COUNT; i++) {
+      if (FilterRules::patternOf(rules[i])[0] != '\0') continue;
+      drops[i] = 0;
+      passes[i] = 0;
+    }
+  }
+
   // True when a raw prefs read of `got` bytes covered the whole field at
   // `offset`; fields appended after the file was written keep their defaults.
   inline bool fieldLoaded(size_t got, size_t offset, size_t size) {

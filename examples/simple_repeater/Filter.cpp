@@ -1,5 +1,7 @@
 #include "Filter.h"
 
+#include <limits.h>
+
 // These are copied into the reply buffer verbatim. The help line is already
 // close to the limit, so guard it at compile time rather than let a future
 // subcommand overflow it silently.
@@ -19,6 +21,17 @@ static const char FILTER_PATTERN_ERR[] =
     "> Filter: error bad <pattern> syntax";
 static const char FILTER_RULE_ARGS_ERR[] =
     "> Filter: error <secs> range is 0-65535, <prob> range is 1-100";
+static const char FILTER_CHANNEL_NAME_ERR[] =
+    "> Filter: error channel is #name or Public";
+static const char FILTER_WATCH_NAME_ERR[] =
+    "> Filter: error watch is #name, or <name> <hex key>";
+
+// A number argument; anything that is not one reads as `bad`, which every
+// caller's range check refuses.
+static long cliNumber(const char* s, long bad = -1) {
+  long v;
+  return FilterRules::parseLong(s, &v) ? v : bad;
+}
 
 static_assert(sizeof(FILTER_HELP) <= FILTER_REPLY_SIZE, "filter help text no longer fits the reply buffer");
 static_assert(sizeof(FILTER_STATS_HELP) <= FILTER_REPLY_SIZE, "filter stats help text no longer fits the reply buffer");
@@ -82,12 +95,11 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
     }
     // per-origin advert window, ahead of the per-type limiter so a repeat
     // advert never eats the budget of a legitimate one
-    if (type == PAYLOAD_TYPE_ADVERT && packet->payload_len >= ADVERT_KEY_LEN) {
-      if (!_advert.allow(packet->payload, millis())) {   // payload starts with the origin's pub_key
-        FilterStat::recordAdvert(_cnt);
-        if (have_src) FilterStat::recordSrc(_cnt, src);
-        return drop(packet);
-      }
+    bool advert_window = type == PAYLOAD_TYPE_ADVERT && packet->payload_len >= ADVERT_KEY_LEN;
+    if (advert_window && !_advert.check(packet->payload, millis())) {   // payload starts with the origin's pub_key
+      FilterStat::recordAdvert(_cnt);
+      if (have_src) FilterStat::recordSrc(_cnt, src);
+      return drop(packet);
     }
     // rate limiter (with optional probabilistic soft cutoff). Group text is
     // limited last instead, after the channel block and the content rules, so
@@ -97,6 +109,9 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
       if (have_src) FilterStat::recordSrc(_cnt, src);
       return drop(packet);
     }
+    // only an advert that is really relayed starts its origin's window; one
+    // the rate limit dropped must not be held back for hours on top of that
+    if (advert_window) _advert.record(packet->payload);
   }
 
   // channels
@@ -123,18 +138,27 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
     }
 
     // Content checks need the plaintext: the malformed scan (Public only), and
-    // the age limit and sender/text rules (Public plus the watch list). Decrypt once.
+    // the age limit and sender/text rules (Public plus the watch list).
     bool want_malformed = _prefs.filter_malformed && channel_hash == PUBLIC_CHANNEL_HASH;
     bool want_rules = hasContentRules();
-    const uint8_t* secret = (want_rules || _prefs.age_mins > 0) ? watchedSecret(channel_hash) : nullptr;
-    if (want_malformed || secret != nullptr) {
+    bool want_content = want_rules || _prefs.age_mins > 0;
+    if (want_malformed || want_content) {
       uint8_t data[MAX_PACKET_PAYLOAD + 1];
-      int len = mesh::Utils::MACThenDecrypt(secret != nullptr ? secret : PUBLIC_CHANNEL_SECRET, data,
-                                            &packet->payload[PATH_HASH_SIZE], packet->payload_len - PATH_HASH_SIZE);
+      // The hash byte is shared by about one channel in 256, so every key that
+      // has it is tried until one's MAC checks out: Public's first, then the
+      // watch list's. len stays 0 when none opens it (a channel without a key here).
+      int len = 0;
+      bool is_public = false;
+      if (channel_hash == PUBLIC_CHANNEL_HASH) {
+        len = mesh::Utils::MACThenDecrypt(PUBLIC_CHANNEL_SECRET, data, &packet->payload[PATH_HASH_SIZE],
+                                          packet->payload_len - PATH_HASH_SIZE);
+        is_public = len > 0;
+      }
+      if (len <= 0 && want_content) len = decryptWatched(packet, channel_hash, data);
+      bool readable = want_content && len > 0;
 
-      // malformed; len == 0 means the Public key did not open it (a private
-      // channel whose hash collides with Public's), so there is no content to judge
-      if (want_malformed && len > 0) {
+      // malformed: Public only, so not a private channel sharing Public's hash byte
+      if (want_malformed && is_public) {
         uint8_t reason;
         if (!validMessageContent(data, len, &reason)) {
           FilterStat::recordMalformed(_cnt, reason);
@@ -142,9 +166,8 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
         }
       }
 
-      // message age; len < 4 covers a failed MAC (hash collision with a
-      // channel we do not hold the key for), which has no timestamp to read
-      if (secret != nullptr && _prefs.age_mins > 0 && len >= 4) {
+      // message age; only a readable message has a timestamp to read
+      if (readable && _prefs.age_mins > 0 && len >= 4) {
         uint32_t ts;
         memcpy(&ts, &data[0], 4);
         if (MessageAge::outsideLimit(ts, _rtc->getCurrentTime(), _prefs.age_mins)) {
@@ -153,9 +176,8 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
         }
       }
 
-      // sender / text rules; len == 0 means the MAC failed (hash collision with
-      // a channel we do not hold the key for), so there is nothing to match
-      if (secret != nullptr && want_rules && len > 0) {
+      // sender / text rules, on a message one of our keys opened
+      if (readable && want_rules) {
         FilterRules::GroupText gt;
         int allow_slot = -1;
         bool parsed = FilterRules::parseGroupText(data, len, &gt);
@@ -353,8 +375,8 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
     } else if (strcmp(parts[1], "hops") == 0) {
 
       if (n == 4) {
-        long type = atol(parts[2]);
-        long count = atol(parts[3]);
+        long type = cliNumber(parts[2]);
+        long count = cliNumber(parts[3]);
 
         if (type < 0 || type >= PAYLOAD_TYPE_COUNT) {
           strcpy(reply, "> Filter: error <type> range is 0-11");
@@ -373,15 +395,17 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
     } else if (strcmp(parts[1], "rate") == 0) {
 
       if (n == 5 || n == 6) {
-        long type = atol(parts[2]);
-        long limit = atol(parts[3]);
-        long secs = atol(parts[4]);
-        long soft = (n == 6) ? atol(parts[5]) : 0;   // omitted -> hard cutoff
+        long type = cliNumber(parts[2]);
+        long limit = cliNumber(parts[3]);
+        long secs = cliNumber(parts[4], LONG_MIN);           // LONG_MIN: not a number
+        long soft = (n == 6) ? cliNumber(parts[5]) : 0;   // omitted -> hard cutoff
 
         if (type < 0 || type >= PAYLOAD_TYPE_COUNT) {
           strcpy(reply, "> Filter: error <type> range is 0-11");
         } else if (limit < 0 || limit > 65535 || soft < 0 || soft > 65535) {
           strcpy(reply, "> Filter: error <limit> and <soft> range is 0-65535");
+        } else if (secs == LONG_MIN) {
+          strcpy(reply, "> Filter: syntax error 'filter rate <type> <limit> <secs> [soft]'");
         } else if (secs < 0) {
           strcpy(reply, "> Filter: error <secs> must not be negative");
         } else if (soft != 0 && soft >= limit) {
@@ -404,14 +428,18 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
       if (strcmp(parts[2], "list") == 0) {
         listChannelNames(reply, FILTER_REPLY_SIZE);
       } else if (n >= 5 && strcmp(parts[2], "add") == 0 && strcmp(parts[3], "hash") == 0) {
-        if (addChannel(parts[4], true)) {
+        if (!validChannelName(parts[4])) {
+          strcpy(reply, FILTER_CHANNEL_NAME_ERR);
+        } else if (addChannel(parts[4], true)) {
           snprintf(reply, FILTER_REPLY_SIZE, "> Filter: channel %s added (hash only)", parts[4]);
           save(fs);
         } else {
           strcpy(reply, "Failed");
         }
       } else if (n >= 4 && strcmp(parts[2], "add") == 0) {
-        if (addChannel(parts[3])) {
+        if (!validChannelName(parts[3])) {
+          strcpy(reply, FILTER_CHANNEL_NAME_ERR);   // also catches "add hash" without a name
+        } else if (addChannel(parts[3])) {
           sprintf(reply, "> Filter: channel %s added", parts[3]);
           save(fs);
         } else {
@@ -430,7 +458,7 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
 
     // hash
     } else if (strcmp(parts[1], "hash") == 0) {
-      long count = atol(parts[2]);
+      long count = cliNumber(parts[2]);
       if (count < 1 || count > 3) {
           strcpy(reply, "> Filter: error hash bytes range is 1-3");
       } else {
@@ -473,7 +501,8 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         _advert.clear();
         strcpy(reply, "> Filter: advert cache cleared");
       } else {
-        long hours = atol(parts[2]);
+        // "off" like `filter age` and `filter snr`; atol() happened to read it as 0
+        long hours = strcmp(parts[2], "off") == 0 ? 0 : cliNumber(parts[2]);
         if (hours < 0 || hours > ADVERT_MAX_HOURS) {
           strcpy(reply, "> Filter: error <hours> range is 0-720");
         } else {
@@ -587,7 +616,9 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         }
         memset(key, 0, sizeof(key));
       } else if (n >= 4 && strcmp(parts[2], "add") == 0) {
-        if (addWatch(parts[3])) {
+        if (!ChannelKey::isHashtagName(parts[3])) {
+          strcpy(reply, FILTER_WATCH_NAME_ERR);   // without a key only a #name has one
+        } else if (addWatch(parts[3])) {
           snprintf(reply, FILTER_REPLY_SIZE, "> Filter: watch %s added", parts[3]);
           save(fs);
         } else {
@@ -646,6 +677,7 @@ bool Filter::removeSenderRule(const char* name) {
   int i = FilterRules::removeRule(_prefs.sender_rules, FILTER_RULE_COUNT, name);
   if (i < 0) return false;
   _sender_last[i] = 0;
+  FilterStat::forgetEmptyRules(_prefs.sender_rules, _cnt.sender_slot, _cnt.sender_pass);
   return true;
 }
 
@@ -657,6 +689,7 @@ bool Filter::removeTextRule(const char* text) {
   int i = FilterRules::removeRule(_prefs.text_rules, FILTER_RULE_COUNT, text);
   if (i < 0) return false;
   _text_last[i] = 0;
+  FilterStat::forgetEmptyRules(_prefs.text_rules, _cnt.text_slot, _cnt.text_pass);
   return true;
 }
 
@@ -665,16 +698,19 @@ bool Filter::hasContentRules(void) const {
          FilterRules::anyRule(_prefs.text_rules, FILTER_RULE_COUNT);
 }
 
-// The key to decrypt a group text with, when the rules may read it: Public is
-// always readable, plus every channel on the watch list. nullptr otherwise.
-const uint8_t* Filter::watchedSecret(uint8_t channel_hash) const {
-  if (channel_hash == PUBLIC_CHANNEL_HASH) return PUBLIC_CHANNEL_SECRET;
+// Decrypts a group text with the first watched channel that has its hash byte
+// and whose MAC checks out. Every match is tried: two watched channels may
+// share a hash byte, and one may share Public's. Returns the plaintext length,
+// 0 when no watched key opens it.
+int Filter::decryptWatched(const mesh::Packet* packet, uint8_t channel_hash, uint8_t* data) const {
   for (int i = 0; i < FILTER_WATCH_COUNT; i++) {
     const FilterChannel& ch = _prefs.watch_channels[i];
-    if (ch.name[0] == '\0') continue;
-    if (ch.channel.hash[0] == channel_hash) return ch.channel.secret;
+    if (ch.name[0] == '\0' || ch.channel.hash[0] != channel_hash) continue;
+    int len = mesh::Utils::MACThenDecrypt(ch.channel.secret, data, &packet->payload[PATH_HASH_SIZE],
+                                          packet->payload_len - PATH_HASH_SIZE);
+    if (len > 0) return len;
   }
-  return nullptr;
+  return 0;
 }
 
 // Without a key the channel is a #name one whose key is derived from the name;
@@ -854,7 +890,7 @@ void Filter::formatResponse(char *reply, ResponseType rtype) {
 // that does not fit the slot is refused: load() derives the key from the stored
 // name, so a cut-off name would block another channel after a reboot.
 bool Filter::addChannel(const char* name, bool hash_only) {
-  if (name == nullptr || name[0] == '\0' || strlen(name) >= sizeof(FilterChannel::name)) return false;
+  if (!validChannelName(name) || strlen(name) >= sizeof(FilterChannel::name)) return false;
 
   int free_slot = -1;
   for (int i=0; i<FILTER_CHANNEL_COUNT; i++) {
@@ -883,6 +919,7 @@ bool Filter::removeChannel(const char* name) {
     if (strcmp(ch.name, name) == 0) {
       ch.name[0] = '\0';
       _prefs.channel_hash_only[i] = 0;
+      _cnt.channel_slot[i] = 0;   // the next channel added here starts from zero
       return true;
     }
   }
@@ -896,7 +933,14 @@ bool Filter::addPath(const char* hex, char* formatted) {
 }
 
 bool Filter::removePath(const char* hex, char* formatted) {
-  return FilterPath::remove(_prefs.path_block, FILTER_PATH_COUNT, hex, formatted);
+  if (!FilterPath::remove(_prefs.path_block, FILTER_PATH_COUNT, hex, formatted)) return false;
+  FilterStat::forgetEmptyPaths(_cnt, _prefs.path_block);
+  return true;
+}
+
+// Public, or a hashtag channel: any other name derives a key no app uses.
+bool Filter::validChannelName(const char* name) {
+  return name != nullptr && (strcmp(name, "Public") == 0 || ChannelKey::isHashtagName(name));
 }
 
 bool Filter::getChannelHash(const char* name, mesh::GroupChannel* gc) {

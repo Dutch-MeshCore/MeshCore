@@ -25,9 +25,13 @@ public:
   bool allow(uint32_t now, uint8_t rnd) {
     if (!_limit) return true;
 
+    // Unsigned subtraction: no overflow of start + secs for a long window, and
+    // a clock stepped back (now < start) wraps to a huge age and opens a new
+    // window instead of holding the type back until the clock catches up.
     uint16_t count;
-    if (now < _start + _secs) {
-      count = ++_count;
+    if (now - _start < _secs) {
+      if (_count < 0xFFFF) _count++;   // saturate: a wrapped count would let traffic through again
+      count = _count;
     } else {
       _start = now;
       _count = 1;
