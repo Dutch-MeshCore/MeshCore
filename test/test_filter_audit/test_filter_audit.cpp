@@ -160,6 +160,21 @@ TEST_F(AuditTest, WatchAddNeedsAHashtagNameUnlessAKeyIsGiven) {
             run("filter watch add ops 0123456789abcdef0123456789abcdef"));
 }
 
+// ---- advert window vs rate limit ---------------------------------------------------
+
+TEST_F(AuditTest, AnAdvertTheRateLimitDroppedIsNotHeldBackForTheWindow) {
+  run("filter advert 24");
+  run("filter rate 4 1 60");
+  mesh::Packet a = advert(1);
+  mesh::Packet b = advert(2);
+  ASSERT_TRUE(filter.allowPacketForward(&a));
+  ASSERT_FALSE(filter.allowPacketForward(&b)) << "over the advert rate limit";
+
+  clock.setCurrentTime(clock.getCurrentTime() + 61);   // the rate window rolls
+  EXPECT_TRUE(filter.allowPacketForward(&b)) << "b was never relayed, so the window must not hold it back";
+  EXPECT_FALSE(filter.allowPacketForward(&a)) << "a was relayed, so the window still holds it back";
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
