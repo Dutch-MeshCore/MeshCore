@@ -136,6 +136,12 @@ public:
   // The caller lets such a copy through to the mesh's own duplicate check.
   bool alreadyJudged(const uint8_t hash[MAX_HASH_SIZE]);
 
+  // True when Mesh::onRecvPacket() would itself ask its duplicate table about
+  // this flood: an ADVERT, GRP_TXT or GRP_DATA long enough to parse, and not
+  // our own advert. Only then may the hook ask in its place (wasSeen() counts
+  // a duplicate, and the mesh then never asks), so the count stays the same.
+  static bool meshChecksSeen(const mesh::Packet* packet, const uint8_t* self_pub_key);
+
   static bool isCommand(const char* command);
 
   // `filter ...`. `reply` must hold CFILTER_REPLY_SIZE bytes. Returns true when

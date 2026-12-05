@@ -150,6 +150,7 @@ public:
   bool addChannel(const char *name, bool hash_only = false);
   bool removeChannel(const char *name);
   static bool getChannelHash(const char *name, mesh::GroupChannel *gc);
+  static bool validChannelName(const char *name);
   void listChannelNames(char *out_buf, size_t out_size, bool with_counts = false);
   bool addPath(const char *hex, char *formatted);
   bool removePath(const char *hex, char *formatted);
@@ -165,7 +166,7 @@ public:
   bool removeAllow(const char *sender, const char *channel);
   void listAllow(char *out_buf, size_t out_size, bool with_counts);
   bool hasContentRules(void) const;
-  const uint8_t *watchedSecret(uint8_t channel_hash) const;
+  int decryptWatched(const mesh::Packet *packet, uint8_t channel_hash, uint8_t *data) const;
   bool validMessageContent(const uint8_t *data, uint8_t len, uint8_t *reason);
   static bool isValidUTF8(const uint8_t *data, uint8_t len);
   bool load(FILESYSTEM *fs);

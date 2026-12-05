@@ -443,6 +443,25 @@ namespace FilterRules {
     return true;
   }
 
+  // A whole CLI number: an optional '-' and digits, nothing else. atol() reads
+  // "GRP_TXT" or "3x" as 0 or 3, so a typo silently set something else. Like
+  // atol() on a 32-bit long, a longer number saturates at +-2147483647, so a
+  // value accepted before is still accepted the same way.
+  inline bool parseLong(const char* s, long* out) {
+    if (s == nullptr || out == nullptr) return false;
+    bool neg = *s == '-';
+    if (neg) s++;
+    if (*s == '\0') return false;
+    int64_t v = 0;
+    for (; *s; s++) {
+      if (*s < '0' || *s > '9') return false;
+      v = v * 10 + (*s - '0');
+      if (v > 2147483647) v = 2147483647;
+    }
+    *out = (long)(neg ? -v : v);
+    return true;
+  }
+
   // Optional CLI arguments of a rule: `[secs] [prob]`. Missing = block, 100%.
   // 0% is rejected: a rule that never decides is a disabled rule, remove it.
   inline bool parseArgs(const char* secs_str, const char* prob_str, uint16_t* secs, uint8_t* prob) {
@@ -466,7 +485,7 @@ namespace FilterRules {
     if (rules == nullptr || pattern == nullptr || !validPattern(pattern) || strlen(pattern) > FILTER_SENDER_LEN - 1) return false;
     int free_slot = -1;
     for (int i = 0; i < count; i++) {
-      if (rules[i].name[0] == ' ') {
+      if (rules[i].name[0] == '\0') {
         if (free_slot < 0) free_slot = i;
       } else if (strcmp(rules[i].name, pattern) == 0 && sameScope(rules[i], channel, any)) {
         return false;
@@ -483,9 +502,9 @@ namespace FilterRules {
 
   // Clears the exception with exactly this pattern and scope; its slot, or -1.
   inline int removeAllow(AllowRule* rules, int count, const char* pattern, uint8_t channel, bool any) {
-    if (rules == nullptr || pattern == nullptr || pattern[0] == ' ') return -1;
+    if (rules == nullptr || pattern == nullptr || pattern[0] == '\0') return -1;
     for (int i = 0; i < count; i++) {
-      if (rules[i].name[0] != ' ' && strcmp(rules[i].name, pattern) == 0 && sameScope(rules[i], channel, any)) {
+      if (rules[i].name[0] != '\0' && strcmp(rules[i].name, pattern) == 0 && sameScope(rules[i], channel, any)) {
         memset(&rules[i], 0, sizeof(AllowRule));
         return i;
       }
@@ -498,7 +517,7 @@ namespace FilterRules {
     if (rules == nullptr) return -1;
     for (int i = 0; i < count; i++) {
       const AllowRule& r = rules[i];
-      if (r.name[0] == ' ') continue;
+      if (r.name[0] == '\0') continue;
       if (!r.any && r.channel != channel) continue;
       if (matchName(r.name, sender, len)) return i;
     }

@@ -14,6 +14,8 @@ static const char CFILTER_RULE_HELP[] =
     "> filter sender|text [ list | add <pattern> [secs] [prob] | remove <pattern> ]";
 static const char CFILTER_RULE_ARGS_ERR[] =
     "> Filter: error <secs> range is 0-65535, <prob> range is 1-100";
+static const char CFILTER_PATTERN_ERR[] =
+    "> Filter: error bad <pattern> syntax";
 
 static_assert(sizeof(CFILTER_HELP) <= CFILTER_REPLY_SIZE, "filter help text no longer fits the reply buffer");
 static_assert(sizeof(CFILTER_STATS_HELP) <= CFILTER_REPLY_SIZE, "filter stats help text no longer fits the reply buffer");
@@ -123,6 +125,21 @@ bool CompanionFilter::alreadyJudged(const uint8_t hash[MAX_HASH_SIZE]) {
 
 // ---- CLI -----------------------------------------------------------------------
 
+// Mirrors the checks Mesh::onRecvPacket() makes before it calls wasSeen().
+bool CompanionFilter::meshChecksSeen(const mesh::Packet* packet, const uint8_t* self_pub_key) {
+  if (packet == nullptr) return false;
+  switch (packet->getPayloadType()) {
+    case PAYLOAD_TYPE_GRP_TXT:
+    case PAYLOAD_TYPE_GRP_DATA:
+      return packet->payload_len > PATH_HASH_SIZE + 2;   // "incomplete data packet" otherwise
+    case PAYLOAD_TYPE_ADVERT:
+      if (packet->payload_len < PUB_KEY_SIZE + 4 + SIGNATURE_SIZE) return false;   // incomplete advert
+      return self_pub_key == nullptr || memcmp(packet->payload, self_pub_key, PUB_KEY_SIZE) != 0;   // own advert
+    default:
+      return false;
+  }
+}
+
 bool CompanionFilter::isCommand(const char* command) {
   return command != nullptr && strncmp(command, "filter", 6) == 0 && (command[6] == '\0' || command[6] == ' ');
 }
@@ -225,6 +242,7 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
       bool ok = is_add ? FilterPath::add(_prefs.path_block, FILTER_PATH_COUNT, parts[3], hex)
                        : FilterPath::remove(_prefs.path_block, FILTER_PATH_COUNT, parts[3], hex);
       if (ok) {
+        if (!is_add) FilterStat::forgetEmptyPaths(_cnt, _prefs.path_block);
         sprintf(reply, "> Filter: path %s %s", hex, is_add ? "added" : "removed");
         changed = true;
       } else if (hex[0] == '\0') {
@@ -250,6 +268,8 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
       size_t max_len = is_sender ? FILTER_SENDER_LEN - 1 : FILTER_TEXT_LEN - 1;
       if (strlen(parts[3]) > max_len) {
         sprintf(reply, "> Filter: error <pattern> max %u chars", (unsigned)max_len);
+      } else if (!FilterRules::validPattern(parts[3])) {
+        strcpy(reply, CFILTER_PATTERN_ERR);
       } else if (!FilterRules::parseArgs(n >= 5 ? parts[4] : nullptr, n >= 6 ? parts[5] : nullptr, &secs, &prob)) {
         strcpy(reply, CFILTER_RULE_ARGS_ERR);
       } else if (is_sender ? FilterRules::addRule(_prefs.sender_rules, FILTER_RULE_COUNT, parts[3], secs, prob)
@@ -264,6 +284,12 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
                            : FilterRules::removeRule(_prefs.text_rules, FILTER_RULE_COUNT, parts[3]);
       if (slot >= 0) {
         (is_sender ? _sender_last : _text_last)[slot] = 0;
+        // the next rule added in this slot starts from zero
+        if (is_sender) {
+          FilterStat::forgetEmptyRules(_prefs.sender_rules, _cnt.sender_slot, _cnt.sender_pass);
+        } else {
+          FilterStat::forgetEmptyRules(_prefs.text_rules, _cnt.text_slot, _cnt.text_pass);
+        }
         snprintf(reply, CFILTER_REPLY_SIZE, "> Filter: %s %s removed", sub, parts[3]);
         changed = true;
       } else {
