@@ -256,6 +256,23 @@ TEST(CompanionFilter, PathBlockDropsGroupAndAdvertFloodsOnly) {
   EXPECT_EQ(CFilterVerdict::PASS, f.checkPath(&grp));
 }
 
+TEST(CompanionFilter, PathBlockByAFullRepeaterIdCatchesOneByteFloods) {
+  // What a user copies from the app is a repeater's ID, 4-8 hex digits; the
+  // default path hash is 1 byte. That rule must still catch the repeater.
+  CompanionFilter f;
+  f.prefs().enabled = true;
+  EXPECT_EQ("> Filter: path A1B2C3D4 added", cmd(f, "filter path add a1b2c3d4"));
+
+  const uint8_t path1[] = { 0x10, 0xA1 };
+  const uint8_t path2[] = { 0x10, 0x20, 0xA1, 0xB2 };
+  mesh::Packet one = floodPacket(PAYLOAD_TYPE_GRP_TXT, path1, 1, 2);
+  mesh::Packet two = floodPacket(PAYLOAD_TYPE_ADVERT, path2, 2, 2);
+
+  EXPECT_EQ(CFilterVerdict::DROP, f.checkPath(&one));
+  EXPECT_EQ(CFilterVerdict::DROP, f.checkPath(&two));
+  EXPECT_EQ("A1B2C3D4: 2", cmd(f, "filter stats path"));
+}
+
 TEST(CompanionFilter, RemembersRecentlyJudgedPacketsSoRelayedCopiesAreNotRecounted) {
   CompanionFilter f;
   uint8_t h[MAX_HASH_SIZE] = { 1 };
