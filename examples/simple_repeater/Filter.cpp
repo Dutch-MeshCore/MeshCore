@@ -21,6 +21,10 @@ static const char FILTER_PATTERN_ERR[] =
     "> Filter: error bad <pattern> syntax";
 static const char FILTER_RULE_ARGS_ERR[] =
     "> Filter: error <secs> range is 0-65535, <prob> range is 1-100";
+static const char FILTER_CHANNEL_NAME_ERR[] =
+    "> Filter: error channel is #name or Public";
+static const char FILTER_WATCH_NAME_ERR[] =
+    "> Filter: error watch is #name, or <name> <hex key>";
 
 // A number argument; anything that is not one reads as `bad`, which every
 // caller's range check refuses.
@@ -415,14 +419,18 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
       if (strcmp(parts[2], "list") == 0) {
         listChannelNames(reply, FILTER_REPLY_SIZE);
       } else if (n >= 5 && strcmp(parts[2], "add") == 0 && strcmp(parts[3], "hash") == 0) {
-        if (addChannel(parts[4], true)) {
+        if (!validChannelName(parts[4])) {
+          strcpy(reply, FILTER_CHANNEL_NAME_ERR);
+        } else if (addChannel(parts[4], true)) {
           snprintf(reply, FILTER_REPLY_SIZE, "> Filter: channel %s added (hash only)", parts[4]);
           save(fs);
         } else {
           strcpy(reply, "Failed");
         }
       } else if (n >= 4 && strcmp(parts[2], "add") == 0) {
-        if (addChannel(parts[3])) {
+        if (!validChannelName(parts[3])) {
+          strcpy(reply, FILTER_CHANNEL_NAME_ERR);   // also catches "add hash" without a name
+        } else if (addChannel(parts[3])) {
           sprintf(reply, "> Filter: channel %s added", parts[3]);
           save(fs);
         } else {
@@ -599,7 +607,9 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         }
         memset(key, 0, sizeof(key));
       } else if (n >= 4 && strcmp(parts[2], "add") == 0) {
-        if (addWatch(parts[3])) {
+        if (!ChannelKey::isHashtagName(parts[3])) {
+          strcpy(reply, FILTER_WATCH_NAME_ERR);   // without a key only a #name has one
+        } else if (addWatch(parts[3])) {
           snprintf(reply, FILTER_REPLY_SIZE, "> Filter: watch %s added", parts[3]);
           save(fs);
         } else {
@@ -866,7 +876,7 @@ void Filter::formatResponse(char *reply, ResponseType rtype) {
 // that does not fit the slot is refused: load() derives the key from the stored
 // name, so a cut-off name would block another channel after a reboot.
 bool Filter::addChannel(const char* name, bool hash_only) {
-  if (name == nullptr || name[0] == '\0' || strlen(name) >= sizeof(FilterChannel::name)) return false;
+  if (!validChannelName(name) || strlen(name) >= sizeof(FilterChannel::name)) return false;
 
   int free_slot = -1;
   for (int i=0; i<FILTER_CHANNEL_COUNT; i++) {
@@ -909,6 +919,11 @@ bool Filter::addPath(const char* hex, char* formatted) {
 
 bool Filter::removePath(const char* hex, char* formatted) {
   return FilterPath::remove(_prefs.path_block, FILTER_PATH_COUNT, hex, formatted);
+}
+
+// Public, or a hashtag channel: any other name derives a key no app uses.
+bool Filter::validChannelName(const char* name) {
+  return name != nullptr && (strcmp(name, "Public") == 0 || ChannelKey::isHashtagName(name));
 }
 
 bool Filter::getChannelHash(const char* name, mesh::GroupChannel* gc) {
