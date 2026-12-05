@@ -384,7 +384,7 @@ filter stats hops
 **Parameters:**
 - `type`: Packet type ID, `00`–`11`.
 - `limit`: Packets allowed per window; `0` disables rate limiting for that type.
-- `seconds`: Length of the window.
+- `seconds`: Length of the window. A window of `0` restarts on every packet, so the limit never applies; set `limit` to `0` instead.
 - `soft` (optional): Soft cutoff. Above this count the packet is forwarded with a probability that ramps linearly to zero at `limit`, instead of a hard drop. Must be less than `limit`; `0` (default) keeps the hard cutoff.
 
 **Note:** Rate limits apply per packet type, not per sender. The drops are reported by `filter stats rate`.
@@ -399,7 +399,7 @@ filter stats hops
 - `filter channel remove <#name | Public>`
 
 **Parameters:**
-- `name`: Channel name to block, or `Public` for the public channel. Group-text packets on a blocked channel are dropped.
+- `name`: Channel name to block, starting with `#` (the key is derived from the whole name, `#` included), or `Public` for the public channel. Any other name is refused. Group-text packets on a blocked channel are dropped.
 
 **Note:** Up to 16 channels can be blocked. The value in brackets is the channel hash byte. A plain `add` drops a packet only when its MAC also checks out under the channel's key, so other channels sharing the hash byte (about one in 256) are still forwarded. `add hash` drops on the hash byte alone and is listed with `hash`; adding a listed channel again switches its mode. Drops per channel are reported by `filter stats channel`.
 
@@ -423,7 +423,7 @@ filter stats hops
 - `filter malformed on`
 - `filter malformed off`
 
-**Note:** When enabled, group-text packets on the public channel are decrypted and dropped if their content is not valid UTF-8. `filter stats malformed` splits the drops by rejection reason.
+**Note:** When enabled, group-text packets on the public channel are decrypted and dropped if their timestamp is zero or more than a week off (once the clock is set), or their text is empty or not valid UTF-8. `filter stats malformed` splits the drops by rejection reason.
 
 ---
 
