@@ -443,6 +443,25 @@ namespace FilterRules {
     return true;
   }
 
+  // A whole CLI number: an optional '-' and digits, nothing else. atol() reads
+  // "GRP_TXT" or "3x" as 0 or 3, so a typo silently set something else. Like
+  // atol() on a 32-bit long, a longer number saturates at +-2147483647, so a
+  // value accepted before is still accepted the same way.
+  inline bool parseLong(const char* s, long* out) {
+    if (s == nullptr || out == nullptr) return false;
+    bool neg = *s == '-';
+    if (neg) s++;
+    if (*s == '\0') return false;
+    int64_t v = 0;
+    for (; *s; s++) {
+      if (*s < '0' || *s > '9') return false;
+      v = v * 10 + (*s - '0');
+      if (v > 2147483647) v = 2147483647;
+    }
+    *out = (long)(neg ? -v : v);
+    return true;
+  }
+
   // Optional CLI arguments of a rule: `[secs] [prob]`. Missing = block, 100%.
   // 0% is rejected: a rule that never decides is a disabled rule, remove it.
   inline bool parseArgs(const char* secs_str, const char* prob_str, uint16_t* secs, uint8_t* prob) {
