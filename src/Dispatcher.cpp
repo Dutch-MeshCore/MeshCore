@@ -23,9 +23,11 @@ void Dispatcher::begin() {
   radio_nonrx_start = _ms->getMillis();
 
   duty_cycle_window_ms = getDutyCycleWindowMs();
-  float duty_cycle = 1.0f / (1.0f + getAirtimeBudgetFactor());
-  tx_budget_ms = (unsigned long)(duty_cycle_window_ms * duty_cycle);
-  last_budget_update = _ms->getMillis();
+  _active_preset = _ctx_preset = 0;
+  for (uint8_t p = 0; p < 2; p++) {
+    float duty_cycle = 1.0f / (1.0f + getAirtimeBudgetFactorFor(p));
+    _budget[p].reset(_ms->getMillis(), duty_cycle_window_ms, duty_cycle);
+  }
   _tx_duty.reset(_ms->getMillis());
 
   _radio->begin();
@@ -40,20 +42,18 @@ float Dispatcher::getAirtimeBudgetFactor() const {
 }
 
 void Dispatcher::updateTxBudget() {
-  unsigned long now = _ms->getMillis();
-  unsigned long elapsed = now - last_budget_update;
+  float duty_cycle = 1.0f / (1.0f + getAirtimeBudgetFactorFor(_active_preset));
+  _budget[_active_preset].refill(_ms->getMillis(), getDutyCycleWindowMs(), duty_cycle);
+}
 
-  float duty_cycle = 1.0f / (1.0f + getAirtimeBudgetFactor());
-  unsigned long max_budget = (unsigned long)(getDutyCycleWindowMs() * duty_cycle);
-  unsigned long refill = (unsigned long)(elapsed * duty_cycle);
-  
-  if (refill > 0) {
-    tx_budget_ms += refill;
-    if (tx_budget_ms > max_budget) {
-      tx_budget_ms = max_budget;
-    }
-    last_budget_update = now;
-  }
+void Dispatcher::setActivePreset(uint8_t preset) {
+  preset &= 1;
+  if (preset == _active_preset) return;
+  updateTxBudget();   // settle the outgoing preset's bucket up to now
+  _active_preset = preset;
+  updateTxBudget();   // and refill the incoming one for the time it was away
+  cad_busy_start = 0;
+  next_tx_time = _ms->getMillis();
 }
 
 uint8_t Dispatcher::getTxDutyCyclePercent() {
@@ -129,20 +129,18 @@ void Dispatcher::loop() {
     if (_radio->isSendComplete()) {
       long t = _ms->getMillis() - outbound_start;
       total_air_time += t;
+      if (t > 0) _preset_air_time[_active_preset] += t;
       if (t > 0) _tx_duty.addAirtime(_ms->getMillis(), (unsigned long)t);   // feed the true-duty-cycle window
       //Serial.print("  airtime="); Serial.println(t);
 
       updateTxBudget();
 
-      if (t > tx_budget_ms) {
-        tx_budget_ms = 0;
-      } else {
-        tx_budget_ms -= t;
-      }
+      TxBudget& budget = _budget[_active_preset];
+      budget.spend(t);
 
-      if (tx_budget_ms < MIN_TX_BUDGET_RESERVE_MS) {
-        float duty_cycle = 1.0f / (1.0f + getAirtimeBudgetFactor());
-        unsigned long needed = MIN_TX_BUDGET_RESERVE_MS - tx_budget_ms;
+      if (budget.budget_ms < MIN_TX_BUDGET_RESERVE_MS) {
+        float duty_cycle = 1.0f / (1.0f + getAirtimeBudgetFactorFor(_active_preset));
+        unsigned long needed = MIN_TX_BUDGET_RESERVE_MS - budget.budget_ms;
         next_tx_time = futureMillis((unsigned long)(needed / duty_cycle));
       } else {
         next_tx_time = _ms->getMillis();
@@ -248,6 +246,7 @@ void Dispatcher::checkRecv() {
       } else {
         if (tryParsePacket(pkt, raw, len)) {
           pkt->_snr = _radio->getLastSNR() * 4.0f;
+          pkt->_preset = _active_preset;
           score = _radio->packetScore(_radio->getLastSNR(), len);
           air_time = _radio->getEstAirtimeFor(len);
           rx_air_time += air_time;
@@ -303,7 +302,11 @@ void Dispatcher::checkRecv() {
 }
 
 void Dispatcher::processRecvPacket(Packet* pkt) {
+  // packets created while handling this one (replies, ACKs) belong to its preset
+  uint8_t saved_ctx = _ctx_preset;
+  _ctx_preset = pkt->_preset;
   DispatcherAction action = onRecvPacket(pkt);
+  _ctx_preset = saved_ctx;
   if (action == ACTION_RELEASE) {
     _mgr->free(pkt);
   } else if (action == ACTION_MANUAL_HOLD) {
@@ -312,19 +315,20 @@ void Dispatcher::processRecvPacket(Packet* pkt) {
     uint8_t priority = (action >> 24) - 1;
     uint32_t _delay = action & 0xFFFFFF;
 
-    _mgr->queueOutbound(pkt, priority, futureMillis(_delay));
+    routeRetransmit(pkt, priority, _delay);
   }
 }
 
 void Dispatcher::checkSend() {
-  if (_mgr->getOutboundCount(_ms->getMillis()) == 0) return;
+  if (outboundCount(_ms->getMillis()) == 0) return;
   
   updateTxBudget();
   
   uint32_t est_airtime = _radio->getEstAirtimeFor(MAX_TRANS_UNIT);
-  if (tx_budget_ms < est_airtime / MIN_TX_BUDGET_AIRTIME_DIV) {
-    float duty_cycle = 1.0f / (1.0f + getAirtimeBudgetFactor());
-    unsigned long needed = est_airtime / MIN_TX_BUDGET_AIRTIME_DIV - tx_budget_ms;
+  unsigned long budget_ms = _budget[_active_preset].budget_ms;
+  if (budget_ms < est_airtime / MIN_TX_BUDGET_AIRTIME_DIV) {
+    float duty_cycle = 1.0f / (1.0f + getAirtimeBudgetFactorFor(_active_preset));
+    unsigned long needed = est_airtime / MIN_TX_BUDGET_AIRTIME_DIV - budget_ms;
     next_tx_time = futureMillis((unsigned long)(needed / duty_cycle));
     return;
   }
@@ -348,7 +352,7 @@ void Dispatcher::checkSend() {
   }
   cad_busy_start = 0;  // reset busy state
 
-  outbound = _mgr->getNextOutbound(_ms->getMillis());
+  outbound = nextOutbound(_ms->getMillis());
   if (outbound) {
     int len = 0;
     uint8_t raw[MAX_TRANS_UNIT];
@@ -404,6 +408,7 @@ Packet* Dispatcher::obtainNewPacket() {
   } else {
     pkt->payload_len = pkt->path_len = 0;
     pkt->_snr = 0;
+    pkt->_preset = _ctx_preset;
   }
   return pkt;
 }
@@ -417,7 +422,7 @@ void Dispatcher::sendPacket(Packet* packet, uint8_t priority, uint32_t delay_mil
     MESH_DEBUG_PRINTLN("%s Dispatcher::sendPacket(): ERROR: invalid packet... path_len=%d, payload_len=%d", getLogDateTime(), (uint32_t) packet->path_len, (uint32_t) packet->payload_len);
     _mgr->free(packet);
   } else {
-    _mgr->queueOutbound(packet, priority, futureMillis(delay_millis));
+    enqueueOutbound(packet, priority, futureMillis(delay_millis));
   }
 }
 

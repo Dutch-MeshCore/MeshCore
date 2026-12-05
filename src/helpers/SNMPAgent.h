@@ -26,6 +26,17 @@
 #define SNMP_TEMP_UNAVAILABLE -127
 
 // Packet filter drop totals, as pushed from the repeater's Filter counters.
+// Battery gate state (repeater only, .11 group).
+struct SNMPBatteryGate {
+  bool enabled = false;
+  bool suspended = false;    // relaying suspended on a low battery
+  uint16_t mv = 0;           // last reading; 0 = off or no battery reading
+  uint16_t cut_mv = 0;
+  uint16_t resume_mv = 0;
+  uint32_t suspends = 0;     // times relaying was suspended
+  uint32_t held = 0;         // packets not relayed while suspended
+};
+
 struct SNMPFilterTotals {
   bool enabled = false;
   bool dryrun = false;
@@ -74,6 +85,7 @@ public:
   // Repeater-only groups. Registered by begin() only after enableRepeaterGroups().
   void updateDutyGate(bool enabled, uint8_t level, uint8_t max_level, uint8_t threshold, uint8_t hysteresis);
   void updateFilterStats(const SNMPFilterTotals& totals);
+  void updateBatteryGate(const SNMPBatteryGate& gate);
   void enableRepeaterGroups() { _repeater_groups = true; }
 
   // String OIDs are copied when begin() registers them, so set these first.
@@ -154,6 +166,15 @@ private:
   uint32_t _filter_text;
   uint32_t _filter_age;
   uint32_t _filter_air_ms;
+
+  // Battery gate OIDs (repeater only)
+  int _bat_gate_enabled;
+  int _bat_gate_suspended;
+  int _bat_gate_mv;
+  int _bat_gate_cut_mv;
+  int _bat_gate_resume_mv;
+  uint32_t _bat_gate_suspends;
+  uint32_t _bat_gate_held;
 
   // Neighbour OIDs
   int _neighbour_count;

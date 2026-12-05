@@ -12,7 +12,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
+#include <map>
 #include <string>
+#include <vector>
 
 // The real Arduino.h pulls in stdlib.h, so device code reaches atoi/atol/atof/strtoul
 // without including it. <cstdlib> is already included above; these using-decls are
@@ -61,24 +63,58 @@ static inline char* ltoa(long value, char* result, int base) {
 #endif
 
 // ---- filesystem stubs -------------------------------------------------------
+// By default nothing exists and nothing opens. An FsMock constructed with
+// `true` keeps whatever is written in memory, so a save()/load() round trip
+// can be tested.
 class File {
+  std::vector<uint8_t>* _data;
+  size_t _pos;
 public:
-  operator bool() const { return false; }
-  int read(uint8_t* buf, size_t len) { (void)buf; (void)len; return 0; }
-  size_t write(const uint8_t* buf, size_t len) { (void)buf; (void)len; return 0; }
+  File() : _data(nullptr), _pos(0) {}
+  explicit File(std::vector<uint8_t>* data) : _data(data), _pos(0) {}
+  operator bool() const { return _data != nullptr; }
+  int read(uint8_t* buf, size_t len) {
+    if (_data == nullptr) return 0;
+    size_t n = _pos < _data->size() ? _data->size() - _pos : 0;
+    if (n > len) n = len;
+    if (n > 0) memcpy(buf, _data->data() + _pos, n);
+    _pos += n;
+    return (int)n;
+  }
+  size_t write(const uint8_t* buf, size_t len) {
+    if (_data == nullptr) return 0;
+    _data->insert(_data->end(), buf, buf + len);
+    return len;
+  }
   void close() {}
 };
 
 class FsMock {
-public:
-  bool exists(const char* path) { (void)path; return false; }
-  bool remove(const char* path) { (void)path; return false; }
-  bool mkdir(const char* path) { (void)path; return false; }
-  File open(const char* path) { (void)path; return File(); }
-  File open(const char* path, const char* mode) { (void)path; (void)mode; return File(); }
-  File open(const char* path, const char* mode, bool create) {
-    (void)path; (void)mode; (void)create; return File();
+  bool _keep;
+  std::map<std::string, std::vector<uint8_t>> _files;
+
+  File openFor(const char* path, bool write) {
+    if (!_keep) return File();
+    if (write) {
+      _files[path].clear();
+      return File(&_files[path]);
+    }
+    auto it = _files.find(path);
+    return it == _files.end() ? File() : File(&it->second);
   }
+public:
+  explicit FsMock(bool keep = false) : _keep(keep) {}
+  bool exists(const char* path) { return _keep && _files.count(path) > 0; }
+  bool remove(const char* path) { return _keep && _files.erase(path) > 0; }
+  bool mkdir(const char* path) { (void)path; return false; }
+  File open(const char* path) { return openFor(path, false); }
+  File open(const char* path, const char* mode) { return openFor(path, mode != nullptr && mode[0] == 'w'); }
+  File open(const char* path, const char* mode, bool create) {
+    (void)create;
+    return openFor(path, mode != nullptr && mode[0] == 'w');
+  }
+  // raw access for tests that hand-craft or inspect a file
+  std::vector<uint8_t>& raw(const char* path) { return _files[path]; }
 };
 
 #ifndef FILESYSTEM

@@ -6,10 +6,10 @@
 
 // Header-only JSON shaping of the observer `filter` topic. It depends only on
 // ArduinoJson and the POD view struct, so the exact payload contract (and its
-// size against the 4 KB publish buffer) is verified on `native`.
+// size against the 8 KB publish buffer) is verified on `native`.
 #include "helpers/MQTTFilterStatsJson.h"
 
-static const size_t PUBLISH_BUFFER = 4096;   // MQTTBridge::FILTER_JSON_BUFFER_SIZE
+static const size_t PUBLISH_BUFFER = 8192;   // MQTTBridge::FILTER_JSON_BUFFER_SIZE
 
 static void envelope(MQTTFilterStatsView& v) {
   v.origin = "repeater-1";
@@ -166,61 +166,230 @@ TEST(MQTTFilterStatsJson, PublishesSenderAndTextRulesWithTheirCountsOnlyWhenSet)
 
 // A busy repeater with every feature in use must still fit the publish buffer,
 // otherwise the message is silently skipped (buildFilterStatsMessage returns 0).
+// Battery gate: live relay state so the observer can see which repeaters have
+// stopped relaying on a low battery. Always present; `enabled` says whether it
+// means anything. No usable reading publishes mv as null.
+TEST(MQTTFilterStatsJson, PublishesTheBatteryGateState) {
+  MQTTFilterStatsView v;
+  envelope(v);
+  JsonDocument doc;
+  deserializeJson(doc, render(v));
+  ASSERT_TRUE(doc["battery_gate"].is<JsonObject>());
+  EXPECT_FALSE(doc["battery_gate"]["enabled"].as<bool>());
+
+  v.bat_gate_enabled = true;
+  v.bat_gate_suspended = true;
+  v.bat_gate_has_reading = true;
+  v.bat_gate_mv = 3381;
+  v.bat_gate_cut_mv = 3400;
+  v.bat_gate_resume_mv = 3600;
+  v.bat_gate_secs = 1260;
+  v.bat_gate_suspends = 2;
+  v.bat_gate_held = 412;
+  JsonDocument on;
+  deserializeJson(on, render(v));
+  JsonObject bg = on["battery_gate"];
+  EXPECT_TRUE(bg["enabled"].as<bool>());
+  EXPECT_STREQ("suspended", bg["state"]);
+  EXPECT_EQ(3381, bg["mv"].as<int>());
+  EXPECT_EQ(3400, bg["cut_mv"].as<int>());
+  EXPECT_EQ(3600, bg["resume_mv"].as<int>());
+  EXPECT_EQ(1260u, bg["secs_in_state"].as<uint32_t>());
+  EXPECT_EQ(2u, bg["suspends"].as<uint32_t>());
+  EXPECT_EQ(412u, bg["held"].as<uint32_t>());
+
+  v.bat_gate_suspended = false;
+  v.bat_gate_has_reading = false;
+  JsonDocument none;
+  deserializeJson(none, render(v));
+  EXPECT_STREQ("forwarding", none["battery_gate"]["state"]);
+  EXPECT_TRUE(none["battery_gate"]["mv"].isNull());
+}
+
+TEST(MQTTFilterStatsJson, PublishesAllowSnrAndPrivateWatchChannelsWithoutKeys) {
+  MQTTFilterStatsView v;
+  envelope(v);
+  JsonDocument off;
+  deserializeJson(off, render(v));
+  EXPECT_TRUE(off["snr"]["min_db"].isNull());
+  EXPECT_FALSE(off["allow"].is<JsonArray>());
+  EXPECT_FALSE(off["watch_private"].is<JsonArray>());
+  EXPECT_EQ(0u, off["totals"]["snr"].as<uint32_t>());
+  EXPECT_EQ(0u, off["totals"]["allow"].as<uint32_t>());
+
+  v.snr_total = 17;
+  v.allow_total = 5;
+  v.snr_min_q = -30;   // -7.5 dB
+  v.watch[0] = "#local";
+  v.watch[1] = "Club";
+  v.watch_private[1] = true;
+  v.watch_count = 2;
+  v.allow[0] = { "Alice", "Public", 0x11, 3 };
+  v.allow[1] = { "Bot*", "any", -1, 2 };
+  v.allow[2] = { "Carol", nullptr, 0xab, 0 };
+  v.allow_count = 3;
+  JsonDocument doc;
+  deserializeJson(doc, render(v));
+  EXPECT_EQ(17u, doc["totals"]["snr"].as<uint32_t>());
+  EXPECT_EQ(5u, doc["totals"]["allow"].as<uint32_t>());
+  EXPECT_FLOAT_EQ(-7.5f, doc["snr"]["min_db"].as<float>());
+  ASSERT_EQ(2u, doc["watch"].size());
+  ASSERT_EQ(1u, doc["watch_private"].size());
+  EXPECT_STREQ("Club", doc["watch_private"][0]);
+  ASSERT_EQ(3u, doc["allow"].size());
+  EXPECT_STREQ("Alice", doc["allow"][0]["pattern"]);
+  EXPECT_STREQ("Public", doc["allow"][0]["channel"]);
+  EXPECT_STREQ("11", doc["allow"][0]["hash"]);
+  EXPECT_EQ(3u, doc["allow"][0]["hits"].as<uint32_t>());
+  EXPECT_STREQ("any", doc["allow"][1]["channel"]);
+  EXPECT_FALSE(doc["allow"][1]["hash"].is<const char*>());
+  EXPECT_TRUE(doc["allow"][2]["channel"].isNull());
+  EXPECT_STREQ("ab", doc["allow"][2]["hash"]);
+}
+
+TEST(MQTTFilterStatsJson, PublishesMeshClockRadio2AndFleet) {
+  MQTTFilterStatsView v;
+  envelope(v);
+  JsonDocument off;
+  deserializeJson(off, render(v));
+  EXPECT_STREQ("off", off["clock_mesh"]["state"]);
+  EXPECT_TRUE(off["clock_mesh"]["last_sync"].isNull());
+  EXPECT_FALSE(off["clock_mesh"]["source"].is<const char*>());
+  EXPECT_STREQ("off", off["radio2"]["state"]);
+  EXPECT_FALSE(off["fleet"]["enabled"].as<bool>());
+
+  v.clock_mesh_enabled = true;
+  v.clock_mesh_state = "standby";
+  v.clock_mesh_source = "NTP";
+  v.clock_mesh_sources = 3;
+  v.clock_mesh_quorum = 5;
+  v.clock_mesh_syncs = 1;
+  v.clock_mesh_last_sync = 1796400000u;
+  v.clock_mesh_last_step = -42;
+  v.radio2_enabled = true;
+  v.radio2_state = "alt";
+  v.radio2_queue = 2;
+  v.radio2_queue_size = 8;
+  v.radio2_rx[0] = 100; v.radio2_rx[1] = 7;
+  v.radio2_tx[1] = 4;
+  v.radio2_air_s[1] = 12;
+  v.radio2_windows_run = 9;
+  v.radio2_drop_pool = 1;
+  v.fleet_enabled = true;
+  v.fleet_rx = 6; v.fleet_run = 4; v.fleet_rate_limited = 2;
+  JsonDocument doc;
+  deserializeJson(doc, render(v));
+  JsonObject cm = doc["clock_mesh"];
+  EXPECT_TRUE(cm["enabled"].as<bool>());
+  EXPECT_STREQ("standby", cm["state"]);
+  EXPECT_STREQ("NTP", cm["source"]);
+  EXPECT_EQ(3, cm["sources"].as<int>());
+  EXPECT_EQ(5, cm["quorum"].as<int>());
+  EXPECT_EQ(1796400000u, cm["last_sync"].as<uint32_t>());
+  EXPECT_EQ(-42, cm["last_step_s"].as<int>());
+  JsonObject r2 = doc["radio2"];
+  EXPECT_STREQ("alt", r2["state"]);
+  EXPECT_EQ(2, r2["queue"].as<int>());
+  EXPECT_EQ(100u, r2["rx"][0].as<uint32_t>());
+  EXPECT_EQ(7u, r2["rx"][1].as<uint32_t>());
+  EXPECT_EQ(4u, r2["tx"][1].as<uint32_t>());
+  EXPECT_EQ(12u, r2["air_s"][1].as<uint32_t>());
+  EXPECT_EQ(9u, r2["windows"]["run"].as<uint32_t>());
+  EXPECT_EQ(1u, r2["drops"]["pool"].as<uint32_t>());
+  JsonObject fl = doc["fleet"];
+  EXPECT_TRUE(fl["enabled"].as<bool>());
+  EXPECT_EQ(6u, fl["rx"].as<uint32_t>());
+  EXPECT_EQ(4u, fl["run"].as<uint32_t>());
+  EXPECT_EQ(2u, fl["rate_limited"].as<uint32_t>());
+}
+
 TEST(MQTTFilterStatsJson, HeavyRealisticPayloadFitsThePublishBuffer) {
   MQTTFilterStatsView v;
   envelope(v);
   v.dryrun = true;
   for (int i = 0; i < MQTTFilterStatsView::TYPE_COUNT; i++) {
-    v.hops[i] = 123456;
-    v.rate[i] = 654321;
+    v.hops[i] = 4294967295u;
+    v.rate[i] = 4294967295u;
     v.cfg_limit[i] = 20;
     v.cfg_secs[i] = 60;
     v.cfg_soft[i] = 15;
     v.cfg_hops_max[i] = 32;
   }
-  v.channel_total = 999999;
-  v.hash_total = 999999;
-  v.malformed_total = 999999;
-  v.advert_total = 999999;
-  v.path_total = 999999;
-  v.age_total = 999999;
+  v.channel_total = 4294967295u;
+  v.hash_total = 4294967295u;
+  v.malformed_total = 4294967295u;
+  v.advert_total = 4294967295u;
+  v.path_total = 4294967295u;
+  v.age_total = 4294967295u;
   v.age_max_mins = 10080;
   v.age_clock_set = true;
   v.air_ms = 4294967295u;
-  for (int j = 0; j < 4; j++) { v.hash_size[j] = 123456; v.malformed_reason[j] = 123456; }
-  static const char* names[] = { "#wardriving", "#memes", "#weather", "#local" };
-  for (int i = 0; i < 4; i++) { v.channels[i].hash = 0xa0 + i; v.channels[i].name = names[i]; v.channels[i].drops = 123456; }
-  v.channel_count = 4;
-  for (int i = 0; i < 8; i++) { v.top_sources[i].hash = i; v.top_sources[i].drops = 65535; }
+  for (int j = 0; j < 4; j++) { v.hash_size[j] = 4294967295u; v.malformed_reason[j] = 4294967295u; }
+  // filter_channels at their full 31-char names, all 16 slots
+  static char names[16][32];
+  for (int i = 0; i < 16; i++) {
+    snprintf(names[i], sizeof(names[i]), "#blocked-channel-name-number-%02d", i);
+    v.channels[i].hash = 0xa0 + i; v.channels[i].name = names[i]; v.channels[i].drops = 4294967295u;
+  }
+  v.channel_count = 16;
+  for (int i = 0; i < 8; i++) { v.top_sources[i].hash = i; v.top_sources[i].drops = 4294967295u; }
   v.top_count = 8;
-  for (int i = 0; i < 3; i++) { v.hash_top_types[i].type = i; v.hash_top_types[i].drops = 123456; }
+  for (int i = 0; i < 3; i++) { v.hash_top_types[i].type = i; v.hash_top_types[i].drops = 4294967295u; }
   v.hash_top_count = 3;
   v.advert_window_h = 720;
   v.advert_cache = 256;
   v.advert_cache_size = 256;
   static const char* prefixes[] = { "A1B2C3D4", "B2C3D4E5", "C3D4E5F6", "D4E5F6A7", "E5F6A7B8", "F6A7B8C9", "A7B8C9D0", "B8C9D0E1" };
-  for (int i = 0; i < 8; i++) { v.paths[i].prefix = prefixes[i]; v.paths[i].drops = 123456; }
+  for (int i = 0; i < 8; i++) { v.paths[i].prefix = prefixes[i]; v.paths[i].drops = 4294967295u; }
   v.path_count = 8;
-  v.sender_total = 999999;
-  v.text_total = 999999;
-  static const char* snames[] = { "SpamBot12345678", "Bot*", "Alice", "Bob", "Carol", "Dave", "Erin", "Frank" };
-  static const char* tpats[] = { "^BEACON", "RX_in_place_report_1234", "spam", "buy", "sell", "crypto", "^ID:", "test" };
+  v.sender_total = 4294967295u;
+  v.text_total = 4294967295u;
+  // worst case: every pattern at its full length (sender 15, text 23 chars)
+  static const char* snames[] = { "SpamBot12345678", "Bot*[a-z]{2,9}$", "Alice|Bob|Caro", "Dave[0-9]{1,4}x",
+                                  "Erin.{2,8}abcde", "Frank\\|Bot1234", "Grace[^a-z]xyzw", "Heidi{2,3}abcde" };
+  static const char* tpats[] = { "^BEACON[0-9]{2,8}abcdef", "RX_in_place_report_1234", "spam|eggs|ham|bacon|sp",
+                                 "buy.{2,9}now_now_now_n", "sell[^a-z]{3}cheap_che", "crypto|nft|token|coins",
+                                 "^ID:[0-9a-f]{8}xxxxxxxx", "test_test_test_test_tes" };
   for (int i = 0; i < 8; i++) {
-    v.senders[i] = { snames[i], 65535, 50, 123456, 123456 };
-    v.texts[i] = { tpats[i], 65535, 50, 123456, 123456 };
+    v.senders[i] = { snames[i], 65535, 100, 4294967295u, 4294967295u };
+    v.texts[i] = { tpats[i], 65535, 100, 4294967295u, 4294967295u };
   }
   v.sender_count = 8;
   v.text_count = 8;
-  static const char* wnames[] = { "#wardriving-long-name-here", "#memes", "#weather", "#local" };
-  for (int i = 0; i < 4; i++) v.watch[i] = wnames[i];
+  // channel names at their full 31 chars
+  static const char* wnames[] = { "#wardriving-long-name-here-1234", "#memes-memes-memes-memes-memes1",
+                                  "#weather-weather-weather-weath2", "#local-local-local-local-local3" };
+  for (int i = 0; i < 4; i++) { v.watch[i] = wnames[i]; v.watch_private[i] = true; }
   v.watch_count = 4;
+  v.snr_total = 4294967295u;
+  v.allow_total = 4294967295u;
+  v.snr_min_q = -119;   // -29.75 dB
+  for (int i = 0; i < 8; i++) v.allow[i] = { snames[i], wnames[i & 3], 0xa0 + i, 4294967295u };
+  v.allow_count = 8;
+  v.clock_mesh_enabled = true; v.clock_mesh_state = "standby"; v.clock_mesh_source = "clock already set";
+  v.clock_mesh_sources = 16; v.clock_mesh_quorum = 16; v.clock_mesh_syncs = 4294967295u;
+  v.clock_mesh_last_sync = 4294967295u; v.clock_mesh_last_step = -2147483647 - 1;
+  v.clock_mesh_refused = 4294967295u; v.clock_mesh_rejected = 4294967295u;
+  v.radio2_enabled = true; v.radio2_state = "waiting"; v.radio2_queue = 8; v.radio2_queue_size = 8;
+  for (int i = 0; i < 2; i++) { v.radio2_rx[i] = v.radio2_tx[i] = v.radio2_air_s[i] = 4294967295u; }
+  v.radio2_cross_in = v.radio2_cross_out = 4294967295u;
+  v.radio2_windows_run = v.radio2_windows_skipped = v.radio2_windows_cut = 4294967295u;
+  v.radio2_drop_full = v.radio2_drop_expired = v.radio2_drop_listen = v.radio2_drop_pool = 4294967295u;
+  v.fleet_enabled = true; v.fleet_busy = true;
+  v.fleet_rx = v.fleet_run = v.fleet_failed = v.fleet_bad = v.fleet_untargeted = v.fleet_dup = 4294967295u;
+  v.fleet_stale = v.fleet_bad_sig = v.fleet_denied = v.fleet_expired = 4294967295u;
+  v.fleet_rate_limited = v.fleet_busy_refused = v.fleet_acks = v.fleet_ack_suppressed = 4294967295u;
   v.dc_gate_enabled = true;
   v.dc_gate_duty = 100; v.dc_gate_level = 4; v.dc_gate_max_level = 4;
   v.dc_gate_threshold = 70; v.dc_gate_hysteresis = 10;
+  v.bat_gate_enabled = true; v.bat_gate_suspended = true; v.bat_gate_has_reading = true;
+  v.bat_gate_mv = 29999; v.bat_gate_cut_mv = 29998; v.bat_gate_resume_mv = 30000;
+  v.bat_gate_secs = 4294967295u; v.bat_gate_suspends = 4294967295u; v.bat_gate_held = 4294967295u;
 
   size_t len = 0;
   render(v, &len);
 
+  printf("worst-case filter payload: %u bytes (buffer %u)\n", (unsigned)len, (unsigned)PUBLISH_BUFFER);
   EXPECT_LT(len, PUBLISH_BUFFER) << "payload of " << len << " bytes would be dropped by the bridge";
 }
 

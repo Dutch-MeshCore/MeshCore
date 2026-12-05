@@ -1052,6 +1052,9 @@ void MyMesh::begin(FILESYSTEM *fs) {
   radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
   radio_driver.setTxPower(_prefs.tx_power_dbm);
   radio_driver.setRxBoostedGainMode(_prefs.rx_boosted_gain);
+  radio_driver.setRxPowerSave(_prefs.rx_powersave);   // 0 = off: continuous receive as before
+  if (_prefs.cpu_freq_mhz != 0) board.setCpuFreqMHz(_prefs.cpu_freq_mhz);   // 0 = keep the build default clock
+
   board.attachDynamicPrefs(_prefs.getCustom());
 
   updateAdvertTimer();

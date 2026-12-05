@@ -140,6 +140,7 @@ int MQTTMessageBuilder::buildConfigMessage(
   radio["multi_acks"] = v.multi_acks;
   JsonArray esf = radio["extra_sf"].to<JsonArray>();
   for (int i = 0; i < 4; i++) esf.add(v.extra_sf[i]);
+  radio["rxps"] = v.rxps;
 
   JsonObject rep = root["repeat"].to<JsonObject>();
   rep["disable_fwd"] = v.disable_fwd;
@@ -152,6 +153,34 @@ int MQTTMessageBuilder::buildConfigMessage(
   rg["enabled"] = v.rg_enabled;
   rg["threshold"] = v.rg_threshold;
   rg["hysteresis"] = v.rg_hysteresis;
+
+  JsonObject bg = root["battery_gate"].to<JsonObject>();
+  bg["enabled"] = v.bg_enabled;
+  bg["cut_mv"] = v.bg_cut_mv;
+  bg["resume_mv"] = v.bg_resume_mv;
+
+  JsonObject clk = root["clock_mesh"].to<JsonObject>();
+  clk["enabled"] = v.clock_mesh;
+  clk["quorum"] = v.clock_mesh_quorum;
+  clk["window"] = v.clock_mesh_window;
+  clk["timeout"] = v.clock_mesh_timeout;
+
+  JsonObject r2 = root["radio2"].to<JsonObject>();
+  r2["enabled"] = v.r2_enabled;
+  r2["freq"] = v.r2_freq;
+  r2["bw"] = v.r2_bw;
+  r2["sf"] = v.r2_sf;
+  r2["cr"] = v.r2_cr;
+  r2["period_s"] = v.r2_period_s;
+  r2["window_ms"] = v.r2_window_ms;
+  r2["wait_ms"] = v.r2_wait_ms;
+  r2["ttl_s"] = v.r2_ttl_s;
+  r2["tx"] = v.r2_tx;
+  r2["cross"] = v.r2_cross;
+  r2["dir"] = v.r2_dir;
+
+  JsonObject fleet = root["fleet"].to<JsonObject>();
+  fleet["enabled"] = v.fleet_enabled;
 
   JsonObject region = root["region"].to<JsonObject>();
   setIfText(region, "home", v.region_home);
@@ -184,6 +213,8 @@ int MQTTMessageBuilder::buildConfigMessage(
   JsonObject power = root["power"].to<JsonObject>();
   power["powersaving"] = v.powersaving;
   power["adc_multiplier"] = v.adc_multiplier;
+  power["cpu_freq"] = v.cpu_freq;
+  power["cpu_mhz"] = v.cpu_mhz;
 
   JsonObject room = root["room"].to<JsonObject>();
   room["allow_read_only"] = v.allow_read_only;

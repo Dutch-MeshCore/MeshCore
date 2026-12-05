@@ -20,6 +20,7 @@ static const char* const WC_ALLOWED_SET_KEYS[] = {
   // NodePrefs (radio / node)
   "name", "lat", "lon", "radio", "tx", "af", "rxdelay", "txdelay",
   "cad", "radio.rxgain", "radio.fem.rxgain", "radio.fem.txgain",
+  "ro.password",   // upstream v1.19 read-only login; blank disables it
   "repeat", "advert.interval", "flood.advert.interval",
   "flood.max", "flood.max.advert", "flood.max.unscoped", "loop.detect",
   // MQTTPrefs (WiFi / MQTT / misc observer)
@@ -74,10 +75,30 @@ static inline bool wcIsValidAdminPassword(const char* value) {
   return true;
 }
 
+// The read-only password (upstream v1.19, `set ro.password`) is an ordinary
+// allowlisted setter, but unlike the admin password it may be blank: CommonCLI
+// treats an empty value as "read-only logins disabled". The CLI silently
+// truncates to NodePrefs::ro_password[16], so the portal refuses an over-long
+// value instead of persisting a different password than the operator typed.
+static inline bool wcIsReadOnlyPasswordKey(const char* key) {
+  return strcmp(key, "ro.password") == 0;
+}
+
+static inline bool wcIsValidReadOnlyPassword(const char* value) {
+  if (value == NULL) return false;
+  const size_t len = strlen(value);
+  if (len > 15) return false;  // NodePrefs::ro_password[16], including NUL
+  for (size_t i = 0; i < len; i++) {
+    if (value[i] == '\r' || value[i] == '\n') return false;
+  }
+  return true;
+}
+
 // Keys carrying a secret whose stored value is masked with the placeholder in
 // the UI; a POST echoing the placeholder for one of these is dropped (unchanged).
 static inline bool wcIsSecretKey(const char* key) {
   if (strcmp(key, "wifi.pwd") == 0) return true;
+  if (strcmp(key, "ro.password") == 0) return true;
   if (wcIsSlotKeyPrefix(key)
       && (strcmp(&key[6], "password") == 0 || strcmp(&key[6], "token") == 0)) return true;
   return false;
@@ -100,9 +121,10 @@ static inline bool wcIsSecretReadCommand(const char* cmd) {
   while (*key == ' ') key++;
   if (strcmp(key, "prv.key") == 0) return true;         // this node's identity
   if (strcmp(key, "guest.password") == 0) return true;
+  if (strcmp(key, "ro.password") == 0) return true;
   if (strcmp(key, "alert.psk") == 0) return true;
   if (strcmp(key, "bridge.secret") == 0) return true;
-  return wcIsSecretKey(key);   // wifi.pwd, mqttN.password, mqttN.token
+  return wcIsSecretKey(key);   // wifi.pwd, ro.password, mqttN.password, mqttN.token
 }
 
 // Browser-generated request IDs are exactly eight random bytes encoded as

@@ -31,6 +31,8 @@ MeshSNMPAgent::MeshSNMPAgent()
     _filter_hops(0), _filter_rate(0), _filter_channel(0), _filter_hash(0),
     _filter_malformed(0), _filter_advert(0), _filter_path(0), _filter_sender(0),
     _filter_text(0), _filter_age(0), _filter_air_ms(0),
+    _bat_gate_enabled(0), _bat_gate_suspended(0), _bat_gate_mv(0), _bat_gate_cut_mv(0),
+    _bat_gate_resume_mv(0), _bat_gate_suspends(0), _bat_gate_held(0),
     _neighbour_count(0)
 {
   _firmware_version[0] = '\0';
@@ -111,6 +113,15 @@ void MeshSNMPAgent::begin(const char* community) {
     _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.11.0", &_filter_text);
     _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.12.0", &_filter_age);
     _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.13.0", &_filter_air_ms);
+
+    // Battery gate group (.11.x.0). .9 and .10 are companion-only.
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".11.1.0", &_bat_gate_enabled);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".11.2.0", &_bat_gate_suspended);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".11.3.0", &_bat_gate_mv);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".11.4.0", &_bat_gate_cut_mv);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".11.5.0", &_bat_gate_resume_mv);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".11.6.0", &_bat_gate_suspends);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".11.7.0", &_bat_gate_held);
   }
 
   // Neighbour group (.8.x.0)
@@ -193,6 +204,16 @@ void MeshSNMPAgent::updateDutyGate(bool enabled, uint8_t level, uint8_t max_leve
   _dc_gate_max_level = max_level;
   _dc_gate_threshold = threshold;
   _dc_gate_hysteresis = hysteresis;
+}
+
+void MeshSNMPAgent::updateBatteryGate(const SNMPBatteryGate& g) {
+  _bat_gate_enabled = g.enabled ? 1 : 0;
+  _bat_gate_suspended = g.suspended ? 1 : 0;
+  _bat_gate_mv = g.mv;
+  _bat_gate_cut_mv = g.cut_mv;
+  _bat_gate_resume_mv = g.resume_mv;
+  _bat_gate_suspends = g.suspends;
+  _bat_gate_held = g.held;
 }
 
 void MeshSNMPAgent::updateFilterStats(const SNMPFilterTotals& t) {
