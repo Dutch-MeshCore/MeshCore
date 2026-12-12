@@ -31,9 +31,10 @@ ACL-Kontaktpakete werden übersprungen. Der Zustand wird in `/filter_prefs` gesp
   was über einen Repeater mit diesem ID-Präfix kam)
 - `filter sender add <name> [secs] [prob]` / `remove` / `list` (bis zu 8; Name exakt, `Bot*` = Präfix;
   `secs` 0 = blockieren, sonst eine Nachricht pro `secs` durchlassen; `prob` 1-100 = Anteil, den die Regel entscheidet)
-- `filter text add <muster> [secs] [prob]` / `remove` / `list` (bis zu 8; Teilstring, `^` = Nachrichtenanfang)
+- `filter text add <muster> [secs] [prob]` / `remove` / `list` (bis zu 8; Teilstring, `^` = Nachrichtenanfang, `\s` = Leerzeichen)
 - Absender- und Textmuster kennen auch Mengen `[a-z]`, Anzahlen `{n,m}`, `.{n,m}`, Alternativen `a|b`, ein
-  abschließendes `$` und `\`-Escapes; ein Muster ohne `[ { | \ $` wirkt wie bisher
+  abschließendes `$`, `\s` für Leerraum (z. B. `.{0,64}\s` = Name endet auf ein Leerzeichen)
+  und `\`-Escapes; ein Muster ohne `[ { | \ $` wirkt wie bisher
 - `filter watch add|remove|list <#name>` (bis zu 4 Kanäle, die die Regeln lesen dürfen, neben Public)
 - `filter watch add <name> <hex-schlüssel>` (privater Kanal mit seinem Schlüssel aus 32/64 Hex-Zeichen; der
   Schlüssel wird nie wieder angezeigt)
@@ -69,7 +70,7 @@ App aus. Wird über die Befehlskonsole der App, USB-Seriell oder Remote-CLI gese
 - `filter age <Minuten>|off` (1-10080; Gruppennachrichten, die älter sind)
 - `filter path list|add|remove <hex>` (bis zu 8; Adverts und Gruppenverkehr über diesen Repeater)
 - `filter sender add <Name> [secs] [prob]` / `remove` / `list` (bis zu 8; `Bot*` = Präfix)
-- `filter text add <Muster> [secs] [prob]` / `remove` / `list` (bis zu 8; `^` = Anfang der Nachricht)
+- `filter text add <Muster> [secs] [prob]` / `remove` / `list` (bis zu 8; `^` = Anfang der Nachricht, `\s` = Leerzeichen)
 - `filter stats malformed|age|path|sender|text`
 
 Mit aktiviertem Repeat werden malformed/age/path-Nachrichten auch nicht weitergeleitet;
@@ -97,20 +98,21 @@ die Regionskonfiguration geschrieben. Läuft vor dem Packet-Filter, daher ersche
 Drops nicht in `filter stats`.
 
 - `set dc.gate <on|off>` / `get dc.gate` (`1`/`0` funktionieren auch)
-- `set dc.gate.thresh <1-100>` / `get dc.gate.thresh` (Standard 35)
-- `set dc.gate.hyst <0-50>` / `get dc.gate.hyst` (Standard 10)
+- `set dc.gate.thresh <1-100>` / `get dc.gate.thresh` (Standard 5)
+- `set dc.gate.hyst <0-50>` / `get dc.gate.hyst` (Standard 2, unter der Schwelle halten)
 - `get dc.gate.status` (z. B. `duty 41%, gate level 2/4`)
 
 Schwelle, Hysterese und `duty` sind der **echte TX-Duty-Cycle**: der Anteil der Uhrzeit,
 in dem der Repeater in den letzten 60 Sekunden gesendet hat. Das ist nicht dasselbe wie
 das Duty-Cycle-Limit (`set dutycycle`): Es gilt pro Stunde, aus einer Sendezeitreserve,
-die der Repeater in Spitzen aufbrauchen darf. Mit `dutycycle 10` (360 Sekunden pro
-Stunde) bleibt normaler Verkehr deutlich unter 35 %; ein Repeater, der 35 % der Zeit
-sendet, hat die Reserve in etwa 24 Minuten aufgebraucht, und das Gating greift vorher
-ein. Auf einem 1-%-Subband ist `10`-`15` eine bessere Schwelle.
+die der Repeater in Spitzen aufbrauchen darf. Der Standard `5` ist die Hälfte dessen, was
+`dutycycle 10` (360 Sekunden pro Stunde) erlaubt: Floods zwischen Regionen werden gebremst,
+sobald der Repeater mehr als etwa 3 Sekunden pro Minute sendet, lange bevor die Reserve
+knapp wird. Belebte Hubs wollen eventuell bis `10`; auf einem 1-%-Subband `1`-`2`.
 
 Frühere DMC-Builds maßen einen Prozentsatz des Duty-Cycle-Budgets (Standard 70). Dieser
-Wert wird nach dem Update nicht übernommen; die Schwelle beginnt dann bei 35.
+Wert wird nach dem Update nicht übernommen; die Schwelle beginnt dann bei 5. Nodes, die den vorherigen Standard 35 gespeichert
+haben, behalten ihn, bis du `set dc.gate.thresh 5` und `set dc.gate.hyst 2` eingibst.
 
 ## Duty-Cycle
 

@@ -51,6 +51,16 @@ filter, because a room server does not repeat by definition.
 - `*.bin`: incremental update for a device already running DMC firmware.
 - `*-merged.bin`: full flash image from address `0x0` for a clean install.
 
+ESP32: if the device has ever updated over the air (OTA), it may be running from the
+second app slot. A `*.bin` written to `0x10000` then lands in the other slot, and the
+device keeps booting the old firmware. Update over the air again, or clear the boot
+selector before flashing:
+
+```text
+esptool.py --chip esp32s3 erase_region 0xe000 0x2000
+esptool.py --chip esp32s3 write_flash 0x10000 <firmware>.bin
+```
+
 ## Post-flash setup
 
 - **`dmc-dev` (repeater)**: configure over the serial console or the
