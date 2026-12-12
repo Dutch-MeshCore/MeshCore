@@ -449,7 +449,7 @@ filter stats hops
 - `filter text remove <pattern>`
 
 **Parameters:**
-- `pattern`: Sender: exact name, `*` at the end for a prefix (up to 15 characters). Text: substring, `^` at the start or `$` at the end to anchor it (up to 23 characters). Both take the extended syntax (`a|b`, `[a-z]`, `{n,m}`, `\` escapes); see [Pattern syntax](packet_filter_reference.md#pattern-syntax).
+- `pattern`: Sender: exact name, `*` at the end for a prefix (up to 15 characters). Text: substring, `^` at the start or `$` at the end to anchor it (up to 23 characters). Both take the extended syntax (`a|b`, `[a-z]`, `{n,m}`, `\s` whitespace, `\` escapes); see [Pattern syntax](packet_filter_reference.md#pattern-syntax).
 - `secs` (optional): `0` (default) drops every match; otherwise one match per `secs` seconds passes (throttle), `0`–`65535`.
 - `prob` (optional): `1`–`100` (default `100`), the share of matches the rule decides.
 

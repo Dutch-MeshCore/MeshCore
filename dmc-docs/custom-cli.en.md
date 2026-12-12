@@ -31,8 +31,8 @@ packets bypass it. State is persisted to `/filter_prefs`.
 - `filter sender add <name> [secs] [prob]` / `remove` / `list` (up to 8; exact name, `Bot*` = prefix;
   `secs` 0 = block, else pass one message per `secs`; `prob` 1-100 = share of matches the rule decides)
 - `filter text add <pattern> [secs] [prob]` / `remove` / `list` (up to 8; substring, `^` = start of message, `\s` = space)
-- Sender and text patterns also take `[a-z]` sets, `{n,m}` counts, `.{n,m}`, `a|b` alternatives, a closing `$`
-  and `\` escapes; a pattern without `[ { | \ $` matches as before
+- Sender and text patterns also take `[a-z]` sets, `{n,m}` counts, `.{n,m}`, `a|b` alternatives, a closing `$`,
+  `\s` for whitespace (e.g. `.{0,64}\s` = name ends in a space) and `\` escapes; a pattern without `[ { | \ $` matches as before
 - `filter watch add|remove|list <#name>` (up to 4 channels the rules may read, besides Public)
 - `filter watch add <name> <hex key>` (private channel by its 32/64 hex digit key; the key is never shown again)
 - `filter allow add|remove <sender> [channel]` / `list` (up to 8; sender skips the sender/text rules on

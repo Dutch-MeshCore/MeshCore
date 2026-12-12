@@ -298,6 +298,37 @@ TEST(FilterPatterns, SpaceEscape) {
   EXPECT_TRUE(FilterRules::validPattern("koop\\snu\\s"));
 }
 
+// The CLI splits a command on spaces, so a pattern can never hold a literal
+// space: `\s` is the only way to match one.
+TEST(FilterPatterns, WhitespaceEscape) {
+  EXPECT_TRUE(FilterRules::isExtended("\\s"));
+  EXPECT_TRUE(name(".{0,64}\\s", "Spammer ")) << "a name ending in a space";
+  EXPECT_TRUE(name(".{0,64}\\s", "Tab\t"));
+  EXPECT_TRUE(name(".{0,64}\\s", "Newline\n")) << "line breaks count as whitespace too";
+  EXPECT_TRUE(name(".{0,64}\\s", "Return\r"));
+  EXPECT_FALSE(name(".{0,64}\\s", "Spammer"));
+  EXPECT_FALSE(name(".{0,64}\\s", "s")) << "\\s is no longer a literal 's'";
+  EXPECT_FALSE(name(".{0,64}\\s", "Ren\xC3\xA9")) << "multi-byte endings are not whitespace";
+  EXPECT_TRUE(name("\\s*", " Leading")) << "a name starting with a space";
+  EXPECT_FALSE(name("\\s*", "Leading"));
+  EXPECT_TRUE(name("Mr\\sX", "Mr X"));
+  EXPECT_TRUE(text("hello\\sworld", "say hello world"));
+  EXPECT_TRUE(text("\\s{3}", "a   b")) << "\\s takes a count";
+  EXPECT_FALSE(text("\\s{3}", "a  b"));
+  EXPECT_TRUE(text("@\\[.{1,32}\\s\\]", "@[Spammer ] hi")) << "a mention of such a name";
+  EXPECT_FALSE(text("@\\[.{1,32}\\s\\]", "@[Spammer] hi"));
+  EXPECT_TRUE(text("\\s$", "trailing ")) << "text ending in whitespace";
+  EXPECT_FALSE(text("\\s$", "no trailing"));
+  EXPECT_TRUE(text("a[\\s_]b", "a b"))  << "\\s inside a class";
+  EXPECT_TRUE(text("a[\\s_]b", "a_b"));
+  EXPECT_FALSE(text("a[\\s_]b", "asb"));
+  EXPECT_TRUE(name("x[^\\s]y", "xzy")) << "\\s inside a negated class";
+  EXPECT_FALSE(name("x[^\\s]y", "x y"));
+  EXPECT_TRUE(text("a\\\\s", "a\\s")) << "an escaped backslash before 's' stays literal";
+  EXPECT_TRUE(FilterRules::validPattern(".{0,64}\\s"));
+  EXPECT_TRUE(FilterRules::validPattern("[\\s]"));
+}
+
 TEST(FilterPatterns, Validation) {
   EXPECT_TRUE(FilterRules::validPattern("plain text"));
   EXPECT_TRUE(FilterRules::validPattern("Bot[0-9]{1,3}*"));

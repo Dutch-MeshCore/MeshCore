@@ -85,6 +85,9 @@ namespace FilterRules {
   //   [abc] [a-z] [^0-9]   one byte from (or, with '^', not from) the class
   //   x{n} x{n,} x{n,m}    the previous item n times, at least n, n to m times
   //   .{n,m}               any byte, counted ('.' is literal unless '{' follows)
+  //   \s                   one whitespace byte (space, tab, LF, VT, FF, CR), also
+  //                        inside a class; the CLI splits commands on spaces, so
+  //                        this is the only way to match a space
   //   \c                   c literally (\| \[ \{ \$ \* \\ ...); a trailing \ is literal
   // and, as before: a sender alternative is matched whole unless it ends in
   // '*' (prefix), a text alternative is a substring unless it starts with '^'
@@ -107,16 +110,12 @@ namespace FilterRules {
     return false;
   }
 
-  // The CLI splits a command at spaces, so a pattern cannot hold a literal
-  // space. `\s` stands for one: a space or a tab, in and outside a class.
-  inline bool isSpaceEscape(char c) { return c == 's'; }
-
   struct Atom {
     const char* cls;     // class body (after '[' and any '^'), or nullptr
     const char* cls_end;
     bool neg;
     bool any;
-    bool space;          // `\s`
+    bool ws;             // \s: any whitespace byte
     uint8_t lit;
     uint8_t min, max;
   };
@@ -153,7 +152,7 @@ namespace FilterRules {
     a->cls_end = nullptr;
     a->neg = false;
     a->any = false;
-    a->space = false;
+    a->ws = false;
     a->lit = 0;
     a->min = a->max = 1;
 
@@ -175,9 +174,11 @@ namespace FilterRules {
       if (p + 1 >= end) {   // a trailing '\' has nothing to escape: it is literal
         a->lit = '\\';
         p++;
+      } else if (p[1] == 's') {
+        a->ws = true;
+        p += 2;
       } else {
-        if (isSpaceEscape(p[1])) a->space = true;
-        else a->lit = (uint8_t)p[1];
+        a->lit = (uint8_t)p[1];
         p += 2;
       }
     } else if (*p == '.' && p + 1 < end && p[1] == '{') {
@@ -193,16 +194,20 @@ namespace FilterRules {
     return p;
   }
 
+  inline bool isSpace(uint8_t c) {
+    return c == ' ' || (c >= '\t' && c <= '\r');   // tab, LF, VT, FF, CR
+  }
+
   inline bool classHas(const Atom& a, uint8_t c) {
     bool in = false;
     const char* p = a.cls;
     while (p < a.cls_end && !in) {
-      uint8_t lo;
-      if (*p == '\\' && p + 1 < a.cls_end && isSpaceEscape(p[1])) {   // `\s` is a member, never a range end
+      if (p[0] == '\\' && p + 1 < a.cls_end && p[1] == 's') {   // \s member; it never starts a range
         p += 2;
-        if (c == ' ' || c == '\t') in = true;
+        if (isSpace(c)) in = true;
         continue;
       }
+      uint8_t lo;
       if (*p == '\\' && p + 1 < a.cls_end) { lo = (uint8_t)p[1]; p += 2; }
       else lo = (uint8_t)*p++;
       uint8_t hi = lo;
@@ -218,7 +223,7 @@ namespace FilterRules {
 
   inline bool atomHas(const Atom& a, uint8_t c) {
     if (a.any) return true;
-    if (a.space) return c == ' ' || c == '\t';
+    if (a.ws) return isSpace(c);
     if (a.cls != nullptr) return classHas(a, c);
     return c == a.lit;
   }
