@@ -151,10 +151,11 @@ decides hides the message.
 * **Sender**: exact name, or a prefix when it ends in `*`. Case-sensitive. Up
   to 15 characters.
 * **Text**: substring, or the start of the message when it begins with `^`,
-  or the end when it ends in `$`. Case-sensitive. Up to 23 characters.
+  or the end when it ends in `$`. Case-sensitive. Up to 23 characters. Write a
+  space as `\s`, since the CLI splits commands at spaces.
 * Both take the repeater filter's extended syntax as well: `a|b` alternatives,
-  `[a-z]` / `[^0-9]` classes, `{n,m}` counts, `.{n,m}` for any characters and
-  `\` to escape. See [Pattern syntax](packet_filter_reference.md#pattern-syntax).
+  `[a-z]` / `[^0-9]` classes, `{n,m}` counts, `.{n,m}` for any characters,
+  `\s` for whitespace and `\` to escape. See [Pattern syntax](packet_filter_reference.md#pattern-syntax).
   A pattern that does not parse is refused with
   `> Filter: error bad <pattern> syntax`.
 * **secs** (optional): `0` (default) hides every match. Otherwise one match per

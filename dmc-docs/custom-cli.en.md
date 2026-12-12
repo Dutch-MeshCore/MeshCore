@@ -30,9 +30,9 @@ packets bypass it. State is persisted to `/filter_prefs`.
   that came through a repeater whose ID starts with it)
 - `filter sender add <name> [secs] [prob]` / `remove` / `list` (up to 8; exact name, `Bot*` = prefix;
   `secs` 0 = block, else pass one message per `secs`; `prob` 1-100 = share of matches the rule decides)
-- `filter text add <pattern> [secs] [prob]` / `remove` / `list` (up to 8; substring, `^` = start of message)
-- Sender and text patterns also take `[a-z]` sets, `{n,m}` counts, `.{n,m}`, `a|b` alternatives, a closing `$`
-  and `\` escapes; a pattern without `[ { | \ $` matches as before
+- `filter text add <pattern> [secs] [prob]` / `remove` / `list` (up to 8; substring, `^` = start of message, `\s` = space)
+- Sender and text patterns also take `[a-z]` sets, `{n,m}` counts, `.{n,m}`, `a|b` alternatives, a closing `$`,
+  `\s` for whitespace (e.g. `.{0,64}\s` = name ends in a space) and `\` escapes; a pattern without `[ { | \ $` matches as before
 - `filter watch add|remove|list <#name>` (up to 4 channels the rules may read, besides Public)
 - `filter watch add <name> <hex key>` (private channel by its 32/64 hex digit key; the key is never shown again)
 - `filter allow add|remove <sender> [channel]` / `list` (up to 8; sender skips the sender/text rules on
@@ -67,7 +67,7 @@ messages are never filtered. Saved to `/cfilter.json`. See
 - `filter age <minutes>|off` (1-10080; group text older than this)
 - `filter path list|add|remove <hex>` (up to 8; adverts and group traffic relayed by that repeater)
 - `filter sender add <name> [secs] [prob]` / `remove` / `list` (up to 8; `Bot*` = prefix)
-- `filter text add <pattern> [secs] [prob]` / `remove` / `list` (up to 8; `^` = start of message)
+- `filter text add <pattern> [secs] [prob]` / `remove` / `list` (up to 8; `^` = start of message, `\s` = space)
 - `filter stats malformed|age|path|sender|text`
 
 With repeat enabled, malformed/age/path messages are not repeated either; sender/text rules only
@@ -94,20 +94,21 @@ transmitting a large share of the time. Transient: never written to the region c
 before the packet filter, so these drops do not appear in `filter stats`.
 
 - `set dc.gate <on|off>` / `get dc.gate` (`1`/`0` work too)
-- `set dc.gate.thresh <1-100>` / `get dc.gate.thresh` (default 35)
-- `set dc.gate.hyst <0-50>` / `get dc.gate.hyst` (default 10)
+- `set dc.gate.thresh <1-100>` / `get dc.gate.thresh` (default 5)
+- `set dc.gate.hyst <0-50>` / `get dc.gate.hyst` (default 2, keep it below the threshold)
 - `get dc.gate.status` (e.g. `duty 41%, gate level 2/4`)
 
 The threshold, hysteresis and `duty` are the **true TX duty cycle**: the share of
 wall-clock time the repeater spent transmitting over the last 60 seconds. That is not the
 duty-cycle limit (`set dutycycle`): the limit applies per hour, from an airtime reserve the
-repeater may spend in bursts. With `dutycycle 10` (360 seconds per hour) normal traffic
-stays well below 35%; a repeater transmitting 35% of the time empties the reserve in about
-24 minutes, and gating steps in before that. On a 1% sub-band, `10`-`15` is a better
-threshold.
+repeater may spend in bursts. The default `5` is half of what `dutycycle 10` (360 seconds
+per hour) allows: inter-region floods are shed once the repeater transmits more than about
+3 seconds per minute, long before the reserve runs low. Busy hubs may want up to `10`; on
+a 1% sub-band use `1`-`2`.
 
 Earlier DMC builds measured a percentage of the duty-cycle budget (default 70). That value
-is not carried over by the update; the threshold then starts at 35.
+is not carried over by the update; the threshold then starts at 5. Nodes that stored the previous default 35 keep it
+until you run `set dc.gate.thresh 5` and `set dc.gate.hyst 2`.
 
 ## Duty cycle
 
