@@ -114,6 +114,10 @@ Eerdere DMC-builds maten een percentage van het duty-cycle-budget (standaard 70)
 waarde wordt na de update niet overgenomen; de drempel begint dan op 5. Nodes die de vorige standaard 35 al hebben opgeslagen,
 houden die tot je `set dc.gate.thresh 5` en `set dc.gate.hyst 2` geeft.
 
+**Kom je van een build van vóór 19 oktober 2026? Geef dan `set dc.gate.hyst 2`**, ook als je
+`dc.gate` pas later aanzet. Je opgeslagen hysterese (oude standaard 10) blijft bewaard, en met de
+nieuwe drempel van 5 zouden geblokkeerde regio's nooit meer opengaan. Nieuwe nodes hebben hier geen last van.
+
 ## Duty cycle
 
 DMC voegde `auto` toe en veranderde de standaard van 50% naar `auto`.
