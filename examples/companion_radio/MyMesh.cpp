@@ -2095,10 +2095,19 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     return true;
   }
 
+#ifdef DMC_NO_GPS_CLI
+  // Full app slot and no GPS on this board: the GPS CLI is compiled out and
+  // every gps command gets the reply a GPS-less board already gives.
+  if (strcmp(command, "gps") == 0 || strncmp(command, "gps ", 4) == 0) {
+    strcpy(reply, "Error, gps provider not found");
+    return true;
+  }
+#else
   if (_prefs.getGpsPrefs()->handleCommand(command, sensors, reply)) {
     if (_prefs.getGpsPrefs()->isDirty()) { savePrefs(); }
     return true;
   }
+#endif
 
   // hook for variant-specific CLI processing
   if (board.handleCommand(command, sender_timestamp, reply)) {
