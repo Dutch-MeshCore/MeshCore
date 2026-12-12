@@ -496,7 +496,7 @@ filter text add <pattern> [secs] [prob]
 | Argument | Meaning |
 | -------- | ------- |
 | `name` | Sender name, exact and case-sensitive. End it with `*` for a prefix (`Bot*` matches `Bot1`, `BotXY`); a lone `*` matches every sender. Up to 15 characters. See also [Pattern syntax](#pattern-syntax). |
-| `pattern` | Text to find anywhere in the message, case-sensitive. Start it with `^` to match only at the beginning, end it with `$` to match only at the end. One word, no spaces. Up to 23 characters. See also [Pattern syntax](#pattern-syntax). |
+| `pattern` | Text to find anywhere in the message, case-sensitive. Start it with `^` to match only at the beginning, end it with `$` to match only at the end. No literal spaces (the CLI splits at them): write `\s` for a space. Up to 23 characters. See also [Pattern syntax](#pattern-syntax). |
 | `secs` | `0` (default) blocks. `1`–`65535` throttles: one matching message per that many seconds passes, the excess is dropped. |
 | `prob` | `1`–`100` (default `100`): the share of matches the rule decides. `50` drops half. `0` is rejected: remove the rule instead. |
 
@@ -539,14 +539,24 @@ Beyond the forms above, a sender name or text pattern can use:
 | `.{n,m}` | Any characters, counted (a `.` without a count is a plain dot) | `^BEACON.{0,6}#` |
 | `a\|b` | Either alternative; each one follows the sender/text rules on its own | `^ping$\|^test$` |
 | `$` at the end | Text must end here (text rules) | `!!!$` |
+| `\s` | One whitespace character (space, tab, line break); also inside a set. The CLI splits commands on spaces, so this is the only way to match a space | `koop\snu`, `.{0,64}\s` (sender ending in a space) |
 | `\c` | The character `c` literally (a `\` at the very end is a plain backslash) | `5\$`, `Bob\*` |
 
 A pattern without `[`, `{`, `|`, `\` or `$` is matched exactly as before.
 Matching is byte by byte, so a set holds plain ASCII characters, not
-multi-byte emoji. A pattern with broken syntax (`Bot[0-9`, `a{2`) is refused
+multi-byte emoji. Before `\s` existed, `\s` meant a plain `s`; a rule
+written that way now matches whitespace instead. A pattern with broken syntax (`Bot[0-9`, `a{2`) is refused
 with `> Filter: error bad <pattern> syntax`. The matcher works within a fixed
 step budget, so no pattern can stall the repeater: one that runs out counts
 as *no match* and the message is forwarded.
+
+Names that end in a space look like an existing name and are a common way to
+impersonate someone. To drop them, and the replies that mention them:
+
+```text
+filter sender add .{0,64}\s          # sender name ends in whitespace
+filter text add @\[.{1,32}\s\]      # a mention like @[Name ] ...
+```
 
 ## Allow exceptions
 

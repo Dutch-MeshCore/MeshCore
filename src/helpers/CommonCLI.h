@@ -82,8 +82,8 @@ public:
   uint8_t loop_detect = 0;
   uint8_t cad_enabled = 0;      // hardware Channel Activity Detection before TX (boolean)
   uint8_t dc_gate_enabled = 0;    // duty-cycle region gating: 0 = off (opt-in)
-  uint8_t dc_gate_threshold = 35; // true TX duty % (60 s window) above which outer regions start being gated
-  uint8_t dc_gate_hysteresis = 10;// recover margin in %: re-enable regions below (threshold - hysteresis)
+  uint8_t dc_gate_threshold = 5;  // true TX duty % (60 s window) above which outer regions start being gated
+  uint8_t dc_gate_hysteresis = 2; // recover margin in %: re-enable regions below (threshold - hysteresis)
   uint8_t bat_gate_enabled = 0;       // battery gate: stop relaying on a low battery, 0 = off (opt-in)
   uint16_t bat_gate_cut_mv = 3400;    // suspend relaying below this battery voltage
   uint16_t bat_gate_resume_mv = 3600; // resume relaying at or above this voltage (> cut)
