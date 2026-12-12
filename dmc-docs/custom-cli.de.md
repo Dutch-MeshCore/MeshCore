@@ -114,6 +114,10 @@ Frühere DMC-Builds maßen einen Prozentsatz des Duty-Cycle-Budgets (Standard 70
 Wert wird nach dem Update nicht übernommen; die Schwelle beginnt dann bei 5. Nodes, die den vorherigen Standard 35 gespeichert
 haben, behalten ihn, bis du `set dc.gate.thresh 5` und `set dc.gate.hyst 2` eingibst.
 
+**Du kommst von einem Build vor dem 19. Oktober 2026? Gib `set dc.gate.hyst 2` ein**, auch wenn du
+`dc.gate` erst später einschaltest. Deine gespeicherte Hysterese (alter Standard 10) bleibt erhalten, und mit der
+neuen Schwelle 5 würden gesperrte Regionen nie wieder geöffnet. Neue Nodes sind nicht betroffen.
+
 ## Duty-Cycle
 
 DMC ergänzte `auto` und änderte die Vorgabe von 50% auf `auto`.
