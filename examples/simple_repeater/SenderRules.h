@@ -107,11 +107,16 @@ namespace FilterRules {
     return false;
   }
 
+  // The CLI splits a command at spaces, so a pattern cannot hold a literal
+  // space. `\s` stands for one: a space or a tab, in and outside a class.
+  inline bool isSpaceEscape(char c) { return c == 's'; }
+
   struct Atom {
     const char* cls;     // class body (after '[' and any '^'), or nullptr
     const char* cls_end;
     bool neg;
     bool any;
+    bool space;          // `\s`
     uint8_t lit;
     uint8_t min, max;
   };
@@ -148,6 +153,7 @@ namespace FilterRules {
     a->cls_end = nullptr;
     a->neg = false;
     a->any = false;
+    a->space = false;
     a->lit = 0;
     a->min = a->max = 1;
 
@@ -170,7 +176,8 @@ namespace FilterRules {
         a->lit = '\\';
         p++;
       } else {
-        a->lit = (uint8_t)p[1];
+        if (isSpaceEscape(p[1])) a->space = true;
+        else a->lit = (uint8_t)p[1];
         p += 2;
       }
     } else if (*p == '.' && p + 1 < end && p[1] == '{') {
@@ -191,6 +198,11 @@ namespace FilterRules {
     const char* p = a.cls;
     while (p < a.cls_end && !in) {
       uint8_t lo;
+      if (*p == '\\' && p + 1 < a.cls_end && isSpaceEscape(p[1])) {   // `\s` is a member, never a range end
+        p += 2;
+        if (c == ' ' || c == '\t') in = true;
+        continue;
+      }
       if (*p == '\\' && p + 1 < a.cls_end) { lo = (uint8_t)p[1]; p += 2; }
       else lo = (uint8_t)*p++;
       uint8_t hi = lo;
@@ -206,6 +218,7 @@ namespace FilterRules {
 
   inline bool atomHas(const Atom& a, uint8_t c) {
     if (a.any) return true;
+    if (a.space) return c == ' ' || c == '\t';
     if (a.cls != nullptr) return classHas(a, c);
     return c == a.lit;
   }

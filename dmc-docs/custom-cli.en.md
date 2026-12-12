@@ -30,7 +30,7 @@ packets bypass it. State is persisted to `/filter_prefs`.
   that came through a repeater whose ID starts with it)
 - `filter sender add <name> [secs] [prob]` / `remove` / `list` (up to 8; exact name, `Bot*` = prefix;
   `secs` 0 = block, else pass one message per `secs`; `prob` 1-100 = share of matches the rule decides)
-- `filter text add <pattern> [secs] [prob]` / `remove` / `list` (up to 8; substring, `^` = start of message)
+- `filter text add <pattern> [secs] [prob]` / `remove` / `list` (up to 8; substring, `^` = start of message, `\s` = space)
 - Sender and text patterns also take `[a-z]` sets, `{n,m}` counts, `.{n,m}`, `a|b` alternatives, a closing `$`
   and `\` escapes; a pattern without `[ { | \ $` matches as before
 - `filter watch add|remove|list <#name>` (up to 4 channels the rules may read, besides Public)
@@ -67,7 +67,7 @@ messages are never filtered. Saved to `/cfilter.json`. See
 - `filter age <minutes>|off` (1-10080; group text older than this)
 - `filter path list|add|remove <hex>` (up to 8; adverts and group traffic relayed by that repeater)
 - `filter sender add <name> [secs] [prob]` / `remove` / `list` (up to 8; `Bot*` = prefix)
-- `filter text add <pattern> [secs] [prob]` / `remove` / `list` (up to 8; `^` = start of message)
+- `filter text add <pattern> [secs] [prob]` / `remove` / `list` (up to 8; `^` = start of message, `\s` = space)
 - `filter stats malformed|age|path|sender|text`
 
 With repeat enabled, malformed/age/path messages are not repeated either; sender/text rules only
