@@ -33,7 +33,8 @@ ACL-contactpakketten worden overgeslagen. De status wordt bewaard in `/filter_pr
   `secs` 0 = blokkeren, anders 1 bericht per `secs` doorlaten; `prob` 1-100 = aandeel dat de regel beslist)
 - `filter text add <patroon> [secs] [prob]` / `remove` / `list` (max. 8; substring, `^` = begin van het bericht, `\s` = spatie)
 - Afzender- en tekstpatronen kennen ook sets `[a-z]`, aantallen `{n,m}`, `.{n,m}`, alternatieven `a|b`, een
-  afsluitende `$` en `\`-escapes; een patroon zonder `[ { | \ $` werkt zoals voorheen
+  afsluitende `$`, `\s` voor een spatie/witruimte (bv. `.{0,64}\s` = naam eindigt op een spatie)
+  en `\`-escapes; een patroon zonder `[ { | \ $` werkt zoals voorheen
 - `filter watch add|remove|list <#naam>` (max. 4 kanalen die de regels mogen lezen, naast Public)
 - `filter watch add <naam> <hex-sleutel>` (privékanaal met zijn sleutel van 32/64 hex-tekens; de sleutel wordt nooit
   meer getoond)

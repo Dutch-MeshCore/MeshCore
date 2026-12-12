@@ -33,7 +33,8 @@ ACL-Kontaktpakete werden übersprungen. Der Zustand wird in `/filter_prefs` gesp
   `secs` 0 = blockieren, sonst eine Nachricht pro `secs` durchlassen; `prob` 1-100 = Anteil, den die Regel entscheidet)
 - `filter text add <muster> [secs] [prob]` / `remove` / `list` (bis zu 8; Teilstring, `^` = Nachrichtenanfang, `\s` = Leerzeichen)
 - Absender- und Textmuster kennen auch Mengen `[a-z]`, Anzahlen `{n,m}`, `.{n,m}`, Alternativen `a|b`, ein
-  abschließendes `$` und `\`-Escapes; ein Muster ohne `[ { | \ $` wirkt wie bisher
+  abschließendes `$`, `\s` für Leerraum (z. B. `.{0,64}\s` = Name endet auf ein Leerzeichen)
+  und `\`-Escapes; ein Muster ohne `[ { | \ $` wirkt wie bisher
 - `filter watch add|remove|list <#name>` (bis zu 4 Kanäle, die die Regeln lesen dürfen, neben Public)
 - `filter watch add <name> <hex-schlüssel>` (privater Kanal mit seinem Schlüssel aus 32/64 Hex-Zeichen; der
   Schlüssel wird nie wieder angezeigt)
