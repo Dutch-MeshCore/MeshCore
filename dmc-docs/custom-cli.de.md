@@ -31,7 +31,7 @@ ACL-Kontaktpakete werden übersprungen. Der Zustand wird in `/filter_prefs` gesp
   was über einen Repeater mit diesem ID-Präfix kam)
 - `filter sender add <name> [secs] [prob]` / `remove` / `list` (bis zu 8; Name exakt, `Bot*` = Präfix;
   `secs` 0 = blockieren, sonst eine Nachricht pro `secs` durchlassen; `prob` 1-100 = Anteil, den die Regel entscheidet)
-- `filter text add <muster> [secs] [prob]` / `remove` / `list` (bis zu 8; Teilstring, `^` = Nachrichtenanfang)
+- `filter text add <muster> [secs] [prob]` / `remove` / `list` (bis zu 8; Teilstring, `^` = Nachrichtenanfang, `\s` = Leerzeichen)
 - Absender- und Textmuster kennen auch Mengen `[a-z]`, Anzahlen `{n,m}`, `.{n,m}`, Alternativen `a|b`, ein
   abschließendes `$` und `\`-Escapes; ein Muster ohne `[ { | \ $` wirkt wie bisher
 - `filter watch add|remove|list <#name>` (bis zu 4 Kanäle, die die Regeln lesen dürfen, neben Public)
@@ -69,7 +69,7 @@ App aus. Wird über die Befehlskonsole der App, USB-Seriell oder Remote-CLI gese
 - `filter age <Minuten>|off` (1-10080; Gruppennachrichten, die älter sind)
 - `filter path list|add|remove <hex>` (bis zu 8; Adverts und Gruppenverkehr über diesen Repeater)
 - `filter sender add <Name> [secs] [prob]` / `remove` / `list` (bis zu 8; `Bot*` = Präfix)
-- `filter text add <Muster> [secs] [prob]` / `remove` / `list` (bis zu 8; `^` = Anfang der Nachricht)
+- `filter text add <Muster> [secs] [prob]` / `remove` / `list` (bis zu 8; `^` = Anfang der Nachricht, `\s` = Leerzeichen)
 - `filter stats malformed|age|path|sender|text`
 
 Mit aktiviertem Repeat werden malformed/age/path-Nachrichten auch nicht weitergeleitet;

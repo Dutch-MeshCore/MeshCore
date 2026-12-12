@@ -278,6 +278,26 @@ TEST(FilterPatterns, Escapes) {
   EXPECT_TRUE(text("a\\{2}", "a{2}"));
 }
 
+TEST(FilterPatterns, SpaceEscape) {
+  // the CLI splits at spaces, so `\s` is the only way to put one in a pattern
+  EXPECT_TRUE(text("koop\\snu", "koop nu goedkoop"));
+  EXPECT_TRUE(text("koop\\snu", "koop\tnu")) << "a tab counts as a space";
+  EXPECT_FALSE(text("koop\\snu", "koopsnu")) << "`\\s` is no longer a literal 's'";
+  EXPECT_FALSE(text("koop\\snu", "koopnu"));
+  EXPECT_TRUE(text("koop\\s{1,3}nu", "koop   nu")) << "`\\s` takes a count";
+  EXPECT_TRUE(name("Spam\\s", "Spam ")) << "a sender ending in a space";
+  EXPECT_FALSE(name("Spam\\s", "Spam"));
+  EXPECT_TRUE(name(".{0,64}\\s", "Anyone ")) << "any sender ending in a space";
+  EXPECT_FALSE(name(".{0,64}\\s", "Anyone"));
+  EXPECT_TRUE(text("\\s$", "trailing ")) << "end anchor after `\\s`";
+  EXPECT_TRUE(text("a[\\s_]b", "a b"));
+  EXPECT_TRUE(text("a[\\s_]b", "a_b"));
+  EXPECT_FALSE(text("a[^\\s]b", "a b")) << "`\\s` inside a negated class";
+  EXPECT_TRUE(text("a[^\\s]b", "axb"));
+  EXPECT_TRUE(text("a\\\\s", "a\\s")) << "an escaped backslash before s stays literal";
+  EXPECT_TRUE(FilterRules::validPattern("koop\\snu\\s"));
+}
+
 TEST(FilterPatterns, Validation) {
   EXPECT_TRUE(FilterRules::validPattern("plain text"));
   EXPECT_TRUE(FilterRules::validPattern("Bot[0-9]{1,3}*"));

@@ -31,7 +31,7 @@ ACL-contactpakketten worden overgeslagen. De status wordt bewaard in `/filter_pr
   via een repeater met dat ID-prefix kwam)
 - `filter sender add <naam> [secs] [prob]` / `remove` / `list` (max. 8; naam exact, `Bot*` = prefix;
   `secs` 0 = blokkeren, anders 1 bericht per `secs` doorlaten; `prob` 1-100 = aandeel dat de regel beslist)
-- `filter text add <patroon> [secs] [prob]` / `remove` / `list` (max. 8; substring, `^` = begin van het bericht)
+- `filter text add <patroon> [secs] [prob]` / `remove` / `list` (max. 8; substring, `^` = begin van het bericht, `\s` = spatie)
 - Afzender- en tekstpatronen kennen ook sets `[a-z]`, aantallen `{n,m}`, `.{n,m}`, alternatieven `a|b`, een
   afsluitende `$` en `\`-escapes; een patroon zonder `[ { | \ $` werkt zoals voorheen
 - `filter watch add|remove|list <#naam>` (max. 4 kanalen die de regels mogen lezen, naast Public)
@@ -69,7 +69,7 @@ directe berichten worden nooit gefilterd. Opgeslagen in `/cfilter.json`. Zie
 - `filter age <minuten>|off` (1-10080; groepsberichten ouder dan dit)
 - `filter path list|add|remove <hex>` (max. 8; adverts en groepsverkeer via die repeater)
 - `filter sender add <naam> [secs] [prob]` / `remove` / `list` (max. 8; `Bot*` = prefix)
-- `filter text add <patroon> [secs] [prob]` / `remove` / `list` (max. 8; `^` = begin van het bericht)
+- `filter text add <patroon> [secs] [prob]` / `remove` / `list` (max. 8; `^` = begin van het bericht, `\s` = spatie)
 - `filter stats malformed|age|path|sender|text`
 
 Met repeat aan worden malformed/age/path-berichten ook niet doorgestuurd; sender/text-regels
