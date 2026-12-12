@@ -1106,6 +1106,10 @@ the threshold there. Suggested thresholds:
 > carried over: after upgrading, the threshold starts at the new default `5`.
 > Re-set it if you had tuned it. Builds that already stored the previous default `35`
 > keep it; run `set dc.gate.thresh 5` and `set dc.gate.hyst 2` to move to the new default.
+>
+> **Coming from a build before 19 October 2026, run `set dc.gate.hyst 2`**, also if you only
+> turn `dc.gate` on later. Your stored hysteresis (old default `10`) is carried over, and with the
+> new threshold `5` gated regions would never re-open. New nodes are not affected.
 
 **Examples:**
 - `set dc.gate on` — turn gating on
