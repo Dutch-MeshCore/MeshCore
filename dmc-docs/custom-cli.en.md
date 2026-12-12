@@ -110,6 +110,10 @@ Earlier DMC builds measured a percentage of the duty-cycle budget (default 70). 
 is not carried over by the update; the threshold then starts at 5. Nodes that stored the previous default 35 keep it
 until you run `set dc.gate.thresh 5` and `set dc.gate.hyst 2`.
 
+**Coming from a build before 19 October 2026? Run `set dc.gate.hyst 2`**, also if you only turn
+`dc.gate` on later. Your stored hysteresis (old default 10) is carried over, and with the new
+threshold of 5 gated regions would never re-open. New nodes are not affected.
+
 ## Duty cycle
 
 DMC added `auto` and changed the default from 50% to `auto`.
