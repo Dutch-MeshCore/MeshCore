@@ -15,7 +15,7 @@ static const char FILTER_HELP[] =
     "> filter help [limits|route|channels|content]";
 static const char FILTER_HELP_LIMITS[] =
     "> filter [hops|rate|snr|age|advert|multipart|flow]\n"
-    "> filter stats [hops|rate|snr|age|advert|unscoped|multipart|flow]";
+    "> filter stats [hops|rate|snr|age|advert|unscoped|multipart|flow|sweep|dead]";
 static const char FILTER_HELP_ROUTE[] =
     "> filter [path|loop|hash|key]\n"
     "> filter stats [path|loop|hash|key]";
@@ -62,7 +62,11 @@ static const char FILTER_RULE_ARGS_ERR[] =
 static const char FILTER_CHANNEL_NAME_ERR[] =
     "> Filter: error channel is #name or Public";
 static const char FILTER_FLOW_HELP[] =
-    "> filter flow [ on | off | clear | direct on|off | acl <1-16> | req|conv|group|anon <burst 0-255> <secs 1-3600> ]";
+    "> filter flow [ on | off | clear | direct on|off | acl <1-16> | req|conv|group|anon <burst 0-255> <secs 1-3600> | sweep|dead <n> <mins> | off ]";
+static const char FILTER_SWEEP_ERR[] =
+    "> Filter: syntax error 'filter flow sweep <targets 1-8> <minutes 1-1440> | off'";
+static const char FILTER_DEAD_ERR[] =
+    "> Filter: syntax error 'filter flow dead <requests 1-50> <minutes 1-1440> | off'";
 static const char FILTER_KEY_HELP[] =
     "> filter key [ list [from] | clear | add <hex 8-16 digits> [secs] | remove <hex> ]";
 static const char FILTER_WATCH_NAME_ERR[] =
@@ -94,6 +98,14 @@ static_assert(FilterKeys::TYPE_ADVERT == PAYLOAD_TYPE_ADVERT && FilterKeys::TYPE
               "KeyRules payload type numbers out of step with Packet.h");
 static_assert(FILTER_KEY_PUB_LEN == PUB_KEY_SIZE, "KeyRules public key length out of step with MeshCore");
 
+// FlowGuard.h keeps its own copy of the payload type numbers to stay firmware-free.
+static_assert(FlowGuard::TYPE_REQ == PAYLOAD_TYPE_REQ && FlowGuard::TYPE_RESPONSE == PAYLOAD_TYPE_RESPONSE &&
+              FlowGuard::TYPE_TXT_MSG == PAYLOAD_TYPE_TXT_MSG && FlowGuard::TYPE_ANON_REQ == PAYLOAD_TYPE_ANON_REQ &&
+              FlowGuard::TYPE_PATH == PAYLOAD_TYPE_PATH && FlowGuard::KEY_LEN == PUB_KEY_SIZE,
+              "FlowGuard payload type numbers out of step with Packet.h");
+static_assert(sizeof(FILTER_SWEEP_ERR) <= FILTER_REPLY_SIZE, "filter flow sweep error no longer fits the reply buffer");
+static_assert(sizeof(FILTER_DEAD_ERR) <= FILTER_REPLY_SIZE, "filter flow dead error no longer fits the reply buffer");
+
 // FlowLimiter.h keeps its own copy of the payload type numbers to stay firmware-free.
 static_assert(FlowLimiter::TYPE_REQ == PAYLOAD_TYPE_REQ && FlowLimiter::TYPE_RESPONSE == PAYLOAD_TYPE_RESPONSE &&
               FlowLimiter::TYPE_TXT_MSG == PAYLOAD_TYPE_TXT_MSG && FlowLimiter::TYPE_GRP_TXT == PAYLOAD_TYPE_GRP_TXT &&
@@ -109,9 +121,10 @@ bool Filter::drop(const mesh::Packet* packet) {
     FilterStat::recordAir(_cnt, _radio->getEstAirtimeFor(packet->getRawLength()));
   }
   if (!_prefs.dryrun) {
-    // a key throttle period this packet would have used is given back: it is
-    // not relayed after all
+    // a key throttle period, a sweep target or an unanswered request this
+    // packet would have used is given back: it is not relayed after all
     _keys.undo();
+    _guard.undo();
   }
   return _prefs.dryrun;   // dry-run: counted, but still forwarded
 }
@@ -119,6 +132,7 @@ bool Filter::drop(const mesh::Packet* packet) {
 bool Filter::allowPacketForward(const mesh::Packet* packet) {
   if (!_prefs.filter_enabled) return true;
   _keys.forgetUndo();
+  _guard.forgetUndo();
 
   // Full-key rules, first of all: an explicit verdict on one node, for flood
   // and direct packets alike, ahead of the access-list free pass and before the
@@ -129,12 +143,28 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
     return drop(packet);
   }
 
-  // Per-flow limiter, next: ahead of the access-list free pass below (ACL
-  // flows get a wider bucket here, not a bypass) and ahead of the shared
-  // per-type limit (a noisy flow runs dry before it eats everyone's budget).
-  // Direct-routed packets only when `filter flow direct on`.
+  // A reply B->A proves B is still there: it clears a held dead-target flow,
+  // whether or not anything below drops the reply itself, and for direct
+  // packets too (a reply often comes back over a learned route).
   bool direct = packet->isRouteDirect();
-  if (_prefs.flow.enabled && (!direct || _prefs.flow.direct) && !flowAllow(packet)) {
+  uint8_t r_dst, r_src;
+  if (_prefs.guard.dead_requests != 0 &&
+      FlowGuard::replyOf(packet->getPayloadType(), packet->payload, packet->payload_len, &r_dst, &r_src)) {
+    _guard.deadReply(r_dst, r_src);
+  }
+
+  // Login sweep and dead-target hold, then the per-flow limiter: ahead of the
+  // access-list free pass below (ACL flows are exempt here, or get a wider
+  // bucket, rather than skipping these) and ahead of the shared per-type limit
+  // (a noisy flow runs dry before it eats everyone's budget). Direct-routed
+  // packets only when `filter flow direct on`.
+  bool flow_scope = !direct || _prefs.flow.direct;
+  if (flow_scope && !guardAllow(packet)) {
+    uint8_t src;
+    if (srcHash(packet, &src)) FilterStat::recordSrc(_cnt, src);
+    return drop(packet);
+  }
+  if (_prefs.flow.enabled && flow_scope && !flowAllow(packet)) {
     uint8_t src;
     if (srcHash(packet, &src)) FilterStat::recordSrc(_cnt, src);
     return drop(packet);
@@ -443,6 +473,89 @@ void Filter::handleKeyCommand(FILESYSTEM* fs, const char** parts, int n, char* r
   }
 }
 
+bool Filter::aclHash(uint8_t hash) const {
+  for (int i = 0; i < _acl->getNumClients(); i++) {
+    ClientInfo* client = _acl->getClientByIdx(i);
+    if (client != nullptr && FlowLimiter::aclCounts(client->permissions, client->shared_login) &&
+        client->id.isHashMatch(&hash)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool Filter::aclKey(const uint8_t* pub_key) const {
+  for (int i = 0; i < _acl->getNumClients(); i++) {
+    ClientInfo* client = _acl->getClientByIdx(i);
+    if (client != nullptr && FlowLimiter::aclCounts(client->permissions, client->shared_login) &&
+        memcmp(client->id.pub_key, pub_key, PUB_KEY_SIZE) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool Filter::guardAllow(const mesh::Packet* packet) {
+  const FlowGuardPrefs& g = _prefs.guard;
+  if (g.sweep_targets == 0 && g.dead_requests == 0) return true;
+  uint8_t type = packet->getPayloadType();
+  uint8_t dst, src;
+  if (!FlowGuard::requestOf(type, packet->payload, packet->payload_len, &dst, &src)) return true;
+  uint32_t now = millis();
+
+  // login sweep: the sender's full key; a saved access-list contact is exempt
+  if (type == PAYLOAD_TYPE_ANON_REQ && g.sweep_targets != 0 && !aclKey(&packet->payload[1]) &&
+      !_guard.sweepAllow(&packet->payload[1], dst, g.sweep_targets, g.sweep_mins, now)) {
+    return false;
+  }
+  // dead target: flooded requests only (a direct one is often answered by a
+  // bare ACK, which names nobody); requests to or from an access-list contact
+  // are never held
+  if (g.dead_requests != 0 && packet->isRouteFlood() && !aclHash(dst) &&
+      !(type == PAYLOAD_TYPE_ANON_REQ ? aclKey(&packet->payload[1]) : aclHash(src))) {
+    return _guard.deadAllow(dst, src, g.dead_requests, g.dead_mins, now);
+  }
+  return true;
+}
+
+// `filter flow sweep|dead ...`; false when parts[2] is neither.
+bool Filter::handleGuardCommand(FILESYSTEM* fs, const char** parts, int n, char* reply) {
+  bool sweep = strcmp(parts[2], "sweep") == 0;
+  if (!sweep && strcmp(parts[2], "dead") != 0) return false;
+  FlowGuardPrefs& g = _prefs.guard;
+
+  if (n == 4 && strcmp(parts[3], "off") == 0) {
+    if (sweep) {
+      g.sweep_targets = 0;
+      _guard.clearSweep();
+    } else {
+      g.dead_requests = 0;
+      _guard.clearDead();
+    }
+    save(fs);
+    sprintf(reply, "> Filter: flow %s off", parts[2]);
+    return true;
+  }
+  long count = n == 5 ? cliNumber(parts[3]) : -1;
+  long mins = n == 5 ? cliNumber(parts[4]) : -1;
+  long count_max = sweep ? SWEEP_TARGETS_MAX : DEAD_REQUESTS_MAX;
+  long mins_max = sweep ? SWEEP_MINS_MAX : DEAD_MINS_MAX;
+  if (count < 1 || count > count_max || mins < 1 || mins > mins_max) {
+    strcpy(reply, sweep ? FILTER_SWEEP_ERR : FILTER_DEAD_ERR);
+    return true;
+  }
+  if (sweep) {
+    g.sweep_targets = (uint8_t)count;
+    g.sweep_mins = (uint16_t)mins;
+  } else {
+    g.dead_requests = (uint8_t)count;
+    g.dead_mins = (uint16_t)mins;
+  }
+  save(fs);
+  strcpy(reply, "> Filter: OK");
+  return true;
+}
+
 bool Filter::flowAllow(const mesh::Packet* packet) {
   // the first relay hop of a flood; a direct packet's path is the route ahead
   const uint8_t* hop = nullptr;
@@ -489,6 +602,17 @@ void Filter::formatFlow(char* reply) const {
       b.add(", %s %u/%us", FLOW_CLASS_NAMES[i], (unsigned)r.burst, (unsigned)r.secs);
     }
   }
+  const FlowGuardPrefs& g = _prefs.guard;
+  if (g.sweep_targets == 0) {
+    b.add(", sweep off");
+  } else {
+    b.add(", sweep %u/%um", (unsigned)g.sweep_targets, (unsigned)g.sweep_mins);
+  }
+  if (g.dead_requests == 0) {
+    b.add(", dead off");
+  } else {
+    b.add(", dead %u/%um", (unsigned)g.dead_requests, (unsigned)g.dead_mins);
+  }
   b.markTruncated("..");
 }
 
@@ -516,7 +640,10 @@ void Filter::handleFlowCommand(FILESYSTEM* fs, const char** parts, int n, char* 
     sprintf(reply, "> Filter: flow %s", arg);
   } else if (strcmp(arg, "clear") == 0) {
     _flow.clear();
+    _guard.clear();
     strcpy(reply, "> Filter: flow table cleared");
+  } else if (handleGuardCommand(fs, parts, n, reply)) {
+    // sweep / dead
   } else if (strcmp(arg, "direct") == 0) {
     if (n >= 4 && (strcmp(parts[3], "on") == 0 || strcmp(parts[3], "off") == 0)) {
       f.direct = strcmp(parts[3], "on") == 0;
@@ -743,6 +870,15 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         formatFlowStats(reply);
       } else if (strcmp(parts[2], "key") == 0) {
         formatKeyList(reply, true, n >= 4 ? cliNumber(parts[3], 1) : 1);
+      } else if (strcmp(parts[2], "sweep") == 0) {
+        const FlowGuardPrefs& g = _prefs.guard;
+        snprintf(reply, FILTER_REPLY_SIZE, "sweep %s, keys %d/%d, drops %lu", g.sweep_targets ? "on" : "off",
+                 _guard.sweepTracked(g.sweep_mins, millis()), SWEEP_SLOTS, (unsigned long)_guard.sweepDrops());
+      } else if (strcmp(parts[2], "dead") == 0) {
+        uint32_t now = millis();
+        snprintf(reply, FILTER_REPLY_SIZE, "dead %s, flows %d/%d, held %d, drops %lu, revived %lu",
+                 _prefs.guard.dead_requests ? "on" : "off", _guard.deadTracked(now), DEAD_SLOTS, _guard.deadHeld(now),
+                 (unsigned long)_guard.deadDrops(), (unsigned long)_guard.deadCleared());
       } else {
         strcpy(reply, FILTER_STATS_HELP);
       }
@@ -1603,6 +1739,7 @@ bool Filter::load(FILESYSTEM* fs) {
   _advtime.setSalt(_rng_state ^ ((uint32_t)nextRandom() << 16) ^ nextRandom());
   // and for the flow keys, so nobody can aim one flow's key at another's
   _flow.setSalt(_rng_state ^ ((uint32_t)nextRandom() << 16) ^ nextRandom());
+  _guard.setSalt(_rng_state ^ ((uint32_t)nextRandom() << 8) ^ ((uint32_t)nextRandom() << 24));
 
   if (fs == nullptr || !fs->exists(FILTER_PREFS_FILE)) return true;
 
@@ -1684,6 +1821,9 @@ bool Filter::load(FILESYSTEM* fs) {
   }
   if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, key_rules), sizeof(_prefs.key_rules))) {
     memset(_prefs.key_rules, 0, sizeof(_prefs.key_rules));
+  }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, guard), sizeof(_prefs.guard))) {
+    _prefs.guard = FlowGuardPrefs();
   }
 
   _prefs.filter_enabled = constrain(_prefs.filter_enabled, 0, 1);
@@ -1769,6 +1909,12 @@ bool Filter::load(FILESYSTEM* fs) {
   _flow.configure(_prefs.flow.rules);
   FilterKeys::sanitize(_prefs.key_rules, FILTER_KEY_COUNT);
   _keys.clear();
+  FlowGuardPrefs& g = _prefs.guard;
+  if (g.sweep_targets > SWEEP_TARGETS_MAX) g.sweep_targets = 0;
+  if (g.dead_requests > DEAD_REQUESTS_MAX) g.dead_requests = 0;
+  g.sweep_mins = constrain(g.sweep_mins, 1, SWEEP_MINS_MAX);
+  g.dead_mins = constrain(g.dead_mins, 1, DEAD_MINS_MAX);
+  _guard.clear();
 
   file.close();
   return true;
