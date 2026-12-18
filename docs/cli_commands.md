@@ -278,7 +278,7 @@ Find more information in [packet_filter_reference.md](packet_filter_reference.md
 
 Configuration and statistics are kept apart: `filter <setting>` shows and changes a setting, `filter stats <topic>` reports what that setting dropped.
 
-**STM32 repeaters** (wio-e5, wio-e5-mini, RAK3x72, Tiny Relay, Nucleo WL55JC) leave out `filter flow`, `filter whitelist`, `filter advert time`, `filter hops unscoped`, `filter multipart`, `filter watch`, `filter allow` and `filter path first` for lack of flash; those reply `> Filter: <name> not supported on this board`. See [STM32 repeaters](packet_filter_reference.md#stm32-repeaters-256-kb-flash).
+**STM32 repeaters** (wio-e5, wio-e5-mini, RAK3x72, Tiny Relay, Nucleo WL55JC) leave out `filter flow`, `filter whitelist`, `filter advert time`, `filter hops unscoped`, `filter multipart`, `filter watch`, `filter allow`, `filter path first` and `filter key` for lack of flash; those reply `> Filter: <name> not supported on this board`. See [STM32 repeaters](packet_filter_reference.md#stm32-repeaters-256-kb-flash).
 
 ---
 
@@ -545,6 +545,23 @@ filter whitelist on
 - `first`: Match only the first 1–3 hops of the path (where the packet entered the mesh), or `off` (default) for any hop.
 
 **Note:** Drops flood packets whose path contains a repeater ID starting with the prefix; with `first <n>`, only when one of the first `n` path entries does, so traffic that merely passes through a blocked repeater later on is still relayed. See [packet_filter_reference.md](packet_filter_reference.md#blocked-path-prefixes) for how a prefix is matched against the packet's path hash size (unchanged by `first`, including the 1-byte rule). The sender writes the start of a path and can forge it, so `first` reduces a nuisance rather than guaranteeing where traffic came from. Drops per prefix are reported by `filter stats path`, which adds a line with how many packets `first` let through.
+
+---
+
+### Full-key rules (ADVERT, ANON_REQ)
+**Usage:**
+- `filter key list [from]`
+- `filter key add <hex> [secs]`
+- `filter key remove <hex>`
+- `filter key clear`
+- `filter stats key [from]` — drops per rule
+
+**Parameters:**
+- `hex`: Public key prefix, 8–16 hex digits (4–8 bytes). Up to 16 rules.
+- `secs`: `0`–`65535`. `0` (the default) blocks; otherwise one matching packet is relayed per `secs` seconds.
+- `from`: the rule to start the list at; a reply that cannot hold every rule ends with `more: <n>`.
+
+**Note:** Matches the full public key carried by adverts (the origin) and logins (the ANON_REQ sender). The longest matching prefix decides. Checked before every other filter rule, for flood and direct packets, and also for access-list contacts. Follows `filter on/off` and `filter dryrun`. See [packet_filter_reference.md](packet_filter_reference.md#full-key-rules).
 
 ---
 

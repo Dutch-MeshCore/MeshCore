@@ -14,6 +14,7 @@
 #include "FilterFeatures.h"
 #include "FilterStats.h"
 #include "FlowLimiter.h"
+#include "KeyRules.h"
 #include "Limiter.h"
 #include "MessageAge.h"
 #include "MessageContent.h"
@@ -121,6 +122,7 @@ struct FilterPrefs {
   // this-many hops, 0 = any hop as before.
   PathPrefix path_more[FILTER_PATH_MORE] = {};
   uint8_t path_first = 0;
+  KeyRule key_rules[FILTER_KEY_COUNT] = {};         // full-key rules (KeyRules.h), 192 bytes
 };
 static_assert(PAYLOAD_TYPE_COUNT == 12, "unscoped_hops initialiser lists one entry per payload type");
 
@@ -135,6 +137,9 @@ class Filter {
 #endif
 #ifndef DMC_NO_FILTER_FLOW
   FlowLimiter _flow;
+#endif
+#ifndef DMC_NO_FILTER_KEY
+  KeyRuleState _keys;
 #endif
   uint32_t _sender_last[FILTER_RULE_COUNT];   // throttle state per sender rule (millis, 0 = never)
   uint32_t _text_last[FILTER_RULE_COUNT];     // throttle state per text rule
@@ -173,6 +178,14 @@ class Filter {
   void handleFlowCommand(FILESYSTEM *fs, const char **parts, int n, char *reply);
   void formatFlow(char *reply) const;
   void formatFlowStats(char *reply) const;
+#endif
+#ifndef DMC_NO_FILTER_KEY
+  // Full-key rules: false when a rule blocks or throttles the packet.
+  bool keyAllow(const mesh::Packet *packet);
+  void handleKeyCommand(FILESYSTEM *fs, const char **parts, int n, char *reply);
+  // From the `from`-th rule (1-based) on, as many as fit; ends with "more: <n>"
+  // when rule n and later did not.
+  void formatKeyList(char *reply, bool with_counts, long from = 1) const;
 #endif
 
   // Rebuild the per-type rate limiters from _prefs. Every path that replaces
@@ -226,6 +239,10 @@ public:
 #ifndef DMC_NO_FILTER_WHITELIST
     _budget.start(millis(), _rtc->getCurrentTime());
 #endif
+#ifndef DMC_NO_FILTER_KEY
+    _keys.clear();
+    _keys.resetStats();
+#endif
   }
   void resetStats(void) {
     _cnt.reset();
@@ -235,6 +252,9 @@ public:
 #endif
 #ifndef DMC_NO_FILTER_WHITELIST
     _budget.resetStats();
+#endif
+#ifndef DMC_NO_FILTER_KEY
+    _keys.resetStats();
 #endif
   }
   bool allowPacketForward(const mesh::Packet *packet);

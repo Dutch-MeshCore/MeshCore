@@ -58,6 +58,11 @@ const bool NO_AGE = true;
 #else
 const bool NO_AGE = false;
 #endif
+#ifdef DMC_NO_FILTER_KEY
+const bool NO_KEY = true;
+#else
+const bool NO_KEY = false;
+#endif
 #ifdef DMC_NO_FILTER_PATH_FIRST
 const bool NO_PATH_FIRST = true;
 #else
@@ -167,6 +172,8 @@ TEST_F(LiteTest, CompiledOutCommandsSaySo) {
     { NO_AGE, "filter age 60", "age" },
     { NO_PATH_FIRST, "filter path first", "path first" },
     { NO_PATH_FIRST, "filter path first 1", "path first" },
+    { NO_KEY, "filter key", "key" },
+    { NO_KEY, "filter key add 0123456789ABCDEF", "key" },
   };
   for (const auto& c : cases) {
     if (c.off) {
@@ -180,7 +187,7 @@ TEST_F(LiteTest, CompiledOutCommandsSaySo) {
 TEST_F(LiteTest, CompiledOutStatsTopicsSaySo) {
   struct { bool off; const char* topic; } cases[] = {
     { NO_FLOW, "flow" }, { NO_WHITELIST, "whitelist" }, { NO_MULTIPART, "multipart" }, { NO_UNSCOPED, "unscoped" },
-    { NO_ALLOW, "allow" }, { NO_AGE, "age" },
+    { NO_ALLOW, "allow" }, { NO_KEY, "key" }, { NO_AGE, "age" },
   };
   for (const auto& c : cases) {
     std::string reply = run(std::string("filter stats ") + c.topic);
@@ -208,6 +215,8 @@ TEST_F(LiteTest, HelpListsOnlyWhatIsBuilt) {
   EXPECT_EQ(!NO_ALLOW, inHelp("> filter stats [", "allow"));
   EXPECT_EQ(!NO_AGE, inHelp("> filter [", "age"));
   EXPECT_EQ(!NO_AGE, inHelp("> filter stats [", "age"));
+  EXPECT_EQ(!NO_KEY, inHelp("> filter [", "key"));
+  EXPECT_EQ(!NO_KEY, inHelp("> filter stats [", "key"));
   // the core rules stay on every board
   for (const char* n : { "hops", "rate", "snr", "age", "advert", "channel", "hash", "path", "loop", "sender", "text",
                          "malformed" }) {

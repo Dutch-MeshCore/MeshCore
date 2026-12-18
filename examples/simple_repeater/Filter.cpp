@@ -43,6 +43,11 @@
 #else
   #define FH_WATCH ""
 #endif
+#ifndef DMC_NO_FILTER_KEY
+  #define FH_KEY "|key"
+#else
+  #define FH_KEY ""
+#endif
 #ifndef DMC_NO_FILTER_ALLOW
   #define FH_ALLOW "|allow"
 #else
@@ -55,8 +60,8 @@ static const char FILTER_HELP_LIMITS[] =
     "> filter [hops|rate|snr" FH_AGE "|advert" FH_MULTIPART FH_FLOW "]\n"
     "> filter stats [hops|rate|snr" FH_AGE "|advert" FH_UNSCOPED FH_MULTIPART FH_FLOW "]";
 static const char FILTER_HELP_ROUTE[] =
-    "> filter [path|loop|hash]\n"
-    "> filter stats [path|loop|hash]";
+    "> filter [path|loop|hash" FH_KEY "]\n"
+    "> filter stats [path|loop|hash" FH_KEY "]";
 static const char FILTER_HELP_CHANNELS[] =
     "> filter [channel" FH_WHITELIST FH_WATCH "]\n"
     "> filter stats [channel" FH_WHITELIST "]";
@@ -116,6 +121,8 @@ static const char FILTER_CHANNEL_NAME_ERR[] =
     "> Filter: error channel is #name or Public";
 static const char FILTER_FLOW_HELP[] =
     "> filter flow [ on | off | clear | direct on|off | acl <1-16> | req|conv|group|anon <burst 0-255> <secs 1-3600> ]";
+static const char FILTER_KEY_HELP[] =
+    "> filter key [ list [from] | clear | add <hex 8-16 digits> [secs] | remove <hex> ]";
 static const char FILTER_WATCH_NAME_ERR[] =
     "> Filter: error watch is #name, or <name> <hex key>";
 
@@ -139,6 +146,9 @@ static const char* const FILTER_ABSENT_COMMANDS[] = {
 #endif
 #ifdef DMC_NO_FILTER_PATH_FIRST
   "path first",
+#endif
+#ifdef DMC_NO_FILTER_KEY
+  "key",
 #endif
 #ifdef DMC_NO_FILTER_AGE
   "age",
@@ -169,6 +179,9 @@ static const char* const FILTER_ABSENT_TOPICS[] = {
 #endif
 #ifdef DMC_NO_FILTER_ALLOW
   "allow",
+#endif
+#ifdef DMC_NO_FILTER_KEY
+  "key",
 #endif
   nullptr
 };
@@ -212,6 +225,12 @@ static_assert(sizeof(FILTER_WATCH_HELP) <= FILTER_REPLY_SIZE, "filter watch help
 static_assert(sizeof(FILTER_ALLOW_HELP) <= FILTER_REPLY_SIZE, "filter allow help text no longer fits the reply buffer");
 static_assert(sizeof(FILTER_WHITELIST_HELP) <= FILTER_REPLY_SIZE, "filter whitelist help text no longer fits the reply buffer");
 static_assert(sizeof(FILTER_FLOW_HELP) <= FILTER_REPLY_SIZE, "filter flow help text no longer fits the reply buffer");
+static_assert(sizeof(FILTER_KEY_HELP) <= FILTER_REPLY_SIZE, "filter key help text no longer fits the reply buffer");
+
+// KeyRules.h keeps its own copy of the payload type numbers to stay firmware-free.
+static_assert(FilterKeys::TYPE_ADVERT == PAYLOAD_TYPE_ADVERT && FilterKeys::TYPE_ANON_REQ == PAYLOAD_TYPE_ANON_REQ,
+              "KeyRules payload type numbers out of step with Packet.h");
+static_assert(FILTER_KEY_PUB_LEN == PUB_KEY_SIZE, "KeyRules public key length out of step with MeshCore");
 
 // FlowLimiter.h keeps its own copy of the payload type numbers to stay firmware-free.
 static_assert(FlowLimiter::TYPE_REQ == PAYLOAD_TYPE_REQ && FlowLimiter::TYPE_RESPONSE == PAYLOAD_TYPE_RESPONSE &&
@@ -228,11 +247,21 @@ bool Filter::drop(const mesh::Packet* packet) {
   if (_radio != nullptr) {
     FilterStat::recordAir(_cnt, _radio->getEstAirtimeFor(packet->getRawLength()));
   }
+  if (!_prefs.dryrun) {
+    // a key throttle period this packet would have used is given back: it is
+    // not relayed after all
+#ifndef DMC_NO_FILTER_KEY
+    _keys.undo();
+#endif
+  }
   return _prefs.dryrun;   // dry-run: counted, but still forwarded
 }
 
 bool Filter::allowPacketForward(const mesh::Packet* packet) {
   if (!_prefs.filter_enabled) return true;
+#ifndef DMC_NO_FILTER_KEY
+  _keys.forgetUndo();
+#endif
 
 #ifndef DMC_NO_FILTER_WHITELIST
   // the whitelist limit's daily check, on every packet so it never waits long
@@ -241,7 +270,18 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
   }
 #endif
 
-  // Per-flow limiter, first: ahead of the access-list free pass below (ACL
+#ifndef DMC_NO_FILTER_KEY
+  // Full-key rules, first of all: an explicit verdict on one node, for flood
+  // and direct packets alike, ahead of the access-list free pass and before the
+  // packet can use up any flow or rate budget.
+  if (!keyAllow(packet)) {
+    uint8_t src;
+    if (srcHash(packet, &src)) FilterStat::recordSrc(_cnt, src);
+    return drop(packet);
+  }
+#endif
+
+  // Per-flow limiter, next: ahead of the access-list free pass below (ACL
   // flows get a wider bucket here, not a bypass) and ahead of the shared
   // per-type limit (a noisy flow runs dry before it eats everyone's budget).
   // Direct-routed packets only when `filter flow direct on`.
@@ -513,6 +553,86 @@ bool Filter::channelKeyMatch(const mesh::Packet* packet, const uint8_t* secret) 
                                      packet->payload_len - PATH_HASH_SIZE) > 0;
 }
 
+#ifndef DMC_NO_FILTER_KEY
+bool Filter::keyAllow(const mesh::Packet* packet) {
+  const uint8_t* key = FilterKeys::packetKey(packet->getPayloadType(), packet->payload, packet->payload_len);
+  if (key == nullptr) return true;
+  int slot = FilterKeys::findMatch(_prefs.key_rules, FILTER_KEY_COUNT, key);
+  return slot < 0 || _keys.allow(_prefs.key_rules, slot, millis());
+}
+
+void Filter::formatKeyList(char* reply, bool with_counts, long from) const {
+  // 16 rules of up to 16 hex digits do not fit one reply, so the list is read
+  // in pages: whatever does not fit is announced as "more: <n>", and
+  // `filter key list <n>` goes on from there.
+  const size_t MORE_ROOM = 12;   // ", more: 16" plus the terminator
+  char item[2 * FILTER_KEY_MAX_LEN + 32];
+  char hex[2 * FILTER_KEY_MAX_LEN + 1];
+  size_t len = 0;
+  int rank = 0, listed = 0;
+  reply[0] = '\0';
+  for (int i = 0; i < FILTER_KEY_COUNT; i++) {
+    const KeyRule& r = _prefs.key_rules[i];
+    if (r.len == 0) continue;
+    if (++rank < from) continue;
+    FilterKeys::format(hex, sizeof(hex), r);
+    int n = snprintf(item, sizeof(item), "%s%s ", listed > 0 ? ", " : "", hex);
+    n += r.secs == 0 ? snprintf(item + n, sizeof(item) - n, "block")
+                     : snprintf(item + n, sizeof(item) - n, "%us", (unsigned)r.secs);
+    if (with_counts) snprintf(item + n, sizeof(item) - n, ": %lu", (unsigned long)_keys.drops(i));
+    size_t item_len = strlen(item);
+    if (len + item_len + MORE_ROOM > FILTER_REPLY_SIZE) {
+      snprintf(reply + len, FILTER_REPLY_SIZE - len, "%smore: %d", listed > 0 ? ", " : "", rank);
+      return;
+    }
+    memcpy(reply + len, item, item_len + 1);
+    len += item_len;
+    listed++;
+  }
+  if (listed == 0) strcpy(reply, "None");
+}
+
+// `filter key ...` with at least one argument (n >= 3).
+void Filter::handleKeyCommand(FILESYSTEM* fs, const char** parts, int n, char* reply) {
+  const char* arg = parts[2];
+  char hex[2 * FILTER_KEY_MAX_LEN + 1];
+  KeyRule rule;
+
+  if (strcmp(arg, "list") == 0) {
+    formatKeyList(reply, false, n >= 4 ? cliNumber(parts[3], 1) : 1);
+  } else if (strcmp(arg, "clear") == 0) {
+    memset(_prefs.key_rules, 0, sizeof(_prefs.key_rules));
+    _keys.clear();
+    _keys.resetStats();
+    save(fs);
+    strcpy(reply, "> Filter: key rules cleared");
+  } else if ((strcmp(arg, "add") == 0 || strcmp(arg, "remove") == 0) && n >= 4) {
+    bool add = strcmp(arg, "add") == 0;
+    long secs = add && n >= 5 ? cliNumber(parts[4]) : 0;
+    if (!FilterKeys::parse(parts[3], &rule)) {
+      strcpy(reply, "> Filter: error key prefix is 8-16 hex digits");
+    } else if (secs < 0 || secs > 65535) {
+      strcpy(reply, "> Filter: error <secs> range is 0-65535 (0 = block)");
+    } else {
+      FilterKeys::format(hex, sizeof(hex), rule);
+      rule.secs = (uint16_t)secs;
+      int slot = add ? FilterKeys::add(_prefs.key_rules, FILTER_KEY_COUNT, rule)
+                     : FilterKeys::remove(_prefs.key_rules, FILTER_KEY_COUNT, rule);
+      if (slot < 0) {
+        strcpy(reply, add ? "> Filter: error key list is full" : "Failed");
+      } else {
+        _keys.forget(slot);   // a changed or removed rule starts with a clean slate
+        save(fs);
+        snprintf(reply, FILTER_REPLY_SIZE, "> Filter: key %s %s", hex, add ? "added" : "removed");
+      }
+    }
+  } else {
+    strcpy(reply, FILTER_KEY_HELP);
+  }
+}
+
+#endif
+
 #ifndef DMC_NO_FILTER_FLOW
 bool Filter::flowAllow(const mesh::Packet* packet) {
   // the first relay hop of a flood; a direct packet's path is the route ahead
@@ -756,6 +876,10 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
     } else if (strcmp(parts[1], "flow") == 0) {
       formatFlow(reply);
 #endif
+#ifndef DMC_NO_FILTER_KEY
+    } else if (strcmp(parts[1], "key") == 0) {
+      strcpy(reply, FILTER_KEY_HELP);
+#endif
 #ifndef DMC_NO_FILTER_AGE
     } else if (strcmp(parts[1], "age") == 0) {
       FilterStat::formatStatsAge(reply, FILTER_REPLY_SIZE, _cnt, _prefs.age_mins,
@@ -855,6 +979,10 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
       } else if (strcmp(parts[2], "flow") == 0) {
         formatFlowStats(reply);
 #endif
+#ifndef DMC_NO_FILTER_KEY
+      } else if (strcmp(parts[2], "key") == 0) {
+        formatKeyList(reply, true, n >= 4 ? cliNumber(parts[3], 1) : 1);
+#endif
       } else {
         strcpy(reply, FILTER_STATS_HELP);
       }
@@ -863,6 +991,12 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
     // per-flow limiter
     } else if (strcmp(parts[1], "flow") == 0) {
       handleFlowCommand(fs, parts, n, reply);
+#endif
+
+#ifndef DMC_NO_FILTER_KEY
+    // full-key rules
+    } else if (strcmp(parts[1], "key") == 0) {
+      handleKeyCommand(fs, parts, n, reply);
 #endif
 
     // hops
@@ -1921,6 +2055,9 @@ bool Filter::load(FILESYSTEM* fs) {
   if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, path_first), sizeof(_prefs.path_first))) {
     _prefs.path_first = 0;
   }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, key_rules), sizeof(_prefs.key_rules))) {
+    memset(_prefs.key_rules, 0, sizeof(_prefs.key_rules));
+  }
 
   _prefs.filter_enabled = constrain(_prefs.filter_enabled, 0, 1);
 
@@ -2017,6 +2154,10 @@ bool Filter::load(FILESYSTEM* fs) {
 #ifndef DMC_NO_FILTER_WHITELIST
   if (_prefs.whitelist_limit > BUDGET_LIMIT_MAX) _prefs.whitelist_limit = 0;
   if (_prefs.whitelist_limit_hour > 23) _prefs.whitelist_limit_hour = 0;
+#endif
+#ifndef DMC_NO_FILTER_KEY
+  FilterKeys::sanitize(_prefs.key_rules, FILTER_KEY_COUNT);
+  _keys.clear();
 #endif
 
   file.close();
