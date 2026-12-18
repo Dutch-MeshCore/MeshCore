@@ -334,12 +334,13 @@ TEST_F(ExtrasTest, AFileFromBeforeTheseFieldsLoadsThemAsOff) {
 // ---- help text -----------------------------------------------------------------
 
 TEST_F(ExtrasTest, HelpNamesTheNewCommands) {
-  std::string help = run("filter help");
-  EXPECT_NE(std::string::npos, help.find("allow")) << help;
-  EXPECT_NE(std::string::npos, help.find("snr")) << help;
-  std::string stats = run("filter stats");
-  EXPECT_NE(std::string::npos, stats.find("allow")) << stats;
-  EXPECT_NE(std::string::npos, stats.find("snr")) << stats;
+  // each group lists its commands, then their stats topics on the second line
+  std::string content = run("filter help content");
+  std::string limits = run("filter help limits");
+  EXPECT_NE(std::string::npos, content.find("allow")) << content;
+  EXPECT_NE(std::string::npos, content.find("> filter stats [sender|text|allow")) << content;
+  EXPECT_NE(std::string::npos, limits.find("snr")) << limits;
+  EXPECT_NE(std::string::npos, limits.find("> filter stats [hops|rate|snr")) << limits;
   EXPECT_NE(std::string::npos, run("filter watch").find("<hex key>"));
   EXPECT_NE(std::string::npos, run("filter allow").find("[channel]"));
 }
@@ -358,7 +359,9 @@ TEST_F(ExtrasTest, AdvertWindowKeysOnTheWholePublicKey) {
   EXPECT_TRUE(filter.allowPacketForward(&pa));
   EXPECT_TRUE(filter.allowPacketForward(&pb)) << "only the first four bytes are shared";
   EXPECT_FALSE(filter.allowPacketForward(&pa));
-  EXPECT_EQ("> Advert origins: window 1h, dropped 1, cache 2/2048", run("filter stats advert"));
+  // first line only: the advert time check reports on a second line
+  std::string stats = run("filter stats advert");
+  EXPECT_EQ("> Advert origins: window 1h, dropped 1, cache 2/2048", stats.substr(0, stats.find('\n')));
 }
 
 TEST_F(ExtrasTest, ChangingTheAdvertWindowClearsHistory) {

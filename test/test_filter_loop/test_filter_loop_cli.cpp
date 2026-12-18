@@ -175,8 +175,9 @@ TEST_F(LoopTest, AFileFromBeforeTheSettingLoadsItAsOff) {
 }
 
 TEST_F(LoopTest, HelpNamesIt) {
-  EXPECT_NE(std::string::npos, run("filter help").find("loop"));
-  EXPECT_NE(std::string::npos, run("filter stats").find("loop"));
+  std::string route = run("filter help route");
+  EXPECT_NE(std::string::npos, route.find("> filter [path|loop")) << route;
+  EXPECT_NE(std::string::npos, route.find("> filter stats [path|loop")) << route;
 }
 
 int main(int argc, char** argv) {
