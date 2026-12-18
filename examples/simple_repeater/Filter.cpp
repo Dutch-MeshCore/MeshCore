@@ -6,9 +6,9 @@
 // close to the limit, so guard it at compile time rather than let a future
 // subcommand overflow it silently.
 static const char FILTER_HELP[] =
-    "> filter [help|on|off|reset|dryrun|types|count|stats|hops|rate|channel|hash|malformed|advert|path|sender|text|watch|allow|age|snr]";
+    "> filter [help|on|off|reset|dryrun|types|count|stats|hops|rate|channel|hash|malformed|advert|path|sender|text|watch|allow|age|snr|loop]";
 static const char FILTER_STATS_HELP[] =
-    "> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr ]";
+    "> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr | loop ]";
 static const char FILTER_PATH_HELP[] =
     "> filter path [ list | add | remove ] <hex prefix, 2-8 digits>";
 static const char FILTER_RULE_HELP[] =
@@ -73,6 +73,14 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
   // multi hash bytes
   if (packet->getPathHashSize() < _prefs.minimal_hash_bytes) {
     FilterStat::recordHash(_cnt, packet->getPathHashSize(), type);
+    if (have_src) FilterStat::recordSrc(_cnt, src);
+    return drop(packet);
+  }
+
+  // looped flood: the same 2- or 3-byte repeater hash twice in the path. Ahead
+  // of the rate limiters so a loop never uses up a type's budget.
+  if (_prefs.loop_check && FilterLoop::hasRepeat(packet->path, packet->getPathHashSize(), packet->getPathHashCount())) {
+    FilterStat::recordLoop(_cnt, type);
     if (have_src) FilterStat::recordSrc(_cnt, src);
     return drop(packet);
   }
@@ -312,6 +320,8 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
       sprintf(reply, "> Filter: malformed text scan %s", _prefs.filter_malformed ? "on" : "off");
     } else if (strcmp(parts[1], "dryrun") == 0) {
       sprintf(reply, "> Filter: dry-run %s", _prefs.dryrun ? "on" : "off");
+    } else if (strcmp(parts[1], "loop") == 0) {
+      sprintf(reply, "> Filter: loop check %s", _prefs.loop_check ? "on" : "off");
     } else if (strcmp(parts[1], "advert") == 0) {
       sprintf(reply, "> Filter: advert origin window %uh (cache %d/%d)", (unsigned)_prefs.advert_hours,
               _advert.getCount(), _advert.getCapacity());
@@ -367,6 +377,8 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         listAllow(reply, FILTER_REPLY_SIZE, true);
       } else if (strcmp(parts[2], "snr") == 0) {
         FilterStat::formatStatsSnr(reply, FILTER_REPLY_SIZE, _cnt, _prefs.snr_min);
+      } else if (strcmp(parts[2], "loop") == 0) {
+        FilterStat::formatStatsLoop(reply, FILTER_REPLY_SIZE, _cnt, _prefs.loop_check);
       } else {
         strcpy(reply, FILTER_STATS_HELP);
       }
@@ -493,6 +505,16 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         save(fs);
       } else {
         strcpy(reply, "> Filter: syntax error 'filter dryrun <on | off>'");
+      }
+
+    // loop
+    } else if (strcmp(parts[1], "loop") == 0) {
+      if (strcmp(parts[2], "on") == 0 || strcmp(parts[2], "off") == 0) {
+        _prefs.loop_check = strcmp(parts[2], "on") == 0;
+        sprintf(reply, "> Filter: loop check %s", _prefs.loop_check ? "on" : "off");
+        save(fs);
+      } else {
+        strcpy(reply, "> Filter: syntax error 'filter loop <on | off>'");
       }
 
     // advert
@@ -1054,6 +1076,9 @@ bool Filter::load(FILESYSTEM* fs) {
   if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, snr_min), sizeof(_prefs.snr_min))) {
     _prefs.snr_min = FILTER_SNR_OFF;
   }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, loop_check), sizeof(_prefs.loop_check))) {
+    _prefs.loop_check = false;
+  }
 
   _prefs.filter_enabled = constrain(_prefs.filter_enabled, 0, 1);
 
@@ -1066,6 +1091,7 @@ bool Filter::load(FILESYSTEM* fs) {
   _prefs.minimal_hash_bytes = constrain(_prefs.minimal_hash_bytes, 1, 3);
   _prefs.filter_malformed = constrain(_prefs.filter_malformed, 0, 1);
   _prefs.dryrun = constrain(_prefs.dryrun, 0, 1);
+  _prefs.loop_check = constrain(_prefs.loop_check, 0, 1);
   _prefs.advert_hours = constrain(_prefs.advert_hours, 0, ADVERT_MAX_HOURS);
   _prefs.age_mins = constrain(_prefs.age_mins, 0, FILTER_AGE_MAX_MINS);
   _advert.setWindowHours(_prefs.advert_hours);

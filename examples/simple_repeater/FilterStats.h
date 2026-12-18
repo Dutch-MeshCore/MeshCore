@@ -75,6 +75,9 @@ struct Counters {
   uint32_t allow = 0;                                    // group texts an allow exception kept from the rules
   uint32_t allow_slot[FILTER_ALLOW_COUNT] = {};          // per allow exception
 
+  uint32_t loop = 0;                                     // floods dropped by `filter loop`
+  uint32_t loop_type[PAYLOAD_TYPE_COUNT] = {};           // payload type of looped floods
+
   void reset() { *this = Counters(); }
 };
 
@@ -146,6 +149,11 @@ namespace FilterStat {
 
   inline void recordSnr(Counters& c) {
     bump(c.snr);
+  }
+
+  inline void recordLoop(Counters& c, uint8_t type) {
+    bump(c.loop);
+    if (type < PAYLOAD_TYPE_COUNT) bump(c.loop_type[type]);
   }
 
   inline void recordAllow(Counters& c, int slot) {
@@ -471,6 +479,28 @@ namespace FilterStat {
     char db[12];
     SnrGate::format(db, sizeof(db), min_q);
     b.add("> Min SNR: %sdB, dropped %lu", db, (unsigned long)c.snr);
+    b.markTruncated("..");
+  }
+
+  // `filter stats loop`: the total, then every payload type that looped, most first.
+  inline void formatStatsLoop(char* out, size_t cap, const Counters& c, bool enabled) {
+    Buf b(out, cap);
+
+    if (c.loop == 0) {
+      b.add(enabled ? "> Filter: loop check on, no loops dropped" : "> Filter: loop check off");
+      return;
+    }
+
+    b.add("> Loop check %s: dropped %lu", enabled ? "on" : "off", (unsigned long)c.loop);
+    uint8_t idx[PAYLOAD_TYPE_COUNT];
+    uint32_t val[PAYLOAD_TYPE_COUNT];
+    int n = topIndices(c.loop_type, PAYLOAD_TYPE_COUNT, PAYLOAD_TYPE_COUNT, idx, val);
+    if (n > 0) {
+      b.add("\n  Types: ");
+      for (int i = 0; i < n; i++) {
+        b.add(i == 0 ? "%02u:%lu" : ", %02u:%lu", (unsigned)idx[i], (unsigned long)val[i]);
+      }
+    }
     b.markTruncated("..");
   }
 
