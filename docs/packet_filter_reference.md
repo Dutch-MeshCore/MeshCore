@@ -33,6 +33,33 @@ Configuration and statistics are kept apart. Every `filter <setting>` command
 shows and changes a setting; every `filter stats <topic>` command reports what
 that setting actually dropped. See [Statistics](#statistics).
 
+## STM32 repeaters (256 KB flash)
+
+The STM32 repeaters (wio-e5, wio-e5-mini, RAK3x72, Tiny Relay, Nucleo WL55JC)
+have too little flash for every rule. They are built with `DMC_FILTER_LITE`,
+which leaves these out:
+
+| Left out | Commands | Stats topic |
+| -------- | -------- | ----------- |
+| Per-flow limits | `filter flow ...` | `flow` |
+| Channel whitelist | `filter whitelist ...` | `whitelist` |
+| Advert timestamp check | `filter advert time ...` | the `Advert time` line of `advert` |
+| Un-scoped hop limits | `filter hops unscoped ...` | `unscoped` |
+| Multipart check | `filter multipart ...` | `multipart` |
+| Watch list | `filter watch ...` (the sender/text rules read Public only) | - |
+| Allow exceptions | `filter allow ...` | `allow` |
+| Message age limit | `filter age ...` | `age` |
+
+Everything else stays: hops, rate (with soft cutoff), snr, advert window, path,
+loop, hash, channel block list, sender and text rules, malformed, dry-run and
+the saved-airtime count.
+
+On those boards a left-out command or stats topic replies
+`> Filter: <name> not supported on this board`, and `filter help` and its
+groups do not list it, so a tool that reads the help sees what the board can do.
+Settings of those rules in `/filter_prefs` are kept as they are, and have no
+effect, so a file moved between boards loses nothing.
+
 ---
 
 # Command Overview
@@ -118,6 +145,9 @@ filter help limits
 | `route` | path, loop, hash | path, loop, hash |
 | `channels` | channel, whitelist, watch | channel, whitelist |
 | `content` | sender, text, allow, malformed | sender, text, allow, malformed |
+
+On the STM32 repeaters the groups leave out the rules those boards do not
+build (see [STM32 repeaters](#stm32-repeaters-256-kb-flash)).
 
 An unknown group returns the `filter help` reply. A new rule is added to one
 group, so only that group's reply grows; the first line of `filter help` keeps

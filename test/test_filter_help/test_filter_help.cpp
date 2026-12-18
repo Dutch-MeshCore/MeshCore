@@ -116,7 +116,8 @@ TEST_F(HelpTest, EveryListedStatsTopicExists) {
   EXPECT_EQ(stats_help, run("filter stats nosuchtopic"));
 }
 
-// Every subcommand of the old flat `filter help` line is still in a group.
+// Every subcommand of the old flat `filter help` line is still in a group,
+// unless this build left it out (FilterFeatures.h), when it says so.
 TEST_F(HelpTest, NoCommandLostFromTheOldFlatList) {
   std::set<std::string> all;
   for (const std::string& n : listed(run("filter help"), "> filter [")) all.insert(n);
@@ -126,7 +127,8 @@ TEST_F(HelpTest, NoCommandLostFromTheOldFlatList) {
   for (const char* n : { "help", "on", "off", "reset", "dryrun", "types", "count", "stats", "hops", "rate",
                          "channel", "hash", "malformed", "advert", "path", "sender", "text", "watch", "allow",
                          "age", "snr", "loop", "whitelist", "multipart", "flow" }) {
-    EXPECT_TRUE(all.count(n)) << n;
+    if (all.count(n)) continue;
+    EXPECT_NE(std::string::npos, run(std::string("filter ") + n).find("not supported on this board")) << n;
   }
 }
 
