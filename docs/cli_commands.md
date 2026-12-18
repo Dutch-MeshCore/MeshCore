@@ -535,6 +535,23 @@ filter whitelist on
 
 ---
 
+### Full-key rules (ADVERT, ANON_REQ)
+**Usage:**
+- `filter key list [from]`
+- `filter key add <hex> [secs]`
+- `filter key remove <hex>`
+- `filter key clear`
+- `filter stats key [from]` — drops per rule
+
+**Parameters:**
+- `hex`: Public key prefix, 8–16 hex digits (4–8 bytes). Up to 16 rules.
+- `secs`: `0`–`65535`. `0` (the default) blocks; otherwise one matching packet is relayed per `secs` seconds.
+- `from`: the rule to start the list at; a reply that cannot hold every rule ends with `more: <n>`.
+
+**Note:** Matches the full public key carried by adverts (the origin) and logins (the ANON_REQ sender). The longest matching prefix decides. Checked before every other filter rule, for flood and direct packets, and also for access-list contacts. Follows `filter on/off` and `filter dryrun`. See [packet_filter_reference.md](packet_filter_reference.md#full-key-rules).
+
+---
+
 ### Sender and text rules (GRP_TXT)
 **Usage:**
 - `filter sender list`

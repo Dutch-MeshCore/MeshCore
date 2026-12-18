@@ -10,6 +10,8 @@ The filter can selectively block forwarded packets based on:
 * Per-origin advert window (each node's advert at most once per N hours)
 * Minimum SNR of a received flood
 * Blocked path prefixes (isolate one upstream repeater)
+* Full public key of an advert's origin or a login's sender (block or throttle
+  one node)
 * Minimum path hash size
 * Looped floods (the same repeater twice in the path)
 * Name of a group channel (block list), or a channel whitelist that relays
@@ -25,8 +27,8 @@ time-on-air to a **saved airtime** counter.
 
 The filter is **disabled by default**.
 
-Direct-routed packets bypass the filter, unless `filter flow direct on` puts
-them under the per-flow limits. Priority packets involving known ACL contacts
+Direct-routed packets bypass the filter, except the full-key rules, and the
+per-flow limits when `filter flow direct on` puts them under those. Priority packets involving known ACL contacts
 are also exempt, except from the per-flow limits, where they get a wider bucket.
 
 Configuration and statistics are kept apart. Every `filter <setting>` command
@@ -82,6 +84,9 @@ that setting actually dropped. See [Statistics](#statistics).
 | `filter snr <dB>` / `filter snr off` | Do not relay floods heard below this SNR (-30 to 20 dB; see [Minimum SNR](#minimum-snr)) |
 | `filter path list` | Blocked path prefixes |
 | `filter path add <hex>` / `filter path remove <hex>` | Block or unblock a path prefix |
+| `filter key list [from]` | Full-key rules (a long list in pages) |
+| `filter key add <hex> [secs]` / `filter key remove <hex>` | Block (`secs` 0 or left out) or throttle a node by its public key prefix, 8-16 hex digits (see [Full-Key Rules](#full-key-rules)) |
+| `filter key clear` | Remove every full-key rule |
 | `filter sender list` | Sender rules, in evaluation order |
 | `filter sender add <name> [secs] [prob]` | Block, throttle or dose a sender (see [Sender and text rules](#sender-and-text-rules)) |
 | `filter sender remove <name>` | Remove a sender rule |
@@ -115,7 +120,7 @@ filter help limits
 | Group | Settings | Stats topics |
 | ----- | -------- | ------------ |
 | `limits` | hops (incl. `hops unscoped`), rate, snr, age, advert (incl. `advert time`), multipart, flow | hops, rate, snr, age, advert, unscoped, multipart, flow |
-| `route` | path, loop, hash | path, loop, hash |
+| `route` | path, loop, hash, key | path, loop, hash, key |
 | `channels` | channel, whitelist, watch | channel, whitelist |
 | `content` | sender, text, allow, malformed | sender, text, allow, malformed |
 
@@ -717,6 +722,75 @@ Drops per prefix are reported by `filter stats path`.
 
 ---
 
+# Full-Key Rules
+
+Every other rule in the filter sees a node only by the 1-byte hash in front of
+its packets, a byte it shares with about one node in 256. Two packet types carry
+their origin's **full public key** in the clear:
+
+* **ADVERT**: the advertising node's key;
+* **ANON_REQ** (a login to a repeater, room server or sensor): the sender's key.
+
+A full-key rule matches the start of that key, 4 to 8 bytes (8 to 16 hex
+digits), and either **blocks** every matching packet or **throttles** it to one
+packet per `secs` seconds. Use it for one node that floods adverts or keeps
+trying to log in everywhere, without touching anyone who shares its hash byte.
+
+```text
+filter key add a1b2c3d4
+> Filter: key A1B2C3D4 added
+filter key add 1122334455667788 600
+> Filter: key 1122334455667788 added
+filter key list
+A1B2C3D4 block, 1122334455667788 600s
+```
+
+`secs` is `0` to `65535`; `0` (or leaving it out) blocks. Adding a prefix that
+is already listed changes its `secs`. Up to **16 rules**. When several rules
+match one key, the **longest** prefix decides, so a narrower rule can make an
+exception to a broader one:
+
+```text
+filter key add a1b2c3d4            # block everything starting A1B2C3D4 ...
+filter key add a1b2c3d4e5f6 3600   # ... but let this one node advertise once an hour
+```
+
+A throttle counts per rule, not per key: a 4-byte prefix normally belongs to a
+single node. Only a packet that is really relayed uses up the period: one that
+a later rule drops (the advert window, a rate limit, ...) leaves it for the
+next.
+
+Sixteen long prefixes do not fit one reply, so `filter key list` (and
+`filter stats key`) show as many rules as fit and end with `more: <n>` when
+there are more; `filter key list <n>` goes on from the `n`-th rule:
+
+```text
+filter key list
+A1B2C3D4E5F60708 3600s, 1122334455667788 600s, ..., more: 7
+filter key list 7
+0102030405060708 block, ...
+```
+
+Remove one rule, or all of them:
+
+```text
+filter key remove a1b2c3d4
+> Filter: key A1B2C3D4 removed
+filter key clear
+> Filter: key rules cleared
+```
+
+Full-key rules are checked **first**, before every other rule and the per-flow
+limits, so a blocked packet never uses up a flow or rate budget. Unlike the rest
+of the filter they also apply to **direct-routed** logins, and to packets to or
+from access-list contacts: a rule is an explicit decision about one node. They
+follow `filter on`/`off` and `filter dryrun`, and only decide about packets this
+repeater relays: a blocked node can still log in to this repeater itself.
+
+Drops per rule are reported by `filter stats key`.
+
+---
+
 # Sender and Text Rules
 
 Group texts decrypt to `SenderName: message text`. A sender rule matches the
@@ -1254,6 +1328,7 @@ printing an empty table:
 | `filter stats whitelist` | `> Filter: whitelist off`, when the whitelist is off |
 | `filter stats unscoped` | `> Filter: no unscoped hop limits` |
 | `filter stats multipart` | `> Filter: multipart check off` |
+| `filter stats key` | `None`, when no full-key rule is set |
 
 The counters live in RAM, so this is also what you see after a reboot or a
 `clear stats`.
@@ -1362,6 +1437,18 @@ table size, how many of them are marked machine-made, live flows pushed out by
 a full table, and the drops per class. `direct` counts the drops that were
 direct-routed packets (they are included in the class counts as well). See
 [Per-Flow Limits](#per-flow-limits).
+
+### key
+
+```text
+filter stats key
+> A1B2C3D4 block: 37, 1122334455667788 600s: 4
+```
+
+Each full-key rule and the packets it dropped (for a throttle rule, the ones
+beyond its one per `secs`). Removing or changing a rule resets its count. Like
+`filter key list` it ends with `more: <n>` when not every rule fits;
+`filter stats key <n>` shows the rest. See [Full-Key Rules](#full-key-rules).
 
 ### snr
 

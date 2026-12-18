@@ -12,6 +12,7 @@
 #include "FilterChecks.h"
 #include "FilterStats.h"
 #include "FlowLimiter.h"
+#include "KeyRules.h"
 #include "Limiter.h"
 #include "MessageAge.h"
 #include "MessageContent.h"
@@ -103,6 +104,7 @@ struct FilterPrefs {
   uint8_t advert_time = false;                      // drop replayed / future-stamped adverts
   uint16_t advert_skew_mins = ADVTIME_SKEW_DEFAULT; // how far ahead of our clock an advert may be
   FlowPrefs flow;                                   // per-flow limiter (FlowLimiter.h), 20 bytes
+  KeyRule key_rules[FILTER_KEY_COUNT] = {};         // full-key rules (KeyRules.h), 192 bytes
 };
 static_assert(PAYLOAD_TYPE_COUNT == 12, "unscoped_hops initialiser lists one entry per payload type");
 
@@ -114,6 +116,7 @@ class Filter {
   AdvertLimiter _advert;
   AdvertTime _advtime;
   FlowLimiter _flow;
+  KeyRuleState _keys;
   uint32_t _sender_last[FILTER_RULE_COUNT];   // throttle state per sender rule (millis, 0 = never)
   uint32_t _text_last[FILTER_RULE_COUNT];     // throttle state per text rule
   mesh::Radio *_radio;   // optional: airtime estimate for the saved-airtime stat
@@ -136,6 +139,12 @@ class Filter {
   void handleFlowCommand(FILESYSTEM *fs, const char **parts, int n, char *reply);
   void formatFlow(char *reply) const;
   void formatFlowStats(char *reply) const;
+  // Full-key rules: false when a rule blocks or throttles the packet.
+  bool keyAllow(const mesh::Packet *packet);
+  void handleKeyCommand(FILESYSTEM *fs, const char **parts, int n, char *reply);
+  // From the `from`-th rule (1-based) on, as many as fit; ends with "more: <n>"
+  // when rule n and later did not.
+  void formatKeyList(char *reply, bool with_counts, long from = 1) const;
 
   // Rebuild the per-type rate limiters from _prefs. Every path that replaces
   // the prefs (defaults, reset, load) must end here, or the limiters keep
@@ -179,11 +188,14 @@ public:
     initLimiters();
     _flow.configure(_prefs.flow.rules);
     _flow.clear();
+    _keys.clear();
+    _keys.resetStats();
   }
   void resetStats(void) {
     _cnt.reset();
     _chk.reset();
     _flow.resetStats();
+    _keys.resetStats();
   }
   bool allowPacketForward(const mesh::Packet *packet);
   bool hasPriority(const mesh::Packet *packet);
