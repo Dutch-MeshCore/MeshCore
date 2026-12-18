@@ -77,6 +77,7 @@ struct Counters {
 
   uint32_t loop = 0;                                     // floods dropped by `filter loop`
   uint32_t loop_type[PAYLOAD_TYPE_COUNT] = {};           // payload type of looped floods
+  uint32_t whitelist = 0;                                // group texts on a channel not on the whitelist
 
   void reset() { *this = Counters(); }
 };
@@ -159,6 +160,10 @@ namespace FilterStat {
   inline void recordAllow(Counters& c, int slot) {
     bump(c.allow);
     if (slot >= 0 && slot < FILTER_ALLOW_COUNT) bump(c.allow_slot[slot]);
+  }
+
+  inline void recordWhitelist(Counters& c) {
+    bump(c.whitelist);
   }
 
   inline void recordAir(Counters& c, uint32_t est_ms) {
@@ -501,6 +506,20 @@ namespace FilterStat {
         b.add(i == 0 ? "%02u:%lu" : ", %02u:%lu", (unsigned)idx[i], (unsigned long)val[i]);
       }
     }
+    b.markTruncated("..");
+  }
+
+  // `filter stats whitelist`. An empty list is inactive even when switched on.
+  inline void formatStatsWhitelist(char* out, size_t cap, const Counters& c, bool enabled, int channels) {
+    Buf b(out, cap);
+
+    if (!enabled) {
+      b.add("> Filter: whitelist off");
+      return;
+    }
+
+    b.add("> Whitelist: on, %d channel%s%s, dropped %lu", channels, channels == 1 ? "" : "s",
+          channels == 0 ? " (empty, inactive)" : "", (unsigned long)c.whitelist);
     b.markTruncated("..");
   }
 

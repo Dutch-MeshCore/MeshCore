@@ -6,9 +6,9 @@
 // close to the limit, so guard it at compile time rather than let a future
 // subcommand overflow it silently.
 static const char FILTER_HELP[] =
-    "> filter [help|on|off|reset|dryrun|types|count|stats|hops|rate|channel|hash|malformed|advert|path|sender|text|watch|allow|age|snr|loop]";
+    "> filter [help|on|off|reset|dryrun|types|count|stats|hops|rate|channel|hash|malformed|advert|path|sender|text|watch|allow|age|snr|loop|whitelist]";
 static const char FILTER_STATS_HELP[] =
-    "> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr | loop ]";
+    "> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr | loop | whitelist ]";
 static const char FILTER_PATH_HELP[] =
     "> filter path [ list | add | remove ] <hex prefix, 2-8 digits>";
 static const char FILTER_RULE_HELP[] =
@@ -17,6 +17,10 @@ static const char FILTER_WATCH_HELP[] =
     "> filter watch [ list | add <#name> | add <name> <hex key> | remove <name> ]";
 static const char FILTER_ALLOW_HELP[] =
     "> filter allow [ list | add <sender> [channel] | remove <sender> [channel] ]";
+static const char FILTER_WHITELIST_HELP[] =
+    "> filter whitelist [ on | off | list | add [hash] <#name | Public | hex byte> | remove <name> ]";
+static const char FILTER_WHITELIST_NAME_ERR[] =
+    "> Filter: error whitelist is #name, Public or a hash byte";
 static const char FILTER_PATTERN_ERR[] =
     "> Filter: error bad <pattern> syntax";
 static const char FILTER_RULE_ARGS_ERR[] =
@@ -39,6 +43,7 @@ static_assert(sizeof(FILTER_PATH_HELP) <= FILTER_REPLY_SIZE, "filter path help t
 static_assert(sizeof(FILTER_RULE_HELP) <= FILTER_REPLY_SIZE, "filter rule help text no longer fits the reply buffer");
 static_assert(sizeof(FILTER_WATCH_HELP) <= FILTER_REPLY_SIZE, "filter watch help text no longer fits the reply buffer");
 static_assert(sizeof(FILTER_ALLOW_HELP) <= FILTER_REPLY_SIZE, "filter allow help text no longer fits the reply buffer");
+static_assert(sizeof(FILTER_WHITELIST_HELP) <= FILTER_REPLY_SIZE, "filter whitelist help text no longer fits the reply buffer");
 
 bool Filter::drop(const mesh::Packet* packet) {
   // The airtime this drop saves is what the repeater would have billed for
@@ -122,6 +127,13 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
     if (advert_window) _advert.record(packet->payload);
   }
 
+  // group data: the channel lists only. It is not text, so the content checks
+  // and the late group-text rate limit below do not apply. One too short to
+  // hold a hash and a MAC is left alone, as before.
+  if (type == PAYLOAD_TYPE_GRP_DATA && packet->payload_len > PATH_HASH_SIZE + CIPHER_MAC_SIZE) {
+    if (channelListsDrop(packet, packet->payload[0])) return drop(packet);
+  }
+
   // channels
   if (type == PAYLOAD_TYPE_GRP_TXT) {
     // too short to hold a channel hash plus a MAC, so it cannot be a group text
@@ -133,17 +145,7 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
 
     uint8_t channel_hash = packet->payload[0];
 
-    // blocked; about one channel in 256 shares a hash byte, so an entry drops
-    // only when the MAC also checks out under its key, unless it was added as
-    // hash only. The MAC is computed only on a hash match.
-    for (int i=0; i<FILTER_CHANNEL_COUNT; i++) {
-      FilterChannel &ch = _prefs.filter_channels[i];
-      if (ch.name[0] == '\0') continue;
-      if (channel_hash != ch.channel.hash[0]) continue;
-      if (!_prefs.channel_hash_only[i] && !channelKeyMatch(packet, ch.channel.secret)) continue;
-      FilterStat::recordChannel(_cnt, i);
-      return drop(packet);
-    }
+    if (channelListsDrop(packet, channel_hash)) return drop(packet);
 
     // Content checks need the plaintext: the malformed scan (Public only), and
     // the age limit and sender/text rules (Public plus the watch list).
@@ -220,6 +222,30 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
 
   // allowed
   return true;
+}
+
+// The channel block list, then the whitelist, for a group packet (GRP_TXT or
+// GRP_DATA) long enough to hold a hash byte and a MAC. Records the drop reason;
+// the caller still has to go through drop() for dry-run.
+bool Filter::channelListsDrop(const mesh::Packet* packet, uint8_t channel_hash) {
+  // blocked; about one channel in 256 shares a hash byte, so an entry drops
+  // only when the MAC also checks out under its key, unless it was added as
+  // hash only. The MAC is computed only on a hash match.
+  for (int i=0; i<FILTER_CHANNEL_COUNT; i++) {
+    FilterChannel &ch = _prefs.filter_channels[i];
+    if (ch.name[0] == '\0') continue;
+    if (channel_hash != ch.channel.hash[0]) continue;
+    if (!_prefs.channel_hash_only[i] && !channelKeyMatch(packet, ch.channel.secret)) continue;
+    FilterStat::recordChannel(_cnt, i);
+    return true;
+  }
+
+  // whitelist: after the block list, so a channel on both is dropped as blocked
+  if (whitelistActive() && !onWhitelist(packet, channel_hash)) {
+    FilterStat::recordWhitelist(_cnt);
+    return true;
+  }
+  return false;
 }
 
 // True if the MAC of a group packet checks out under `secret`, i.e. the packet
@@ -333,6 +359,8 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
       strcpy(reply, FILTER_WATCH_HELP);
     } else if (strcmp(parts[1], "allow") == 0) {
       strcpy(reply, FILTER_ALLOW_HELP);
+    } else if (strcmp(parts[1], "whitelist") == 0) {
+      strcpy(reply, FILTER_WHITELIST_HELP);
     } else if (strcmp(parts[1], "snr") == 0) {
       FilterStat::formatStatsSnr(reply, FILTER_REPLY_SIZE, _cnt, _prefs.snr_min);
     } else if (strcmp(parts[1], "age") == 0) {
@@ -379,6 +407,8 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         FilterStat::formatStatsSnr(reply, FILTER_REPLY_SIZE, _cnt, _prefs.snr_min);
       } else if (strcmp(parts[2], "loop") == 0) {
         FilterStat::formatStatsLoop(reply, FILTER_REPLY_SIZE, _cnt, _prefs.loop_check);
+      } else if (strcmp(parts[2], "whitelist") == 0) {
+        FilterStat::formatStatsWhitelist(reply, FILTER_REPLY_SIZE, _cnt, _prefs.whitelist_enabled, whitelistCount());
       } else {
         strcpy(reply, FILTER_STATS_HELP);
       }
@@ -466,6 +496,51 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         }
       } else {
         strcpy(reply, "> Filter: syntax error 'filter channel [list | add [hash] | remove] <#name | Public>'");
+      }
+
+    // whitelist
+    } else if (strcmp(parts[1], "whitelist") == 0) {
+      if (strcmp(parts[2], "on") == 0) {
+        _prefs.whitelist_enabled = true;
+        strcpy(reply, whitelistCount() > 0 ? "> Filter: whitelist on" : "> Filter: whitelist on (empty, no effect)");
+        save(fs);
+      } else if (strcmp(parts[2], "off") == 0) {
+        _prefs.whitelist_enabled = false;
+        strcpy(reply, "> Filter: whitelist off");
+        save(fs);
+      } else if (strcmp(parts[2], "list") == 0) {
+        listWhitelist(reply, FILTER_REPLY_SIZE);
+      } else if (strcmp(parts[2], "add") == 0 && n >= 4) {
+        bool hash_only = n >= 5 && strcmp(parts[3], "hash") == 0;
+        const char* name = hash_only ? parts[4] : parts[3];
+        uint8_t byte = 0;
+        if (!validChannelName(name) && !parseHashByte(name, &byte)) {
+          strcpy(reply, FILTER_WHITELIST_NAME_ERR);   // also catches "add hash" without a name
+        } else if (addWhitelist(name, hash_only)) {
+          char shown[4];
+          if (!validChannelName(name)) snprintf(shown, sizeof(shown), "%02X", (unsigned)byte);
+          snprintf(reply, FILTER_REPLY_SIZE, "> Filter: whitelist %s added%s", validChannelName(name) ? name : shown,
+                   hash_only || !validChannelName(name) ? " (hash only)" : "");
+          save(fs);
+        } else {
+          strcpy(reply, "Failed");
+        }
+      } else if (strcmp(parts[2], "remove") == 0 && n >= 4) {
+        uint8_t byte = 0;
+        char shown[4];
+        const char* name = parts[3];
+        if (!validChannelName(name) && parseHashByte(name, &byte)) {
+          snprintf(shown, sizeof(shown), "%02X", (unsigned)byte);
+          name = shown;
+        }
+        if (removeWhitelist(name)) {
+          snprintf(reply, FILTER_REPLY_SIZE, "> Filter: whitelist %s removed", name);
+          save(fs);
+        } else {
+          strcpy(reply, "Failed");
+        }
+      } else {
+        strcpy(reply, FILTER_WHITELIST_HELP);
       }
 
     // hash
@@ -981,22 +1056,25 @@ bool Filter::getChannelHash(const char* name, mesh::GroupChannel* gc) {
   return true;
 }
 
-void Filter::listChannelNames(char *out_buf, size_t out_size, bool with_counts) {
+// "Public (11),#name (AB hash)", shared by the block list and the whitelist.
+// `counts` nullptr: no per-entry counts.
+static void listChannels(char *out_buf, size_t out_size, const FilterChannel *channels,
+                         const uint8_t *hash_only, int count, const uint32_t *counts) {
     if (out_buf == nullptr || out_size == 0) return;
 
     FilterStat::Buf b(out_buf, out_size);
     char channel_hex[4];
     int listed = 0;
 
-    for (int i=0; i<FILTER_CHANNEL_COUNT; i++) {
-        const char *name = _prefs.filter_channels[i].name;
+    for (int i=0; i<count; i++) {
+        const char *name = channels[i].name;
         if (name[0] == '\0') continue;
 
-        mesh::Utils::toHex(channel_hex, _prefs.filter_channels[i].channel.hash, 1);
-        const char *mode = _prefs.channel_hash_only[i] ? " hash" : "";
-        if (with_counts) {
+        mesh::Utils::toHex(channel_hex, channels[i].channel.hash, 1);
+        const char *mode = hash_only[i] ? " hash" : "";
+        if (counts != nullptr) {
           b.add(listed > 0 ? ", %s (%s%s): %lu" : "%s (%s%s): %lu",
-                name, channel_hex, mode, (unsigned long)_cnt.channel_slot[i]);
+                name, channel_hex, mode, (unsigned long)counts[i]);
         } else {
           b.add(listed > 0 ? ",%s (%s%s)" : "%s (%s%s)", name, channel_hex, mode);
         }
@@ -1009,6 +1087,117 @@ void Filter::listChannelNames(char *out_buf, size_t out_size, bool with_counts) 
       return;
     }
     b.markTruncated("..");
+}
+
+void Filter::listChannelNames(char *out_buf, size_t out_size, bool with_counts) {
+  listChannels(out_buf, out_size, _prefs.filter_channels, _prefs.channel_hash_only, FILTER_CHANNEL_COUNT,
+               with_counts ? _cnt.channel_slot : nullptr);
+}
+
+// ---- channel whitelist ---------------------------------------------------------
+
+// Two hex digits, either case, with or without a 0x prefix: a channel listed
+// by its hash byte alone.
+bool Filter::parseHashByte(const char* text, uint8_t* hash) {
+  if (text == nullptr) return false;
+  if (text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) text += 2;
+  if (strlen(text) != 2) return false;
+  uint8_t v = 0;
+  for (int i = 0; i < 2; i++) {
+    char c = text[i];
+    uint8_t d;
+    if (c >= '0' && c <= '9') d = c - '0';
+    else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+    else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+    else return false;
+    v = (uint8_t)((v << 4) | d);
+  }
+  *hash = v;
+  return true;
+}
+
+// Sets up a whitelist slot from its name: the key of a #name or Public, or just
+// the hash byte of a bare hex entry (which can only match on the byte). False
+// for a name that is neither.
+static bool whitelistEntry(const char* name, FilterChannel* ch, uint8_t* hash_only) {
+  uint8_t byte;
+  if (Filter::validChannelName(name)) {
+    Filter::getChannelHash(name, &ch->channel);
+    return true;
+  }
+  if (!Filter::parseHashByte(name, &byte)) return false;
+  memset(ch->channel.secret, 0, sizeof(ch->channel.secret));
+  memset(ch->channel.hash, 0, sizeof(ch->channel.hash));
+  ch->channel.hash[0] = byte;
+  snprintf(ch->name, sizeof(ch->name), "%02X", (unsigned)byte);   // canonical, so remove finds it
+  *hash_only = 1;
+  return true;
+}
+
+// Adding an entry that is already listed switches its match mode, as with the
+// block list. A name that does not fit the slot is refused (load() derives the
+// key from the stored name).
+bool Filter::addWhitelist(const char* name, bool hash_only) {
+  if (name == nullptr || strlen(name) >= sizeof(FilterChannel::name)) return false;
+
+  FilterChannel entry;
+  uint8_t mode = hash_only ? 1 : 0;
+  strncpy(entry.name, name, sizeof(entry.name) - 1);
+  if (!whitelistEntry(name, &entry, &mode)) return false;
+
+  int free_slot = -1;
+  for (int i = 0; i < FILTER_WHITELIST_COUNT; i++) {
+    FilterChannel& ch = _prefs.whitelist_channels[i];
+    if (ch.name[0] == '\0') {
+      if (free_slot < 0) free_slot = i;
+    } else if (strcmp(ch.name, entry.name) == 0) {
+      _prefs.whitelist_hash_only[i] = mode;
+      return true;
+    }
+  }
+  if (free_slot < 0) return false;
+
+  _prefs.whitelist_channels[free_slot] = entry;
+  _prefs.whitelist_hash_only[free_slot] = mode;
+  return true;
+}
+
+bool Filter::removeWhitelist(const char* name) {
+  if (name == nullptr || name[0] == '\0') return false;
+  for (int i = 0; i < FILTER_WHITELIST_COUNT; i++) {
+    FilterChannel& ch = _prefs.whitelist_channels[i];
+    if (strcmp(ch.name, name) == 0) {
+      ch = FilterChannel();
+      _prefs.whitelist_hash_only[i] = 0;
+      return true;
+    }
+  }
+  return false;
+}
+
+void Filter::listWhitelist(char* out_buf, size_t out_size) {
+  listChannels(out_buf, out_size, _prefs.whitelist_channels, _prefs.whitelist_hash_only, FILTER_WHITELIST_COUNT,
+               nullptr);
+}
+
+int Filter::whitelistCount(void) const {
+  int n = 0;
+  for (int i = 0; i < FILTER_WHITELIST_COUNT; i++) {
+    if (_prefs.whitelist_channels[i].name[0] != '\0') n++;
+  }
+  return n;
+}
+
+// Same matching as the block list: the hash byte, then the MAC under the
+// entry's key unless it matches on the byte alone. The MAC is computed only on
+// a hash match, and every entry with the byte is tried.
+bool Filter::onWhitelist(const mesh::Packet* packet, uint8_t channel_hash) const {
+  for (int i = 0; i < FILTER_WHITELIST_COUNT; i++) {
+    const FilterChannel& ch = _prefs.whitelist_channels[i];
+    if (ch.name[0] == '\0' || ch.channel.hash[0] != channel_hash) continue;
+    if (_prefs.whitelist_hash_only[i] || channelKeyMatch(packet, ch.channel.secret)) return true;
+  }
+  return false;
 }
 
 bool Filter::validMessageContent(const uint8_t* data, uint8_t len, uint8_t* reason) {
@@ -1079,6 +1268,15 @@ bool Filter::load(FILESYSTEM* fs) {
   if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, loop_check), sizeof(_prefs.loop_check))) {
     _prefs.loop_check = false;
   }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, whitelist_enabled), sizeof(_prefs.whitelist_enabled))) {
+    _prefs.whitelist_enabled = false;
+  }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, whitelist_channels), sizeof(_prefs.whitelist_channels))) {
+    for (int i = 0; i < FILTER_WHITELIST_COUNT; i++) _prefs.whitelist_channels[i] = FilterChannel();
+  }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, whitelist_hash_only), sizeof(_prefs.whitelist_hash_only))) {
+    memset(_prefs.whitelist_hash_only, 0, sizeof(_prefs.whitelist_hash_only));
+  }
 
   _prefs.filter_enabled = constrain(_prefs.filter_enabled, 0, 1);
 
@@ -1134,6 +1332,18 @@ bool Filter::load(FILESYSTEM* fs) {
     r.any = constrain(r.any, 0, 1);
   }
   if (_prefs.snr_min != FILTER_SNR_OFF) _prefs.snr_min = constrain(_prefs.snr_min, FILTER_SNR_MIN, FILTER_SNR_MAX);
+  _prefs.whitelist_enabled = constrain(_prefs.whitelist_enabled, 0, 1);
+  for (int i = 0; i < FILTER_WHITELIST_COUNT; i++) {
+    FilterChannel& ch = _prefs.whitelist_channels[i];
+    uint8_t& mode = _prefs.whitelist_hash_only[i];
+    ch.name[sizeof(ch.name) - 1] = '\0';
+    mode = constrain(mode, 0, 1);
+    // never trust a stored key or hash: both follow from the name
+    if (ch.name[0] == '\0' || !whitelistEntry(ch.name, &ch, &mode)) {
+      ch = FilterChannel();
+      mode = 0;
+    }
+  }
 
   file.close();
   return true;
