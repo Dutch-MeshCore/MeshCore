@@ -6,6 +6,7 @@ The filter can selectively block forwarded packets based on:
 
 * Hop count
 * Per-packet-type rate limits
+* Per-flow rate limits (one token bucket per conversation, ahead of the per-type limits)
 * Per-origin advert window (each node's advert at most once per N hours)
 * Minimum SNR of a received flood
 * Blocked path prefixes (isolate one upstream repeater)
@@ -24,7 +25,9 @@ time-on-air to a **saved airtime** counter.
 
 The filter is **disabled by default**.
 
-Direct-routed packets bypass the filter. Priority packets involving known ACL contacts are also exempt.
+Direct-routed packets bypass the filter, unless `filter flow direct on` puts
+them under the per-flow limits. Priority packets involving known ACL contacts
+are also exempt, except from the per-flow limits, where they get a wider bucket.
 
 Configuration and statistics are kept apart. Every `filter <setting>` command
 shows and changes a setting; every `filter stats <topic>` command reports what
@@ -37,7 +40,8 @@ that setting actually dropped. See [Statistics](#statistics).
 | Command | Purpose |
 | ------- | ------- |
 | `filter` | Status and the drop totals per reason |
-| `filter help` | List every subcommand |
+| `filter help` | Core commands and the help groups |
+| `filter help <group>` | One group's settings and stats topics (see [Help groups](#help-groups)) |
 | `filter on` / `filter off` | Enable or disable filtering |
 | `filter reset` | Restore all settings to their defaults |
 | `filter dryrun` | Current dry-run state |
@@ -46,6 +50,9 @@ that setting actually dropped. See [Statistics](#statistics).
 | `filter count` | Hop and rate drops per packet type |
 | `filter hops` | Current hop limits |
 | `filter hops <type> <max_hops>` | Set a hop limit |
+| `filter hops unscoped` | Extra hop limits for un-scoped floods |
+| `filter hops unscoped <type> <max_hops>` / `... <type> off` | Set or clear one (see [Un-scoped hop limits](#un-scoped-hop-limits)) |
+| `filter multipart` / `filter multipart on` / `filter multipart off` | MULTIPART must also meet its carried type's hop limits (see [Multipart check](#multipart-check)) |
 | `filter rate` | Current rate limits (incl. soft cutoff) |
 | `filter rate <type> <limit> <secs> [soft]` | Set a rate limit (optional soft cutoff) |
 | `filter channel list` | Blocked channels |
@@ -62,7 +69,15 @@ that setting actually dropped. See [Statistics](#statistics).
 | `filter malformed on` / `filter malformed off` | Enable or disable the malformed scan |
 | `filter advert` | Current per-origin advert window and cache fill |
 | `filter advert <hours>` | Set the window (0-720 h; 0 = off) |
-| `filter advert clear` | Forget every remembered advert origin |
+| `filter advert clear` | Forget every remembered advert origin (window and advert time) |
+| `filter advert time` | Current advert timestamp check, skew and cache fill |
+| `filter advert time on` / `... off` / `... <minutes>` | Drop replayed or future-stamped adverts (see [Advert timestamp check](#advert-timestamp-check)) |
+| `filter flow` | Current per-flow limits |
+| `filter flow on` / `filter flow off` | Enable or disable the per-flow limits (see [Per-Flow Limits](#per-flow-limits)) |
+| `filter flow <req\|conv\|group\|anon> <burst> <secs>` | Set one flow class's bucket (burst 0-255, 0 = class off; 1-3600 s) |
+| `filter flow direct on` / `filter flow direct off` | Also limit direct-routed packets |
+| `filter flow acl <1-16>` | Multiplier for flows to or from access-list contacts |
+| `filter flow clear` | Forget every tracked flow |
 | `filter snr` | Current minimum SNR and its drops |
 | `filter snr <dB>` / `filter snr off` | Do not relay floods heard below this SNR (-30 to 20 dB; see [Minimum SNR](#minimum-snr)) |
 | `filter path list` | Blocked path prefixes |
@@ -80,12 +95,33 @@ that setting actually dropped. See [Statistics](#statistics).
 | `filter age <minutes>` / `filter age off` | Drop group texts stamped more than this far in the past or future (1-10080 min; see [Message age limit](#message-age-limit)) |
 | `filter stats <topic>` | Drops for one topic, in detail |
 
-The same list is available on the device:
+## Help groups
+
+A remote CLI reply holds at most 160 bytes, too little for every subcommand
+on one line. `filter help` therefore lists the core commands and the help
+groups, and `filter help <group>` lists one group: its settings on the first
+line, their `filter stats` topics on the second.
 
 ```text
 filter help
-> filter [help|on|off|reset|dryrun|types|count|stats|hops|rate|channel|hash|malformed|advert|path|sender|text|watch|allow|age|snr|loop|whitelist]
+> filter [help|on|off|reset|dryrun|types|count|stats]
+> filter help [limits|route|channels|content]
+
+filter help limits
+> filter [hops|rate|snr|age|advert|multipart|flow]
+> filter stats [hops|rate|snr|age|advert|unscoped|multipart|flow]
 ```
+
+| Group | Settings | Stats topics |
+| ----- | -------- | ------------ |
+| `limits` | hops (incl. `hops unscoped`), rate, snr, age, advert (incl. `advert time`), multipart, flow | hops, rate, snr, age, advert, unscoped, multipart, flow |
+| `route` | path, loop, hash | path, loop, hash |
+| `channels` | channel, whitelist, watch | channel, whitelist |
+| `content` | sender, text, allow, malformed | sender, text, allow, malformed |
+
+An unknown group returns the `filter help` reply. A new rule is added to one
+group, so only that group's reply grows; the first line of `filter help` keeps
+its `> filter [help|...` shape.
 
 Commands that change a setting reply `> Filter: OK` unless noted otherwise.
 
@@ -238,6 +274,70 @@ Default limits:
 | TRACE       | 8        |
 | MULTIPART   | 8        |
 | CONTROL     | 8        |
+
+## Un-scoped hop limits
+
+A second, usually lower, hop limit per packet type that applies to
+**un-scoped floods** only: a plain `FLOOD`, or a `TRANSPORT_FLOOD` with
+transport code 0 (which region matching treats the same way). Scoped floods
+and direct packets keep only the normal `filter hops` limit. The use case is
+keeping un-scoped logins and requests local while scoped ones may travel
+further:
+
+```text
+filter hops unscoped 07 1
+> Filter: OK
+filter hops unscoped 00 2
+> Filter: OK
+filter hops unscoped
+> Unscoped max hops: 00:2,07:1
+```
+
+`max_hops` is `0` to `64` and counts like `filter hops`: an un-scoped flood
+that already carries `max_hops` hops is not relayed, and `0` stops un-scoped
+floods of the type entirely, also from direct neighbours. `off` clears the
+limit again. A packet must pass both limits, so an un-scoped limit above the
+normal one has no effect.
+
+```text
+filter stats unscoped
+[TYPE: DROPS(MAX)]
+00: 14(2)
+07: 233(1)
+```
+
+Lists every type that has a limit or dropped something; a cleared limit shows
+`(off)` until the counters are reset.
+
+Default: off for every type.
+
+## Multipart check
+
+A MULTIPART packet carries a fragment of another payload type, named in the
+low four bits of its first payload byte. Without this check only MULTIPART's
+own limits apply, so wrapping a type in MULTIPART would get it past that
+type's hop limits. With it on, a MULTIPART packet must also pass the
+`filter hops` and `filter hops unscoped` limits of the type it carries:
+
+```text
+filter multipart on
+> Filter: multipart check on
+filter stats multipart
+> Multipart on, dropped 3 [ 00: 2, 07: 1 ]
+```
+
+The drops are listed per carried type. Only the hop limits of the carried type
+are applied: its rate budget is left to the packets of that type itself, and
+MULTIPART's own hop and rate limits still apply as before. A MULTIPART that
+names an unknown type or MULTIPART itself is judged on MULTIPART's limits
+alone.
+
+Note: the current MeshCore routing code does not relay MULTIPART floods at
+all (multipart ACKs travel direct, and direct packets are never filtered), so
+today this check has nothing to drop. It is there so the gap stays closed if
+multipart floods are ever relayed.
+
+Default: off.
 
 ---
 
@@ -398,6 +498,136 @@ Default:
 ```text
 0 (off)
 ```
+
+## Advert timestamp check
+
+Every advert carries its origin's clock time, and a node stamps each new
+advert later than the one before. With the timestamp check on, a relayed
+advert is dropped when:
+
+* **replay**: its timestamp is not newer than the last advert relayed from the
+  same origin, i.e. an old (validly signed) advert played back; or
+* **future**: it is stamped more than `skew` minutes ahead of this repeater's
+  clock. This half only works once the repeater's clock is set (after
+  2026-01-01); before that nothing is judged to be in the future.
+
+An origin whose own clock looks unset (stamped before 2026-01-01) is never
+treated as a replay: such a node starts from the same boot date after every
+restart.
+
+```text
+filter advert time on
+> Filter: advert time on
+filter advert time 30
+> Filter: OK
+filter advert time
+> Filter: advert time on, skew 30m (cache 87/256)
+```
+
+`skew` is `1` to `10080` minutes (one week); the default is `60`.
+
+The Bloom-style advert window cannot hold a value per origin, so the last
+relayed timestamps live in a table of their own: 256 origins in 2 KB of RAM,
+keyed on a salted hash of the full public key. When it is full, the origin
+with the oldest timestamp is forgotten; a forgotten origin is simply not
+checked for replays until it is relayed again. Only adverts that are really
+relayed are remembered, so an advert some other check dropped never blocks
+the next one. A timestamp remembered while this repeater's clock was still
+unset is ignored once the clock is set, if it lies further ahead than `skew`.
+`filter advert clear` forgets these too, and so does a reboot.
+
+The check runs before the per-origin window and the advert rate limit, so a
+replay never starts a window or uses up the advert budget. Drops show on the
+second line of `filter stats advert`.
+
+Default: off.
+
+---
+
+# Per-Flow Limits
+
+The per-type rate limits are shared by everyone: one pair of nodes polling
+each other eats the whole REQ budget, and every other node's requests are
+dropped with theirs. The per-flow limits give **each conversation its own token
+bucket**, checked before the shared per-type limit, so the noisy flow runs dry
+while everyone else keeps their share.
+
+A flow is one of four classes, keyed on what is readable in the clear:
+
+| Class | Packet types | Keyed on |
+| ----- | ------------ | -------- |
+| `req` | REQ, RESPONSE | destination hash + source hash |
+| `conv` | TXT_MSG, PATH | destination hash + source hash |
+| `group` | GRP_TXT | channel hash + first relay hop (the sender is encrypted, so the repeater it entered the mesh by stands in for it) |
+| `anon` | ANON_REQ (logins) | destination hash + sender public key prefix |
+
+Each class has a **burst** (how many packets a flow may send back to back) and
+a **period** (seconds for an empty bucket to refill completely). A request and
+its response travel in opposite directions, so they are two flows.
+
+```text
+filter flow on
+filter flow
+> Filter: flow on, direct off, acl x4, req 3/60s, conv 6/20s, group 10/12s, anon 4/150s
+```
+
+Defaults: off; `req 3/60s`, `conv 6/20s`, `group 10/12s`, `anon 4/150s`; direct
+off; ACL multiplier 4. `req 3/60s` lets one node ask another three things in a
+row, then one more every 20 s.
+
+Change one class, or turn it off with a burst of 0:
+
+```text
+filter flow req 5 60
+filter flow group 0 12
+```
+
+## Direct-routed packets
+
+The filter never touches direct-routed packets, so a node polling another over
+a learned route is invisible to it. `filter flow direct on` puts direct-routed
+packets under the per-flow limits (and only those): a direct packet and a flood
+of the same flow share one bucket.
+
+```text
+filter flow direct on
+```
+
+## Access-list contacts
+
+Packets to or from a contact on the repeater's access list skip the rest of
+the filter, but not the per-flow limits: their flows get a bucket and refill
+rate multiplied by `filter flow acl` (1-16, default 4). Only a saved access-list
+entry with a role above guest counts; a guest or shared-password login does
+not. `req` and `conv` packets carry only 1-byte hashes, so another node sharing
+a contact's hash byte gets the same multiplier; `anon` is matched on the full
+key, and `group` has no identity to match.
+
+```text
+filter flow acl 8
+```
+
+## Machine-made timing
+
+A flow whose packets keep arriving at a steady cadence (four intervals in a row
+of at least 5 s, each within 500 ms or 1/16 of the one before, whichever is
+more) is marked machine-made and refills at **half the rate**. One irregular
+interval takes two steps off the count, so a poller that misses one beat stays
+marked, while a person who happened to type at an even pace drops out again.
+`filter stats flow` shows how many tracked flows are marked.
+
+## Table
+
+The repeater tracks up to 32 flows in a fixed 512-byte table (16 bytes a flow,
+the same on every platform). A new flow takes an empty slot, else one whose
+bucket has refilled completely (forgetting it changes nothing), else the least
+recently seen flow, which then starts again with a full bucket when it returns.
+`filter stats flow` counts those evictions; a steadily rising count means more
+live flows than the table holds. The table lives in RAM; `filter flow clear`
+and `filter flow off` empty it.
+
+Per-flow drops follow `filter dryrun`, count toward the saved airtime, and are
+reported by `filter stats flow`.
 
 ---
 
@@ -994,10 +1224,13 @@ detail that would not fit on the summary line.
 
 ```text
 filter stats
-> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr | loop | whitelist ]
+> filter stats [top|air|<topic>]
+> topics: filter help [limits|route|channels|content]
 ```
 
-An unknown topic returns that same list.
+`top` and `air` belong to no group; every other topic is listed by
+`filter help <group>` (see [Help groups](#help-groups)). An unknown topic
+returns that same reply.
 
 Until something has actually been dropped, each topic says so rather than
 printing an empty table:
@@ -1010,7 +1243,7 @@ printing an empty table:
 | `filter stats malformed` | `> Filter: no malformed drops recorded` |
 | `filter stats top` | `> Filter: no source drops recorded` |
 | `filter stats channel` | `None`, when no channels are blocked |
-| `filter stats advert` | `> Filter: advert origin limit off`, when the window is 0 |
+| `filter stats advert` | `> Filter: advert origin limit off`, when the window is 0 (the advert time line follows) |
 | `filter stats path` | `None`, when no prefixes are blocked |
 | `filter stats air` | `> Filter: no airtime saved yet` |
 | `filter stats sender` / `filter stats text` | `None`, when no rule is set |
@@ -1019,6 +1252,8 @@ printing an empty table:
 | `filter stats snr` | `> Filter: min SNR off`, when no minimum is set |
 | `filter stats loop` | `> Filter: loop check off`, or `> Filter: loop check on, no loops dropped` |
 | `filter stats whitelist` | `> Filter: whitelist off`, when the whitelist is off |
+| `filter stats unscoped` | `> Filter: no unscoped hop limits` |
+| `filter stats multipart` | `> Filter: multipart check off` |
 
 The counters live in RAM, so this is also what you see after a reboot or a
 `clear stats`.
@@ -1105,11 +1340,28 @@ totals.
 ```text
 filter stats advert
 > Advert origins: window 48h, dropped 132, cache 87/2048
+> Advert time: on, skew 60m, replay 12, future 3
 ```
 
 The window in force, the adverts dropped because their origin had already
 passed inside it, and how many origins the cache remembers against the number
 it is sized for (more still work; see [Per-Origin Advert Window](#per-origin-advert-window)).
+The second line is the [advert timestamp check](#advert-timestamp-check): its
+state and skew, and the adverts it dropped as replays and as stamped too far
+ahead.
+
+### flow
+
+```text
+filter stats flow
+> flow on, tracked 12/32, machine 1, evicted 0, drops req: 41, conv: 3, group: 0, anon: 6, direct: 9
+```
+
+Flows currently holding information (bucket not yet full again) against the
+table size, how many of them are marked machine-made, live flows pushed out by
+a full table, and the drops per class. `direct` counts the drops that were
+direct-routed packets (they are included in the class counts as well). See
+[Per-Flow Limits](#per-flow-limits).
 
 ### snr
 
@@ -1383,9 +1635,11 @@ The following settings persist across reboots:
 * Minimum SNR
 * Message age limit
 * Loop check
+* Per-flow limits (on/off, class buckets, direct, ACL multiplier)
 
 Files written by older firmware are shorter; the settings they do not contain
-load at their defaults. The advert origin cache is not persisted.
+load at their defaults. The advert origin cache and the flow table are not
+persisted.
 
 ---
 
@@ -1483,10 +1737,10 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 * Filtering is disabled by default. You have to enable it.
 * In dry-run every drop is counted but nothing is dropped; the status line ends in `(dry-run)`.
 * Only forwarded packets are filtered.
-* Direct-routed packets always bypass the filter.
+* Direct-routed packets bypass the filter, except the per-flow limits with `filter flow direct on`.
 * Channel blocking only affects `GRP_TXT` packets.
 * Malformed message validation only applies to `GRP_TXT` packets.
-* Rate limits are applied per packet type, not per sender. The advert window is the exception: it is per origin.
+* Rate limits are applied per packet type, not per sender. The advert window (per origin) and the per-flow limits (per conversation) are the exceptions.
 * Path prefixes are matched against one path entry at a time; a prefix longer than a 2- or 3-byte hash matches an entry equal to its first bytes, and is never cut down to a 1-byte entry.
 * Sender and text rules read only Public and watched channels (`#name` or private), only plain group texts, and match names as text, not verified identities.
 * The minimum SNR applies to every relayed flood; direct-routed and priority packets bypass it.
@@ -1518,6 +1772,11 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 | `> Filter: error <sender> max 15 chars` | Allow exception sender pattern too long |
 | `> Filter: error <hex key> is 32 or 64 hex digits` | Private channel key of the wrong length or not hex |
 | `> Filter: error <dB> range is -30 to 20, or off` | Minimum SNR out of range or not a number |
+| `> Filter: error <burst> range is 0-255 (0 = off)` | Flow class burst out of range or not a number |
+| `> Filter: error <secs> range is 1-3600` | Flow class period out of range or not a number |
+| `> Filter: error <acl> range is 1-16` | Flow ACL multiplier out of range or not a number |
+| `> Filter: syntax error 'filter flow <class> <burst> <secs>'` | A flow class without both numbers |
+| `> Filter: syntax error 'filter flow direct <on \| off>'` | Wrong argument |
 | `> Filter: syntax error 'filter malformed <on \| off>'` | Wrong argument |
 | `> Filter: syntax error 'filter dryrun <on \| off>'` | Wrong argument |
 | `> Filter: syntax error 'filter loop <on \| off>'` | Wrong argument |
