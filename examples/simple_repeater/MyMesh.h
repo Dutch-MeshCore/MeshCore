@@ -145,6 +145,9 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
 #endif
   CayenneLPP telemetry;
   unsigned long set_radio_at, revert_radio_at;
+  // set after an RX gain change: the noise floor estimate only takes samples
+  // up to 14 dB above itself, so it cannot follow the jump on its own
+  bool noise_floor_reset_pending = false;
   float pending_freq;
   float pending_bw;
   uint8_t pending_sf;

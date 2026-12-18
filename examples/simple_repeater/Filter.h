@@ -13,6 +13,7 @@
 #include "MessageAge.h"
 #include "MessageContent.h"
 #include "PathBlock.h"
+#include "PathLoop.h"
 #include "SenderRules.h"
 
 #define FILTER_PREFS_FILE    "/filter_prefs"
@@ -82,6 +83,7 @@ struct FilterPrefs {
   uint8_t watch_keylen[FILTER_WATCH_COUNT] = {};
   AllowRule allow_rules[FILTER_ALLOW_COUNT] = {};   // senders the sender/text rules let through
   int8_t snr_min = FILTER_SNR_OFF;                  // quarter dB; flood packets heard below are not relayed
+  uint8_t loop_check = false;                       // drop floods whose 2-/3-byte path repeats a hash
   // Channel whitelist (`filter whitelist`): when on and not empty, only group
   // texts on a listed channel are relayed. Appended like the fields above, so
   // older files load it as off and empty. An entry's name is a #name, Public,

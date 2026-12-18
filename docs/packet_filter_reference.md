@@ -10,6 +10,7 @@ The filter can selectively block forwarded packets based on:
 * Minimum SNR of a received flood
 * Blocked path prefixes (isolate one upstream repeater)
 * Minimum path hash size
+* Looped floods (the same repeater twice in the path)
 * Name of a group channel (block list), or a channel whitelist that relays
   only the listed channels
 * Sender name or message text of a group text (block, throttle, or dose),
@@ -55,6 +56,8 @@ that setting actually dropped. See [Statistics](#statistics).
 | `filter whitelist add [hash] <#name \| Public \| hex byte>` / `filter whitelist remove <name>` | Add or remove a whitelisted channel |
 | `filter hash` | Current minimum path hash size |
 | `filter hash <bytes>` | Set the minimum path hash size |
+| `filter loop` | Current loop check state |
+| `filter loop on` / `filter loop off` | Drop floods that went round a loop of repeaters (see [Loop Check](#loop-check)) |
 | `filter malformed` | Current malformed scan state |
 | `filter malformed on` / `filter malformed off` | Enable or disable the malformed scan |
 | `filter advert` | Current per-origin advert window and cache fill |
@@ -81,7 +84,7 @@ The same list is available on the device:
 
 ```text
 filter help
-> filter [help|on|off|reset|dryrun|types|count|stats|hops|rate|channel|hash|malformed|advert|path|sender|text|watch|allow|age|snr|whitelist]
+> filter [help|on|off|reset|dryrun|types|count|stats|hops|rate|channel|hash|malformed|advert|path|sender|text|watch|allow|age|snr|loop|whitelist]
 ```
 
 Commands that change a setting reply `> Filter: OK` unless noted otherwise.
@@ -825,6 +828,41 @@ Default:
 
 ---
 
+# Loop Check
+
+A flood that went round a loop of repeaters carries the same repeater in its
+path twice. With the loop check on, the repeater does not relay such a flood:
+
+```text
+filter loop
+> Filter: loop check off
+filter loop on
+> Filter: loop check on
+```
+
+Only paths with 2- or 3-byte hashes are checked. With 1-byte hashes two
+different repeaters share a hash once in 256, so on a long path a repeat does
+not show a loop, and those floods are never touched. Direct-routed packets and
+priority packets of ACL contacts are never affected.
+
+The core setting `set loop.detect` only looks for *this* repeater's own ID in
+the path. The loop check catches a loop between any repeaters on the way,
+before the packet comes round to this one.
+
+The check runs right after the [minimum path hash size](#minimum-path-hash-size)
+and before the path block, hop limits and rate limits, so a looped flood never
+uses up the rate budget of its packet type. It follows `filter on` / `filter off`
+and [dry-run](#dry-run), and its drops count toward the saved airtime. Drops
+are reported by `filter stats loop`.
+
+Default:
+
+```text
+off
+```
+
+---
+
 # Malformed Group Message Filtering
 
 Display the current setting:
@@ -956,7 +994,7 @@ detail that would not fit on the summary line.
 
 ```text
 filter stats
-> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr | whitelist ]
+> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr | loop | whitelist ]
 ```
 
 An unknown topic returns that same list.
@@ -979,6 +1017,7 @@ printing an empty table:
 | `filter stats age` | `> Filter: message age limit off`, when no limit is set |
 | `filter stats allow` | `None`, when no exception is set |
 | `filter stats snr` | `> Filter: min SNR off`, when no minimum is set |
+| `filter stats loop` | `> Filter: loop check off`, or `> Filter: loop check on, no loops dropped` |
 | `filter stats whitelist` | `> Filter: whitelist off`, when the whitelist is off |
 
 The counters live in RAM, so this is also what you see after a reboot or a
@@ -1079,6 +1118,17 @@ filter stats snr
 > Min SNR: -7.5dB, dropped 204
 ```
 
+### loop
+
+```text
+filter stats loop
+> Loop check on: dropped 61
+  Types: 05:40, 04:15, 02:6
+```
+
+The total, then the packet types the looped floods carried, most first. Drops
+counted before the check was turned off stay visible until `clear stats`.
+
 ### age
 
 ```text
@@ -1159,6 +1209,7 @@ The following settings persist across reboots:
 * Sender rules, text rules, allow exceptions and the watch list (including private channel keys)
 * Minimum SNR
 * Message age limit
+* Loop check
 
 Files written by older firmware are shorter; the settings they do not contain
 load at their defaults. The advert origin cache is not persisted.
@@ -1266,6 +1317,7 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 * Path prefixes are matched against one path entry at a time; a prefix longer than a 2- or 3-byte hash matches an entry equal to its first bytes, and is never cut down to a 1-byte entry.
 * Sender and text rules read only Public and watched channels (`#name` or private), only plain group texts, and match names as text, not verified identities.
 * The minimum SNR applies to every relayed flood; direct-routed and priority packets bypass it.
+* The loop check only reads paths with 2- or 3-byte hashes; floods with 1-byte hashes are never dropped by it.
 * The message age limit reads the same channels and trusts the repeater's clock; it is inactive while that clock is not set.
 * Statistics live in RAM only. They are cleared on reboot and by `clear stats`, and they are never written to `/filter_prefs`.
 * Counters saturate at their maximum rather than wrapping around to zero.
@@ -1295,6 +1347,7 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 | `> Filter: error <dB> range is -30 to 20, or off` | Minimum SNR out of range or not a number |
 | `> Filter: syntax error 'filter malformed <on \| off>'` | Wrong argument |
 | `> Filter: syntax error 'filter dryrun <on \| off>'` | Wrong argument |
+| `> Filter: syntax error 'filter loop <on \| off>'` | Wrong argument |
 | `> Filter: syntax error 'filter hops <type> <max_hops>'` | Wrong number of arguments |
 | `> Filter: syntax error 'filter rate <type> <limit> <secs> [soft]'` | Wrong number of arguments, or a window that is not a number |
 | `> Filter: error whitelist is #name, Public or a hash byte` | `filter whitelist add` with a name that is not a `#name`, `Public` or two hex digits with an optional `0x` (also `add hash` without a name) |
