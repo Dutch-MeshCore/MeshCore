@@ -399,6 +399,11 @@ public:
     // no op by default
   };
 
+  // the RX gain changed (`set radio.fem.rxgain`): restart the noise floor estimate
+  virtual void onRxGainChanged() {
+    // no op by default
+  };
+
   virtual bool setRxBoostedGain(bool enable) {
     return false; // CommonCLI reports unsupported if not overridden by wrapper
   };
