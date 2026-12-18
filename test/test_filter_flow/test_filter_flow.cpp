@@ -84,7 +84,7 @@ protected:
 }  // namespace
 
 TEST_F(FlowTest, OffByDefault) {
-  EXPECT_EQ("> Filter: flow off, direct off, acl x4, req 3/60s, conv 6/20s, group 10/12s, anon 4/150s",
+  EXPECT_EQ("> Filter: flow off, direct off, acl x4, req 3/60s, conv 6/20s, group 10/12s, anon 4/150s, sweep off, dead off",
             run("filter flow"));
   EXPECT_EQ(send(floodReq(1, 2), 20), 20);
 }
@@ -207,7 +207,7 @@ TEST_F(FlowTest, SettingsSurviveARebootAndReset) {
   EXPECT_EQ(shown, runOn(rebooted, "filter flow"));
 
   runOn(rebooted, "filter reset");
-  EXPECT_EQ("> Filter: flow off, direct off, acl x4, req 3/60s, conv 6/20s, group 10/12s, anon 4/150s",
+  EXPECT_EQ("> Filter: flow off, direct off, acl x4, req 3/60s, conv 6/20s, group 10/12s, anon 4/150s, sweep off, dead off",
             runOn(rebooted, "filter flow"));
 }
 
@@ -219,7 +219,7 @@ TEST_F(FlowTest, AnOlderFileLoadsFlowDefaults) {
 
   Filter older{acl, clock};
   ASSERT_TRUE(older.load(&fs));
-  EXPECT_EQ("> Filter: flow off, direct off, acl x4, req 3/60s, conv 6/20s, group 10/12s, anon 4/150s",
+  EXPECT_EQ("> Filter: flow off, direct off, acl x4, req 3/60s, conv 6/20s, group 10/12s, anon 4/150s, sweep off, dead off",
             runOn(older, "filter flow"));
 }
 
@@ -243,7 +243,7 @@ TEST_F(FlowTest, AFileFromBeforeTheSmallChecksLoadsBothSetsWithDefaults) {
   EXPECT_EQ("> Filter: no unscoped hop limits", runOn(older, "filter hops unscoped"));
   std::string adv = runOn(older, "filter advert time");
   EXPECT_NE(std::string::npos, adv.find("advert time off, skew 60m")) << adv;
-  EXPECT_EQ("> Filter: flow off, direct off, acl x4, req 3/60s, conv 6/20s, group 10/12s, anon 4/150s",
+  EXPECT_EQ("> Filter: flow off, direct off, acl x4, req 3/60s, conv 6/20s, group 10/12s, anon 4/150s, sweep off, dead off",
             runOn(older, "filter flow"));
 }
 
@@ -260,7 +260,7 @@ TEST_F(FlowTest, CorruptFlowFieldsAreClamped) {
 
   Filter loaded{acl, clock};
   ASSERT_TRUE(loaded.load(&fs));
-  EXPECT_EQ("> Filter: flow on, direct on, acl x1, req 3/1s, conv 6/3600s, group 10/12s, anon 4/150s",
+  EXPECT_EQ("> Filter: flow on, direct on, acl x1, req 3/1s, conv 6/3600s, group 10/12s, anon 4/150s, sweep off, dead off",
             runOn(loaded, "filter flow"));
 }
 

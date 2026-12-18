@@ -7,9 +7,13 @@ The filter can selectively block forwarded packets based on:
 * Hop count
 * Per-packet-type rate limits
 * Per-flow rate limits (one token bucket per conversation, ahead of the per-type limits)
+* Login sweeps (one key logging in to many nodes) and requests to a node that
+  no longer answers
 * Per-origin advert window (each node's advert at most once per N hours)
 * Minimum SNR of a received flood
 * Blocked path prefixes (isolate one upstream repeater)
+* Full public key of an advert's origin or a login's sender (block or throttle
+  one node)
 * Minimum path hash size
 * Looped floods (the same repeater twice in the path)
 * Name of a group channel (block list), or a channel whitelist that relays
@@ -25,13 +29,41 @@ time-on-air to a **saved airtime** counter.
 
 The filter is **disabled by default**.
 
-Direct-routed packets bypass the filter, unless `filter flow direct on` puts
-them under the per-flow limits. Priority packets involving known ACL contacts
+Direct-routed packets bypass the filter, except the full-key rules, and the
+per-flow limits when `filter flow direct on` puts them under those. Priority packets involving known ACL contacts
 are also exempt, except from the per-flow limits, where they get a wider bucket.
 
 Configuration and statistics are kept apart. Every `filter <setting>` command
 shows and changes a setting; every `filter stats <topic>` command reports what
 that setting actually dropped. See [Statistics](#statistics).
+
+## STM32 repeaters (256 KB flash)
+
+The STM32 repeaters (wio-e5, wio-e5-mini, RAK3x72, Tiny Relay, Nucleo WL55JC)
+have too little flash for every rule. They are built with `DMC_FILTER_LITE`,
+which leaves these out:
+
+| Left out | Commands | Stats topic |
+| -------- | -------- | ----------- |
+| Per-flow limits, login sweep, dead-target hold | `filter flow ...` (incl. `flow sweep`, `flow dead`) | `flow`, `sweep`, `dead` |
+| Channel whitelist | `filter whitelist ...` | `whitelist` |
+| Advert timestamp check | `filter advert time ...` | the `Advert time` line of `advert` |
+| Un-scoped hop limits | `filter hops unscoped ...` | `unscoped` |
+| Multipart check | `filter multipart ...` | `multipart` |
+| Watch list | `filter watch ...` (the sender/text rules read Public only) | - |
+| Allow exceptions | `filter allow ...` | `allow` |
+| First hops only | `filter path first ...` (the 16-prefix path list stays) | the `First` line of `path` |
+| Full-key rules | `filter key ...` | `key` |
+
+Everything else stays: hops, rate (with soft cutoff), snr, message age, advert
+window, path, loop, hash, channel block list, sender and text rules, malformed,
+dry-run and the saved-airtime count.
+
+On those boards a left-out command or stats topic replies
+`> Filter: <name> not supported on this board`, and `filter help` and its
+groups do not list it, so a tool that reads the help sees what the board can do.
+Settings of those rules in `/filter_prefs` are kept as they are, and have no
+effect, so a file moved between boards loses nothing.
 
 ---
 
@@ -61,6 +93,10 @@ that setting actually dropped. See [Statistics](#statistics).
 | `filter whitelist on` / `filter whitelist off` | Relay only the whitelisted channels' group text and group data, or every channel (see [Channel Whitelist](#channel-whitelist)) |
 | `filter whitelist list` | Whitelisted channels |
 | `filter whitelist add [hash] <#name \| Public \| hex byte>` / `filter whitelist remove <name>` | Add or remove a whitelisted channel |
+| `filter whitelist limit` | Daily limit for channels not on the whitelist (see [Daily limit](#daily-limit-for-unlisted-channels)) |
+| `filter whitelist limit <1-9999>` / `filter whitelist limit off` | Let each unlisted channel send this many group packets a day, or drop them all |
+| `filter whitelist limit hour <0-23>` | UTC hour of the daily check (default 0) |
+| `filter whitelist limit list` / `filter whitelist limit reset` | Counted and blocked hash bytes; release them all |
 | `filter hash` | Current minimum path hash size |
 | `filter hash <bytes>` | Set the minimum path hash size |
 | `filter loop` | Current loop check state |
@@ -77,11 +113,17 @@ that setting actually dropped. See [Statistics](#statistics).
 | `filter flow <req\|conv\|group\|anon> <burst> <secs>` | Set one flow class's bucket (burst 0-255, 0 = class off; 1-3600 s) |
 | `filter flow direct on` / `filter flow direct off` | Also limit direct-routed packets |
 | `filter flow acl <1-16>` | Multiplier for flows to or from access-list contacts |
-| `filter flow clear` | Forget every tracked flow |
+| `filter flow clear` | Forget every tracked flow (and the sweep and dead-target tables) |
+| `filter flow sweep <targets> <minutes>` / `filter flow sweep off` | Login sweep budget: one key logs in to at most `targets` nodes per window (see [Login sweep](#login-sweep)) |
+| `filter flow dead <requests> <minutes>` / `filter flow dead off` | Hold a request flow that got no reply to one request per `minutes` (see [Dead targets](#dead-targets)) |
 | `filter snr` | Current minimum SNR and its drops |
 | `filter snr <dB>` / `filter snr off` | Do not relay floods heard below this SNR (-30 to 20 dB; see [Minimum SNR](#minimum-snr)) |
 | `filter path list` | Blocked path prefixes |
 | `filter path add <hex>` / `filter path remove <hex>` | Block or unblock a path prefix |
+| `filter path first [1-3 \| off]` | Match the prefixes against only the first hops of the path, or any hop (see [First hops only](#first-hops-only)) |
+| `filter key list [from]` | Full-key rules (a long list in pages) |
+| `filter key add <hex> [secs]` / `filter key remove <hex>` | Block (`secs` 0 or left out) or throttle a node by its public key prefix, 8-16 hex digits (see [Full-Key Rules](#full-key-rules)) |
+| `filter key clear` | Remove every full-key rule |
 | `filter sender list` | Sender rules, in evaluation order |
 | `filter sender add <name> [secs] [prob]` | Block, throttle or dose a sender (see [Sender and text rules](#sender-and-text-rules)) |
 | `filter sender remove <name>` | Remove a sender rule |
@@ -109,15 +151,23 @@ filter help
 
 filter help limits
 > filter [hops|rate|snr|age|advert|multipart|flow]
-> filter stats [hops|rate|snr|age|advert|unscoped|multipart|flow]
+> filter stats [hops|rate|snr|age|advert|unscoped|multipart|flow|sweep|dead]
 ```
 
 | Group | Settings | Stats topics |
 | ----- | -------- | ------------ |
-| `limits` | hops (incl. `hops unscoped`), rate, snr, age, advert (incl. `advert time`), multipart, flow | hops, rate, snr, age, advert, unscoped, multipart, flow |
-| `route` | path, loop, hash | path, loop, hash |
+| `limits` | hops (incl. `hops unscoped`), rate, snr, age, advert (incl. `advert time`), multipart, flow (incl. `flow sweep`, `flow dead`) | hops, rate, snr, age, advert, unscoped, multipart, flow, sweep, dead |
+| `route` | path, loop, hash, key | path, loop, hash, key |
 | `channels` | channel, whitelist, watch | channel, whitelist |
 | `content` | sender, text, allow, malformed | sender, text, allow, malformed |
+
+The Toolbox reads these replies to find out which filter features a radio
+has, so the group names, the names in them and the two-line format do not
+change; a new feature only adds names (or, when a group is full, a new group).
+The one exception is a board that does not build a rule: on the STM32
+repeaters the groups leave out the rules those boards lack (see
+[STM32 repeaters](#stm32-repeaters-256-kb-flash)), and those commands reply
+`not supported on this board`.
 
 An unknown group returns the `filter help` reply. A new rule is added to one
 group, so only that group's reply grows; the first line of `filter help` keeps
@@ -629,6 +679,91 @@ and `filter flow off` empty it.
 Per-flow drops follow `filter dryrun`, count toward the saved airtime, and are
 reported by `filter stats flow`.
 
+## Login sweep
+
+A login (ANON_REQ) carries the sender's full public key. A node that logs in to
+one repeater after another, trying a password on each, shows up here as one key
+reaching many different destinations. The sweep budget lets one key log in to
+at most `targets` different nodes per window through this repeater:
+
+```text
+filter flow sweep 4 60
+> Filter: OK
+filter flow sweep off
+> Filter: flow sweep off
+```
+
+* `targets` is `1` to `8`; `minutes` is `1` to `1440`. The window starts at the
+  key's first login and lasts `minutes`; the next login after that starts a new
+  one.
+* Logins to a node the key already used in its window always pass: retrying a
+  password on one node is left to the per-flow `anon` bucket.
+* A key on the repeater's access list (a saved entry with a role above guest)
+  is exempt.
+* Up to 16 keys are tracked in RAM (320 bytes). When the table is full, the key
+  whose window started longest ago is forgotten.
+
+A key is free to make, so this stops a careless or scripted sweep, not someone
+who uses a new key for every node. The other way round, a relay cannot check
+that a login really comes from the key it carries: someone who knows a node's
+public key (every advert shows it) can send logins in its name and use up its
+budget, so that node's logins to *new* nodes are dropped here until the window
+ends. Keep the window short (an hour or less), and put the keys that must
+always get through on the access list.
+
+## Dead targets
+
+Companion apps and scripts keep asking nodes for status, telemetry or a login
+long after the node has left the mesh, and every one of those requests is a
+flood. The dead-target hold watches flooded request flows A->B (REQ, and
+logins) and the replies B->A (RESPONSE, PATH or TXT_MSG, flooded or direct)
+that pass through this repeater.
+Once the last `requests` requests of a flow saw no reply, it is **held**: one
+request per `minutes` still goes through, the rest are dropped.
+
+```text
+filter flow dead 5 10
+> Filter: OK
+filter flow dead off
+> Filter: flow dead off
+```
+
+* `requests` is `1` to `50`; `minutes` is `1` to `1440`.
+* Any reply from B to A clears the flow at once, also when the reply comes
+  back direct-routed through this repeater. The one request let through per
+  period makes sure a node that returns is found again.
+* A flow with no request for 24 hours starts over.
+* Flows are matched on the 1-byte hashes of both ends (a login's sender on the
+  first byte of its key), the same bytes the reply carries the other way
+  round.
+* Requests to or from an access-list contact are never held.
+* Direct-routed requests are never counted or held, also with
+  `filter flow direct on`: a request over a learned route is often answered
+  with a bare ACK (a room server's keep-alive is), which carries no hashes to
+  match. A node that stops answering makes its callers fall back to flooding,
+  and that is what this check is for.
+* A request this repeater drops for another reason (a rate limit, the per-flow
+  limits, ...) is not counted, so the repeater never holds a flow over gaps it
+  caused itself.
+* Up to 32 flows are tracked in RAM (384 bytes). A full table gives up the
+  least recently active flow that is not held, so the held ones stay put.
+
+Replies that travel back by another route never pass this repeater, and nor do
+replies the repeater turns away before the packet filter runs (`flood.max`, an
+unknown region, loop detection, the battery gate), so a node that is answered
+that way looks dead from here. Requests and replies are not authenticated
+either: forged requests can get a pair held, and a forged reply clears a hold.
+That is why a held flow is slowed down rather than cut off; keep `requests`
+high enough that a short gap does not trip it.
+
+Both checks run before the per-flow limits and work whether those are on or
+off. The sweep check looks at direct-routed logins only with
+`filter flow direct on`, like the per-flow limits. Both follow
+`filter on`/`off` and `filter dryrun`; like the full-key rules, they only use
+up a key's budget or count a request when the packet is really relayed.
+`filter flow clear` forgets both tables; drops are reported by
+`filter stats sweep` and `filter stats dead`.
+
 ---
 
 # Minimum SNR
@@ -689,8 +824,9 @@ filter path add a1b2
 ```
 
 A prefix is 2 to 8 hex digits (1 to 4 bytes), case-insensitive. Up to
-**8 prefixes** can be blocked. A packet is dropped when **any** entry of its
-path starts with a blocked prefix.
+**16 prefixes** can be blocked. A packet is dropped when **any** entry of its
+path starts with a blocked prefix (or, with `filter path first`, any of its
+first few entries).
 
 Unblock a prefix:
 
@@ -714,6 +850,114 @@ Two things to know:
   or drop 1-byte traffic altogether with `filter hash 2`.
 
 Drops per prefix are reported by `filter stats path`.
+
+## First hops only
+
+The first entries of a path are the repeaters where a packet entered the mesh;
+the later ones only passed it on. To drop traffic that *comes from* a known-bad
+area without hitting traffic that merely *travels through* it, match the
+prefixes against the first hops only:
+
+```text
+filter path first 2
+> Filter: path match first 2 hops
+filter path first off
+> Filter: path match any hop
+```
+
+* `<n>` is 1 to 3: entry 1 is the first repeater that relayed the packet. A
+  path shorter than `<n>` is checked whole.
+* The same list is used; the setting only changes which entries are compared.
+  `off` (the default) compares every entry, as before.
+* Matching is otherwise unchanged, the 1-byte rule included: a 2-digit prefix
+  matches a 1-byte entry, a longer one never does. That rule stays because a
+  1-byte hash is shared by about one repeater in 256; looking at only the first
+  hops makes a chance match less likely than in the whole path, not unlikely
+  enough to cut a full repeater ID down to one byte. To catch 1-byte traffic
+  entering through an area, add its repeaters' 2-digit prefixes, knowing each
+  one also catches every other repeater starting with them.
+* It applies to every flood packet the path list applies to; direct and
+  priority packets are never touched.
+
+**The path is not proof of where a packet came from.** Each repeater adds its
+own ID, but the sender writes the start of the path and can put any IDs there,
+or none. A sender that wants to can make its traffic look as if it entered
+somewhere else, so this is a way to cut down a nuisance, not a guarantee.
+
+`filter stats path` gets a second line with how many packets were relayed
+because the blocked prefix was only further along their path. The eight extra
+prefixes (9 to 16) add 41 bytes to `/filter_prefs`; with the list's working
+copy and per-prefix counters, the setting and the larger list take about
+160 bytes of RAM, the same on every platform (ESP32, nRF52, STM32).
+
+---
+
+# Full-Key Rules
+
+Every other rule in the filter sees a node only by the 1-byte hash in front of
+its packets, a byte it shares with about one node in 256. Two packet types carry
+their origin's **full public key** in the clear:
+
+* **ADVERT**: the advertising node's key;
+* **ANON_REQ** (a login to a repeater, room server or sensor): the sender's key.
+
+A full-key rule matches the start of that key, 4 to 8 bytes (8 to 16 hex
+digits), and either **blocks** every matching packet or **throttles** it to one
+packet per `secs` seconds. Use it for one node that floods adverts or keeps
+trying to log in everywhere, without touching anyone who shares its hash byte.
+
+```text
+filter key add a1b2c3d4
+> Filter: key A1B2C3D4 added
+filter key add 1122334455667788 600
+> Filter: key 1122334455667788 added
+filter key list
+A1B2C3D4 block, 1122334455667788 600s
+```
+
+`secs` is `0` to `65535`; `0` (or leaving it out) blocks. Adding a prefix that
+is already listed changes its `secs`. Up to **16 rules**. When several rules
+match one key, the **longest** prefix decides, so a narrower rule can make an
+exception to a broader one:
+
+```text
+filter key add a1b2c3d4            # block everything starting A1B2C3D4 ...
+filter key add a1b2c3d4e5f6 3600   # ... but let this one node advertise once an hour
+```
+
+A throttle counts per rule, not per key: a 4-byte prefix normally belongs to a
+single node. Only a packet that is really relayed uses up the period: one that
+a later rule drops (the advert window, a rate limit, ...) leaves it for the
+next.
+
+Sixteen long prefixes do not fit one reply, so `filter key list` (and
+`filter stats key`) show as many rules as fit and end with `more: <n>` when
+there are more; `filter key list <n>` goes on from the `n`-th rule:
+
+```text
+filter key list
+A1B2C3D4E5F60708 3600s, 1122334455667788 600s, ..., more: 7
+filter key list 7
+0102030405060708 block, ...
+```
+
+Remove one rule, or all of them:
+
+```text
+filter key remove a1b2c3d4
+> Filter: key A1B2C3D4 removed
+filter key clear
+> Filter: key rules cleared
+```
+
+Full-key rules are checked **first**, before every other rule and the per-flow
+limits, so a blocked packet never uses up a flow or rate budget. Unlike the rest
+of the filter they also apply to **direct-routed** logins, and to packets to or
+from access-list contacts: a rule is an explicit decision about one node. They
+follow `filter on`/`off` and `filter dryrun`, and only decide about packets this
+repeater relays: a blocked node can still log in to this repeater itself.
+
+Drops per rule are reported by `filter stats key`.
 
 ---
 
@@ -1012,6 +1256,67 @@ The whitelist is not the same as `filter allow`: an allow exception lets a
 Drops are reported by `filter stats whitelist`. Up to **16 channels** can be
 listed, the same as the block list.
 
+## Daily limit for unlisted channels
+
+A strict whitelist drops a new channel's very first message. With a daily
+limit an unlisted channel may still send a few group texts or datagrams a
+day, and only a channel that floods is blocked:
+
+```text
+filter whitelist limit 20
+> Filter: whitelist limit 20/day, check 00 UTC in 13h41m, blocked 0
+filter whitelist limit hour 4
+> Filter: whitelist limit check 04 UTC
+```
+
+* Each unlisted channel may send `<n>` (1-9999) group packets per day. The
+  next one is dropped, and so is every later one until the daily check.
+* At the daily check a channel that went over **stays blocked one more day**;
+  every other channel starts the new day with a fresh budget. A blocked channel
+  is still counted, so one that keeps sending more than `<n>` a day stays
+  blocked until it has a quiet day.
+* Channels are counted by their **hash byte**, the only thing a repeater can
+  see of a channel it has no key for. Channels that share a hash byte (about
+  one in 256) **share one budget**, and a flood on one blocks the others too.
+  A private channel that must never be blocked belongs on the whitelist.
+* Listed channels are never counted. The block list still wins, and with the
+  whitelist off or empty the limit does nothing.
+* `filter whitelist limit off` drops every unlisted packet again, as without a
+  limit, and forgets the counts.
+
+The daily check runs at the set UTC hour (`filter whitelist limit hour`,
+default 0). It does not trust the clock alone:
+
+* Two checks are always at least **20 hours of uptime** apart, so a clock that
+  is corrected forwards, or jumps back and forth over the check hour, cannot
+  release a channel early.
+* If **26 hours of uptime** pass without a check (the clock went back and the
+  check hour came round twice in one day, say), the check runs anyway. After
+  such a late check the following checks move back to the set hour within a
+  few days.
+* Without a set clock (it is set by the companion app or `clock sync`), the
+  check runs every 24 hours of uptime. Setting the clock later is not taken as
+  passing the check hour.
+
+The counts and blocks are kept in RAM and **start afresh at every reboot**.
+They change with almost every group packet, so storing them would mean a
+flash write per message or a block lost anyway on a crash; after a reboot the
+clock may also be unset, so a stored block could not be timed. A channel that
+is still flooding is blocked again as soon as it uses up its new budget. The
+limit and the check hour themselves are stored.
+
+```text
+filter whitelist limit list
+3A:412 over, C3:2 held, 7F:12, 01:3
+```
+
+Blocked hash bytes come first: `over` went over today, `held` went over the day
+before and is blocked for today. Then every byte that sent something today,
+most first. `filter whitelist limit reset` releases every byte at once.
+Over-budget drops count as whitelist drops, honour dry-run and add to the
+saved airtime; `filter stats whitelist` gets a second line with the limit's own
+counts. The counts take about 570 bytes of RAM, whether the limit is on or off.
+
 ---
 
 # Minimum Path Hash Size
@@ -1254,6 +1559,8 @@ printing an empty table:
 | `filter stats whitelist` | `> Filter: whitelist off`, when the whitelist is off |
 | `filter stats unscoped` | `> Filter: no unscoped hop limits` |
 | `filter stats multipart` | `> Filter: multipart check off` |
+| `filter stats key` | `None`, when no full-key rule is set |
+| `filter stats sweep` / `filter stats dead` | the state line with zero drops |
 
 The counters live in RAM, so this is also what you see after a reboot or a
 `clear stats`.
@@ -1305,7 +1612,16 @@ filter stats whitelist
 ```
 
 An empty list adds `(empty, inactive)` after the channel count. Whitelist drops
-are not part of the `filter` summary line.
+are not part of the `filter` summary line. With a
+[daily limit](#daily-limit-for-unlisted-channels) a second line shows how many
+unlisted packets were relayed within their budget and dropped over it (those
+are part of `dropped` above), and how many hash bytes are blocked now:
+
+```text
+filter stats whitelist
+> Whitelist: on, 3 channels, dropped 2210
+  Limit 20/day: passed 340, over 412, blocked 2
+```
 
 ### malformed
 
@@ -1363,6 +1679,33 @@ a full table, and the drops per class. `direct` counts the drops that were
 direct-routed packets (they are included in the class counts as well). See
 [Per-Flow Limits](#per-flow-limits).
 
+### sweep and dead
+
+```text
+filter stats sweep
+> sweep on, keys 3/16, drops 12
+filter stats dead
+> dead on, flows 9/32, held 2, drops 41, revived 1
+```
+
+`sweep`: the keys inside a live window against the table size, and the logins
+dropped for going over the budget. `dead`: the flows tracked against the table
+size, how many of them are held, the requests dropped while held, and how many
+held flows a reply brought back. See [Login sweep](#login-sweep) and
+[Dead targets](#dead-targets).
+
+### key
+
+```text
+filter stats key
+> A1B2C3D4 block: 37, 1122334455667788 600s: 4
+```
+
+Each full-key rule and the packets it dropped (for a throttle rule, the ones
+beyond its one per `secs`). Removing or changing a rule resets its count. Like
+`filter key list` it ends with `more: <n>` when not every rule fits;
+`filter stats key <n>` shows the rest. See [Full-Key Rules](#full-key-rules).
+
 ### snr
 
 ```text
@@ -1399,6 +1742,15 @@ A1B2: 412, C3: 0
 ```
 
 Drops per blocked prefix, so you can tell which entry is doing the work.
+With [`filter path first`](#first-hops-only) on, a second line counts the
+packets that were relayed because a blocked prefix was only further along the
+path:
+
+```text
+filter stats path
+A1B2: 412, C3: 0
+  First 2 hops: relayed 87 with a match further on
+```
 
 ### sender and text
 
@@ -1452,12 +1804,12 @@ The following settings persist across reboots:
 * Hop limits
 * Rate limits
 * Blocked channels
-* Channel whitelist (on/off and its entries)
+* Channel whitelist (on/off and its entries), its daily limit and check hour
 * Minimum hash size
 * Malformed message filtering
 * Dry-run
 * Advert window (hours)
-* Blocked path prefixes
+* Blocked path prefixes and `filter path first`
 * Sender rules, text rules, allow exceptions and the watch list (including private channel keys)
 * Minimum SNR
 * Message age limit
@@ -1465,8 +1817,8 @@ The following settings persist across reboots:
 * Per-flow limits (on/off, class buckets, direct, ACL multiplier)
 
 Files written by older firmware are shorter; the settings they do not contain
-load at their defaults. The advert origin cache and the flow table are not
-persisted.
+load at their defaults. The advert origin cache, the flow table and the
+whitelist limit's counts and blocks are not persisted.
 
 ---
 
@@ -1544,7 +1896,9 @@ filter path add <hex prefix>
 
 Monitor `filter stats path` to confirm the entry is doing the work, and
 remember that a short prefix also catches every other repeater whose ID starts
-the same way.
+the same way. When the problem is a whole area that *injects* junk, and its
+repeaters also relay good traffic from elsewhere, list them and add
+`filter path first 1` (or 2) so only what entered the mesh there is dropped.
 
 ## Sizing a Setting Before Enforcing It
 
