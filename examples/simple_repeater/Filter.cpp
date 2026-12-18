@@ -6,9 +6,9 @@
 // close to the limit, so guard it at compile time rather than let a future
 // subcommand overflow it silently.
 static const char FILTER_HELP[] =
-    "> filter [help|on|off|reset|dryrun|types|count|stats|hops|rate|channel|hash|malformed|advert|path|sender|text|watch|allow|age|snr|loop|whitelist]";
+    "> filter [help|on|off|reset|dryrun|types|count|stats|hops|rate|channel|hash|malformed|advert|path|sender|text|watch|allow|age|snr|loop|whitelist|flow]";
 static const char FILTER_STATS_HELP[] =
-    "> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr | loop | whitelist ]";
+    "> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr | loop | whitelist | flow ]";
 static const char FILTER_PATH_HELP[] =
     "> filter path [ list | add | remove ] <hex prefix, 2-8 digits>";
 static const char FILTER_RULE_HELP[] =
@@ -27,6 +27,8 @@ static const char FILTER_RULE_ARGS_ERR[] =
     "> Filter: error <secs> range is 0-65535, <prob> range is 1-100";
 static const char FILTER_CHANNEL_NAME_ERR[] =
     "> Filter: error channel is #name or Public";
+static const char FILTER_FLOW_HELP[] =
+    "> filter flow [ on | off | clear | direct on|off | acl <1-16> | req|conv|group|anon <burst 0-255> <secs 1-3600> ]";
 static const char FILTER_WATCH_NAME_ERR[] =
     "> Filter: error watch is #name, or <name> <hex key>";
 
@@ -44,6 +46,15 @@ static_assert(sizeof(FILTER_RULE_HELP) <= FILTER_REPLY_SIZE, "filter rule help t
 static_assert(sizeof(FILTER_WATCH_HELP) <= FILTER_REPLY_SIZE, "filter watch help text no longer fits the reply buffer");
 static_assert(sizeof(FILTER_ALLOW_HELP) <= FILTER_REPLY_SIZE, "filter allow help text no longer fits the reply buffer");
 static_assert(sizeof(FILTER_WHITELIST_HELP) <= FILTER_REPLY_SIZE, "filter whitelist help text no longer fits the reply buffer");
+static_assert(sizeof(FILTER_FLOW_HELP) <= FILTER_REPLY_SIZE, "filter flow help text no longer fits the reply buffer");
+
+// FlowLimiter.h keeps its own copy of the payload type numbers to stay firmware-free.
+static_assert(FlowLimiter::TYPE_REQ == PAYLOAD_TYPE_REQ && FlowLimiter::TYPE_RESPONSE == PAYLOAD_TYPE_RESPONSE &&
+              FlowLimiter::TYPE_TXT_MSG == PAYLOAD_TYPE_TXT_MSG && FlowLimiter::TYPE_GRP_TXT == PAYLOAD_TYPE_GRP_TXT &&
+              FlowLimiter::TYPE_ANON_REQ == PAYLOAD_TYPE_ANON_REQ && FlowLimiter::TYPE_PATH == PAYLOAD_TYPE_PATH,
+              "FlowLimiter payload type numbers out of step with Packet.h");
+
+static const char* const FLOW_CLASS_NAMES[FLOW_CLASS_COUNT] = { "req", "conv", "group", "anon" };
 
 bool Filter::drop(const mesh::Packet* packet) {
   // The airtime this drop saves is what the repeater would have billed for
@@ -57,8 +68,19 @@ bool Filter::drop(const mesh::Packet* packet) {
 bool Filter::allowPacketForward(const mesh::Packet* packet) {
   if (!_prefs.filter_enabled) return true;
 
+  // Per-flow limiter, first: ahead of the access-list free pass below (ACL
+  // flows get a wider bucket here, not a bypass) and ahead of the shared
+  // per-type limit (a noisy flow runs dry before it eats everyone's budget).
+  // Direct-routed packets only when `filter flow direct on`.
+  bool direct = packet->isRouteDirect();
+  if (_prefs.flow.enabled && (!direct || _prefs.flow.direct) && !flowAllow(packet)) {
+    uint8_t src;
+    if (srcHash(packet, &src)) FilterStat::recordSrc(_cnt, src);
+    return drop(packet);
+  }
+
   // do not filter direct
-  if (packet->isRouteDirect()) return true;
+  if (direct) return true;
 
   // priority
   if (hasPriority(packet)) return true;
@@ -256,6 +278,124 @@ bool Filter::channelKeyMatch(const mesh::Packet* packet, const uint8_t* secret) 
                                      packet->payload_len - PATH_HASH_SIZE) > 0;
 }
 
+bool Filter::flowAllow(const mesh::Packet* packet) {
+  // the first relay hop of a flood; a direct packet's path is the route ahead
+  const uint8_t* hop = nullptr;
+  uint8_t hop_len = 0;
+  if (packet->isRouteFlood() && packet->getPathHashCount() > 0) {
+    hop = packet->path;
+    hop_len = packet->getPathHashSize();
+  }
+  uint8_t cls;
+  uint32_t key;
+  if (!_flow.classify(packet->getPayloadType(), packet->payload, packet->payload_len, hop, hop_len, &cls, &key)) {
+    return true;   // not in a flow class
+  }
+  return _flow.allow(cls, key, flowMult(packet, cls), millis(), packet->isRouteDirect());
+}
+
+uint8_t Filter::flowMult(const mesh::Packet* packet, uint8_t cls) const {
+  if (_prefs.flow.acl_mult <= 1 || cls == FLOW_GROUP) return 1;   // group text carries no identity in the clear
+  // req / conv: dest hash, src hash. anon: dest hash, then the sender's full key.
+  const uint8_t* dst = &packet->payload[0];
+  const uint8_t* src = cls == FLOW_ANON ? nullptr : &packet->payload[1];
+  const uint8_t* sender_key = cls == FLOW_ANON && packet->payload_len >= 1 + PUB_KEY_SIZE ? &packet->payload[1] : nullptr;
+  for (int i = 0; i < _acl->getNumClients(); i++) {
+    ClientInfo* client = _acl->getClientByIdx(i);
+    if (client == nullptr || !FlowLimiter::aclCounts(client->permissions, client->shared_login)) continue;
+    if (client->id.isHashMatch(dst) ||
+        (src != nullptr && client->id.isHashMatch(src)) ||
+        (sender_key != nullptr && memcmp(client->id.pub_key, sender_key, PUB_KEY_SIZE) == 0)) {
+      return _prefs.flow.acl_mult;
+    }
+  }
+  return 1;
+}
+
+void Filter::formatFlow(char* reply) const {
+  FilterStat::Buf b(reply, FILTER_REPLY_SIZE);
+  b.add("> Filter: flow %s, direct %s, acl x%u", _prefs.flow.enabled ? "on" : "off",
+        _prefs.flow.direct ? "on" : "off", (unsigned)_prefs.flow.acl_mult);
+  for (int i = 0; i < FLOW_CLASS_COUNT; i++) {
+    const FlowRule& r = _prefs.flow.rules[i];
+    if (r.burst == 0) {
+      b.add(", %s off", FLOW_CLASS_NAMES[i]);
+    } else {
+      b.add(", %s %u/%us", FLOW_CLASS_NAMES[i], (unsigned)r.burst, (unsigned)r.secs);
+    }
+  }
+  b.markTruncated("..");
+}
+
+void Filter::formatFlowStats(char* reply) const {
+  uint32_t now = millis();
+  FilterStat::Buf b(reply, FILTER_REPLY_SIZE);
+  b.add("flow %s, tracked %d/%d, machine %d, evicted %lu, drops", _prefs.flow.enabled ? "on" : "off",
+        _flow.tracked(now), _flow.capacitySlots(), _flow.machineCount(now), (unsigned long)_flow.evicted());
+  for (int i = 0; i < FLOW_CLASS_COUNT; i++) {
+    b.add("%s %s: %lu", i == 0 ? "" : ",", FLOW_CLASS_NAMES[i], (unsigned long)_flow.drops(i));
+  }
+  b.add(", direct: %lu", (unsigned long)_flow.directDrops());
+  b.markTruncated("..");
+}
+
+// `filter flow ...` with at least one argument (n >= 3).
+void Filter::handleFlowCommand(FILESYSTEM* fs, const char** parts, int n, char* reply) {
+  FlowPrefs& f = _prefs.flow;
+  const char* arg = parts[2];
+
+  if (strcmp(arg, "on") == 0 || strcmp(arg, "off") == 0) {
+    f.enabled = strcmp(arg, "on") == 0;
+    if (!f.enabled) _flow.clear();   // a later `on` starts every flow with a full bucket
+    save(fs);
+    sprintf(reply, "> Filter: flow %s", arg);
+  } else if (strcmp(arg, "clear") == 0) {
+    _flow.clear();
+    strcpy(reply, "> Filter: flow table cleared");
+  } else if (strcmp(arg, "direct") == 0) {
+    if (n >= 4 && (strcmp(parts[3], "on") == 0 || strcmp(parts[3], "off") == 0)) {
+      f.direct = strcmp(parts[3], "on") == 0;
+      save(fs);
+      sprintf(reply, "> Filter: flow direct %s", parts[3]);
+    } else {
+      strcpy(reply, "> Filter: syntax error 'filter flow direct <on | off>'");
+    }
+  } else if (strcmp(arg, "acl") == 0) {
+    long m = n >= 4 ? cliNumber(parts[3]) : -1;
+    if (m < 1 || m > FLOW_ACL_MAX) {
+      strcpy(reply, "> Filter: error <acl> range is 1-16");
+    } else {
+      f.acl_mult = (uint8_t)m;
+      save(fs);
+      strcpy(reply, "> Filter: OK");
+    }
+  } else {
+    int cls = -1;
+    for (int i = 0; i < FLOW_CLASS_COUNT; i++) {
+      if (strcmp(arg, FLOW_CLASS_NAMES[i]) == 0) cls = i;
+    }
+    if (cls < 0) {
+      strcpy(reply, FILTER_FLOW_HELP);
+    } else if (n != 5) {
+      sprintf(reply, "> Filter: syntax error 'filter flow %s <burst> <secs>'", FLOW_CLASS_NAMES[cls]);
+    } else {
+      long burst = cliNumber(parts[3]);
+      long secs = cliNumber(parts[4]);
+      if (burst < 0 || burst > FLOW_BURST_MAX) {
+        strcpy(reply, "> Filter: error <burst> range is 0-255 (0 = off)");
+      } else if (secs < 1 || secs > FLOW_SECS_MAX) {
+        strcpy(reply, "> Filter: error <secs> range is 1-3600");
+      } else {
+        f.rules[cls].burst = (uint8_t)burst;
+        f.rules[cls].secs = (uint16_t)secs;
+        _flow.configure(f.rules);
+        save(fs);
+        strcpy(reply, "> Filter: OK");
+      }
+    }
+  }
+}
+
 bool Filter::overRateLimit(uint8_t type) {
   return !_limiters[type].allow(_rtc->getCurrentTime(), nextRandom());
 }
@@ -363,6 +503,8 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
       strcpy(reply, FILTER_WHITELIST_HELP);
     } else if (strcmp(parts[1], "snr") == 0) {
       FilterStat::formatStatsSnr(reply, FILTER_REPLY_SIZE, _cnt, _prefs.snr_min);
+    } else if (strcmp(parts[1], "flow") == 0) {
+      formatFlow(reply);
     } else if (strcmp(parts[1], "age") == 0) {
       FilterStat::formatStatsAge(reply, FILTER_REPLY_SIZE, _cnt, _prefs.age_mins,
                                  MessageAge::clockSet(_rtc->getCurrentTime()));
@@ -409,9 +551,15 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         FilterStat::formatStatsLoop(reply, FILTER_REPLY_SIZE, _cnt, _prefs.loop_check);
       } else if (strcmp(parts[2], "whitelist") == 0) {
         FilterStat::formatStatsWhitelist(reply, FILTER_REPLY_SIZE, _cnt, _prefs.whitelist_enabled, whitelistCount());
+      } else if (strcmp(parts[2], "flow") == 0) {
+        formatFlowStats(reply);
       } else {
         strcpy(reply, FILTER_STATS_HELP);
       }
+
+    // per-flow limiter
+    } else if (strcmp(parts[1], "flow") == 0) {
+      handleFlowCommand(fs, parts, n, reply);
 
     // hops
     } else if (strcmp(parts[1], "hops") == 0) {
@@ -1213,6 +1361,8 @@ bool Filter::load(FILESYSTEM* fs) {
   _rng_state ^= (_rtc->getCurrentTime() << 1) | 1u;
   // per-boot salt for the advert limiter's probes (it forgets every origin)
   _advert.setSalt(_rng_state ^ ((uint32_t)nextRandom() << 24) ^ ((uint32_t)nextRandom() << 8));
+  // and for the flow keys, so nobody can aim one flow's key at another's
+  _flow.setSalt(_rng_state ^ ((uint32_t)nextRandom() << 16) ^ nextRandom());
 
   if (fs == nullptr || !fs->exists(FILTER_PREFS_FILE)) return true;
 
@@ -1276,6 +1426,9 @@ bool Filter::load(FILESYSTEM* fs) {
   }
   if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, whitelist_hash_only), sizeof(_prefs.whitelist_hash_only))) {
     memset(_prefs.whitelist_hash_only, 0, sizeof(_prefs.whitelist_hash_only));
+  }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, flow), sizeof(_prefs.flow))) {
+    _prefs.flow = FlowPrefs();
   }
 
   _prefs.filter_enabled = constrain(_prefs.filter_enabled, 0, 1);
@@ -1344,6 +1497,13 @@ bool Filter::load(FILESYSTEM* fs) {
       mode = 0;
     }
   }
+  _prefs.flow.enabled = constrain(_prefs.flow.enabled, 0, 1);
+  _prefs.flow.direct = constrain(_prefs.flow.direct, 0, 1);
+  _prefs.flow.acl_mult = constrain(_prefs.flow.acl_mult, 1, FLOW_ACL_MAX);
+  for (int i = 0; i < FLOW_CLASS_COUNT; i++) {
+    _prefs.flow.rules[i].secs = constrain(_prefs.flow.rules[i].secs, 1, FLOW_SECS_MAX);
+  }
+  _flow.configure(_prefs.flow.rules);
 
   file.close();
   return true;

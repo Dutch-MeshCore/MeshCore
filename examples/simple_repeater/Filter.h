@@ -9,6 +9,7 @@
 #include "AdvertLimiter.h"
 #include "ChannelKey.h"
 #include "FilterStats.h"
+#include "FlowLimiter.h"
 #include "Limiter.h"
 #include "MessageAge.h"
 #include "MessageContent.h"
@@ -91,6 +92,7 @@ struct FilterPrefs {
   uint8_t whitelist_enabled = false;
   FilterChannel whitelist_channels[FILTER_WHITELIST_COUNT];
   uint8_t whitelist_hash_only[FILTER_WHITELIST_COUNT] = {};   // 1 = match the hash byte alone
+  FlowPrefs flow;                                   // per-flow limiter (FlowLimiter.h), 20 bytes
 };
 
 class Filter {
@@ -99,6 +101,7 @@ class Filter {
   FilterPrefs _prefs;
   Limiter _limiters[PAYLOAD_TYPE_COUNT];
   AdvertLimiter _advert;
+  FlowLimiter _flow;
   uint32_t _sender_last[FILTER_RULE_COUNT];   // throttle state per sender rule (millis, 0 = never)
   uint32_t _text_last[FILTER_RULE_COUNT];     // throttle state per text rule
   mesh::Radio *_radio;   // optional: airtime estimate for the saved-airtime stat
@@ -111,6 +114,15 @@ class Filter {
 
   // Consumes one slot of this payload type's rate budget; true when over it.
   bool overRateLimit(uint8_t type);
+
+  // Per-flow limiter: false when the packet's flow is out of tokens.
+  bool flowAllow(const mesh::Packet *packet);
+  // 1, or the configured multiplier when the packet is to or from a saved,
+  // non-guest access-list entry.
+  uint8_t flowMult(const mesh::Packet *packet, uint8_t cls) const;
+  void handleFlowCommand(FILESYSTEM *fs, const char **parts, int n, char *reply);
+  void formatFlow(char *reply) const;
+  void formatFlowStats(char *reply) const;
 
   // Rebuild the per-type rate limiters from _prefs. Every path that replaces
   // the prefs (defaults, reset, load) must end here, or the limiters keep
@@ -151,8 +163,13 @@ public:
     memset(_sender_last, 0, sizeof(_sender_last));
     memset(_text_last, 0, sizeof(_text_last));
     initLimiters();
+    _flow.configure(_prefs.flow.rules);
+    _flow.clear();
   }
-  void resetStats(void) { _cnt.reset(); }
+  void resetStats(void) {
+    _cnt.reset();
+    _flow.resetStats();
+  }
   bool allowPacketForward(const mesh::Packet *packet);
   bool hasPriority(const mesh::Packet *packet);
   static bool srcHash(const mesh::Packet *packet, uint8_t *out);

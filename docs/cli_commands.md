@@ -440,6 +440,27 @@ filter whitelist on
 
 ---
 
+### Per-flow limits
+**Usage:**
+- `filter flow` — show the settings
+- `filter flow on|off`
+- `filter flow <req|conv|group|anon> <burst> <secs>`
+- `filter flow direct on|off`
+- `filter flow acl <multiplier>`
+- `filter flow clear` — forget every tracked flow
+- `filter stats flow` — tracked flows, machine-made flows, evictions and drops per class
+
+**Parameters:**
+- `burst`: `0`–`255` packets a flow may send back to back; `0` turns the class off.
+- `secs`: `1`–`3600`, seconds for an empty bucket to refill completely.
+- `multiplier`: `1`–`16` (default `4`), bucket and refill multiplier for flows to or from saved, non-guest access-list contacts.
+
+**Default:** off; `req 3/60s`, `conv 6/20s`, `group 10/12s`, `anon 4/150s`; direct off.
+
+**Note:** Each conversation gets its own token bucket, checked before the shared per-type rate limit: `req` = REQ/RESPONSE and `conv` = TXT_MSG/PATH keyed on destination + source hash, `group` = group text keyed on channel hash + first relay hop, `anon` = logins keyed on destination + sender key prefix. With `direct on` direct-routed packets are limited too (the rest of the filter still ignores them). Flows with machine-like timing refill at half the rate. Up to 32 flows are tracked in RAM (512 bytes). Follows `filter on/off` and `filter dryrun`. See [packet_filter_reference.md](packet_filter_reference.md#per-flow-limits).
+
+---
+
 ### Minimum SNR
 **Usage:**
 - `filter snr` — show the current minimum
