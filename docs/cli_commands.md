@@ -324,6 +324,8 @@ filter
 - `filter stats age` — group texts dropped by the message age limit (`filter age <minutes>|off`)
 - `filter stats allow` — per allow exception, the messages from senders it covers
 - `filter stats snr` — floods dropped by the minimum SNR
+- `filter stats loop` — looped floods dropped by the loop check, per packet type
+- `filter stats whitelist` — group texts dropped because their channel is not whitelisted
 
 **Example:**
 ```text
@@ -365,7 +367,7 @@ filter stats hops
 
 ---
 
-### Channel filtering (GRP_TXT)
+### Channel filtering (GRP_TXT, GRP_DATA)
 **Usage:**
 - `filter channel list`
 - `filter channel add <#name | Public>`
@@ -373,9 +375,33 @@ filter stats hops
 - `filter channel remove <#name | Public>`
 
 **Parameters:**
-- `name`: Channel name to block, starting with `#` (the key is derived from the whole name, `#` included), or `Public` for the public channel. Any other name is refused. Group-text packets on a blocked channel are dropped.
+- `name`: Channel name to block, starting with `#` (the key is derived from the whole name, `#` included), or `Public` for the public channel. Any other name is refused. Group-text and group-data packets on a blocked channel are dropped.
 
 **Note:** Up to 16 channels can be blocked. The value in brackets is the channel hash byte. A plain `add` drops a packet only when its MAC also checks out under the channel's key, so other channels sharing the hash byte (about one in 256) are still forwarded. `add hash` drops on the hash byte alone and is listed with `hash`; adding a listed channel again switches its mode. Drops per channel are reported by `filter stats channel`.
+
+---
+
+### Channel whitelist (GRP_TXT, GRP_DATA)
+**Usage:**
+- `filter whitelist` — show the usage
+- `filter whitelist on` / `filter whitelist off`
+- `filter whitelist list`
+- `filter whitelist add <#name | Public | hex byte>`
+- `filter whitelist add hash <#name | Public>`
+- `filter whitelist remove <name>`
+
+**Parameters:**
+- `name`: A channel name starting with `#`, `Public`, or a private channel's hash byte as two hex digits (for example `5A` or `0x5a`).
+
+**Example:**
+```text
+filter whitelist add Public
+filter whitelist add #regio-noord
+filter whitelist on
+> Filter: whitelist on
+```
+
+**Note:** When on and not empty, only group texts and group data on a listed channel are relayed; an empty list has no effect. Matching is the same as `filter channel`: a plain `add` also checks the MAC under the channel's key, `add hash` and a hex byte match the hash byte alone. Public and watched channels (`filter watch`) are relayed only when listed. The block list is checked first, dry-run is honoured, and all other packet types (direct messages, adverts, ACKs, paths, requests, trace) are never affected. Not to be confused with `filter allow`, which lets a sender past the sender/text rules. Up to 16 channels. Drops are reported by `filter stats whitelist`.
 
 ---
 
@@ -423,6 +449,17 @@ filter stats hops
 - `dB`: `-30` to `20`, in quarter-dB steps (`-7`, `-7.5`, `-7.25`).
 
 **Note:** A flood heard below this SNR is not relayed. Direct-routed and priority packets are never affected. Drops are reported by `filter stats snr`.
+
+---
+
+### Loop check
+**Usage:**
+- `filter loop` — show the current state
+- `filter loop <on|off>`
+
+**Default:** `off`
+
+**Note:** Drops a flood whose path holds the same repeater hash twice: it went round a loop of repeaters. Only 2- and 3-byte path hashes are checked (1-byte hashes collide too often to show a loop); direct-routed and priority packets are never affected. Unlike `set loop.detect`, which only looks for this repeater's own ID, it catches a loop between any repeaters on the way. It runs before the rate limits, so a looped flood never uses up a rate budget. Drops are reported by `filter stats loop`. See [packet_filter_reference.md](packet_filter_reference.md#loop-check).
 
 ---
 
@@ -478,7 +515,7 @@ filter stats hops
 - `sender`: A sender pattern, as for `filter sender`.
 - `channel` (optional): `Public`, a watched channel's name, or a `#name`; omitted or `any` means every channel the rules read.
 
-**Note:** Up to 8. An exception only skips the sender and text rules, not the rate limit, the age limit or channel blocking. Remove one with the channel it was added with. Counts are reported by `filter stats allow`.
+**Note:** Up to 8. An exception only skips the sender and text rules, not the rate limit, the age limit, channel blocking or the channel whitelist (`filter whitelist`, which picks channels, not senders). Remove one with the channel it was added with. Counts are reported by `filter stats allow`.
 
 ---
 
@@ -702,6 +739,7 @@ Refer to the node's manual for the correct settings to use.
 **Notes:**
 - This controls the external LoRa FEM receive-path LNA where the board supports it.
 - This is separate from `radio.rxgain`, which controls the radio chip receive gain mode.
+- On a repeater a successful change restarts the noise floor estimate once the radio is idle, so it follows the change in gain at once instead of staying at the old level.
 
 ---
 

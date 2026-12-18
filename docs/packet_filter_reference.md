@@ -10,7 +10,9 @@ The filter can selectively block forwarded packets based on:
 * Minimum SNR of a received flood
 * Blocked path prefixes (isolate one upstream repeater)
 * Minimum path hash size
-* Name of a group channel
+* Looped floods (the same repeater twice in the path)
+* Name of a group channel (block list), or a channel whitelist that relays
+  only the listed channels
 * Sender name or message text of a group text (block, throttle, or dose),
   with allow exceptions for senders that must always get through
 * Malformed group text messages
@@ -48,8 +50,14 @@ that setting actually dropped. See [Statistics](#statistics).
 | `filter rate <type> <limit> <secs> [soft]` | Set a rate limit (optional soft cutoff) |
 | `filter channel list` | Blocked channels |
 | `filter channel add [hash]` / `filter channel remove` | Block or unblock a channel (by key, or by hash byte only) |
+| `filter whitelist` | Whitelist help |
+| `filter whitelist on` / `filter whitelist off` | Relay only the whitelisted channels' group text and group data, or every channel (see [Channel Whitelist](#channel-whitelist)) |
+| `filter whitelist list` | Whitelisted channels |
+| `filter whitelist add [hash] <#name \| Public \| hex byte>` / `filter whitelist remove <name>` | Add or remove a whitelisted channel |
 | `filter hash` | Current minimum path hash size |
 | `filter hash <bytes>` | Set the minimum path hash size |
+| `filter loop` | Current loop check state |
+| `filter loop on` / `filter loop off` | Drop floods that went round a loop of repeaters (see [Loop Check](#loop-check)) |
 | `filter malformed` | Current malformed scan state |
 | `filter malformed on` / `filter malformed off` | Enable or disable the malformed scan |
 | `filter advert` | Current per-origin advert window and cache fill |
@@ -76,7 +84,7 @@ The same list is available on the device:
 
 ```text
 filter help
-> filter [help|on|off|reset|dryrun|types|count|stats|hops|rate|channel|hash|malformed|advert|path|sender|text|watch|allow|age|snr]
+> filter [help|on|off|reset|dryrun|types|count|stats|hops|rate|channel|hash|malformed|advert|path|sender|text|watch|allow|age|snr|loop|whitelist]
 ```
 
 Commands that change a setting reply `> Filter: OK` unless noted otherwise.
@@ -709,7 +717,70 @@ filter channel remove #test
 
 Up to **16 channels** can be blocked.
 
-Only **Group Text (GRP_TXT)** packets are affected.
+Only **Group Text (GRP_TXT)** and **Group Data (GRP_DATA)** packets are
+affected. Group data only gets the channel match: the malformed scan, the age
+limit and the sender and text rules read group text alone.
+
+---
+
+# Channel Whitelist
+
+The block list cannot keep up when new channels keep appearing. A repeater
+that should carry only a few channels lists those instead: with the whitelist
+on and at least one entry, a group text or group datagram is relayed only when
+its channel is on the list.
+
+```text
+filter whitelist add Public
+> Filter: whitelist Public added
+filter whitelist add #regio-noord
+> Filter: whitelist #regio-noord added
+filter whitelist on
+> Filter: whitelist on
+filter whitelist list
+Public (11),#regio-noord (5F)
+```
+
+An entry matches the way a block list entry does:
+
+* `add <#name | Public>`: the hash byte, and the MAC must check out under the
+  channel's key, so another channel that only shares the hash byte is not let
+  through.
+* `add hash <#name | Public>`: the hash byte alone, so every channel sharing it
+  passes too. Listed with `hash`.
+* `add <hex byte>`, for example `add 5A` or `add 0x5a`: a private channel, which has no
+  `#name` to derive its key from, by its hash byte. It always matches on the
+  byte alone (about one channel in 256 shares it) and is listed as
+  `5A (5A hash)`. The channel hash byte of a private channel is shown by the
+  apps, and by `filter watch list` once the channel is watched with its key.
+
+Adding an entry again switches its mode, as with the block list. Remove one by
+the name it is listed under (`filter whitelist remove 5A` for a hash byte).
+
+Rules:
+
+* Only **Group Text (GRP_TXT)** and **Group Data (GRP_DATA)** packets are
+  affected. Direct messages, adverts, ACKs, paths, requests and trace are never
+  touched. A group datagram too short to hold a channel hash and a MAC is left
+  alone.
+* **Public and watched channels are not special.** Public is relayed only when
+  it is on the list, and a channel on the watch list (`filter watch`) is only
+  read by the content rules, not let through. List them explicitly.
+* The block list (`filter channel`) is checked first: a channel on both lists
+  is dropped and counted under `filter stats channel`.
+* An empty whitelist has no effect, even when switched on
+  (`> Filter: whitelist on (empty, no effect)`), so removing the last entry
+  relays every channel again.
+* Dry-run is honoured: the drop is counted, and the packet still relayed.
+* Group text that the whitelist lets through still faces the malformed scan,
+  the age limit, the sender and text rules and the rate limit.
+
+The whitelist is not the same as `filter allow`: an allow exception lets a
+*sender* past the sender and text rules, while the whitelist decides which
+*channels* are relayed at all.
+
+Drops are reported by `filter stats whitelist`. Up to **16 channels** can be
+listed, the same as the block list.
 
 ---
 
@@ -753,6 +824,41 @@ Default:
 
 ```text
 1
+```
+
+---
+
+# Loop Check
+
+A flood that went round a loop of repeaters carries the same repeater in its
+path twice. With the loop check on, the repeater does not relay such a flood:
+
+```text
+filter loop
+> Filter: loop check off
+filter loop on
+> Filter: loop check on
+```
+
+Only paths with 2- or 3-byte hashes are checked. With 1-byte hashes two
+different repeaters share a hash once in 256, so on a long path a repeat does
+not show a loop, and those floods are never touched. Direct-routed packets and
+priority packets of ACL contacts are never affected.
+
+The core setting `set loop.detect` only looks for *this* repeater's own ID in
+the path. The loop check catches a loop between any repeaters on the way,
+before the packet comes round to this one.
+
+The check runs right after the [minimum path hash size](#minimum-path-hash-size)
+and before the path block, hop limits and rate limits, so a looped flood never
+uses up the rate budget of its packet type. It follows `filter on` / `filter off`
+and [dry-run](#dry-run), and its drops count toward the saved airtime. Drops
+are reported by `filter stats loop`.
+
+Default:
+
+```text
+off
 ```
 
 ---
@@ -888,7 +994,7 @@ detail that would not fit on the summary line.
 
 ```text
 filter stats
-> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr ]
+> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr | loop | whitelist ]
 ```
 
 An unknown topic returns that same list.
@@ -911,6 +1017,8 @@ printing an empty table:
 | `filter stats age` | `> Filter: message age limit off`, when no limit is set |
 | `filter stats allow` | `None`, when no exception is set |
 | `filter stats snr` | `> Filter: min SNR off`, when no minimum is set |
+| `filter stats loop` | `> Filter: loop check off`, or `> Filter: loop check on, no loops dropped` |
+| `filter stats whitelist` | `> Filter: whitelist off`, when the whitelist is off |
 
 The counters live in RAM, so this is also what you see after a reboot or a
 `clear stats`.
@@ -953,6 +1061,16 @@ rather than abuse — nodes flood with 1-byte path hashes by default.
 filter stats channel
 #bot (a3): 412, #test (5c): 0
 ```
+
+### whitelist
+
+```text
+filter stats whitelist
+> Whitelist: on, 3 channels, dropped 2210
+```
+
+An empty list adds `(empty, inactive)` after the channel count. Whitelist drops
+are not part of the `filter` summary line.
 
 ### malformed
 
@@ -999,6 +1117,17 @@ it is sized for (more still work; see [Per-Origin Advert Window](#per-origin-adv
 filter stats snr
 > Min SNR: -7.5dB, dropped 204
 ```
+
+### loop
+
+```text
+filter stats loop
+> Loop check on: dropped 61
+  Types: 05:40, 04:15, 02:6
+```
+
+The total, then the packet types the looped floods carried, most first. Drops
+counted before the check was turned off stay visible until `clear stats`.
 
 ### age
 
@@ -1071,6 +1200,7 @@ The following settings persist across reboots:
 * Hop limits
 * Rate limits
 * Blocked channels
+* Channel whitelist (on/off and its entries)
 * Minimum hash size
 * Malformed message filtering
 * Dry-run
@@ -1079,6 +1209,7 @@ The following settings persist across reboots:
 * Sender rules, text rules, allow exceptions and the watch list (including private channel keys)
 * Minimum SNR
 * Message age limit
+* Loop check
 
 Files written by older firmware are shorter; the settings they do not contain
 load at their defaults. The advert origin cache is not persisted.
@@ -1186,6 +1317,7 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 * Path prefixes are matched against one path entry at a time; a prefix longer than a 2- or 3-byte hash matches an entry equal to its first bytes, and is never cut down to a 1-byte entry.
 * Sender and text rules read only Public and watched channels (`#name` or private), only plain group texts, and match names as text, not verified identities.
 * The minimum SNR applies to every relayed flood; direct-routed and priority packets bypass it.
+* The loop check only reads paths with 2- or 3-byte hashes; floods with 1-byte hashes are never dropped by it.
 * The message age limit reads the same channels and trusts the repeater's clock; it is inactive while that clock is not set.
 * Statistics live in RAM only. They are cleared on reboot and by `clear stats`, and they are never written to `/filter_prefs`.
 * Counters saturate at their maximum rather than wrapping around to zero.
@@ -1215,11 +1347,13 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 | `> Filter: error <dB> range is -30 to 20, or off` | Minimum SNR out of range or not a number |
 | `> Filter: syntax error 'filter malformed <on \| off>'` | Wrong argument |
 | `> Filter: syntax error 'filter dryrun <on \| off>'` | Wrong argument |
+| `> Filter: syntax error 'filter loop <on \| off>'` | Wrong argument |
 | `> Filter: syntax error 'filter hops <type> <max_hops>'` | Wrong number of arguments |
 | `> Filter: syntax error 'filter rate <type> <limit> <secs> [soft]'` | Wrong number of arguments, or a window that is not a number |
+| `> Filter: error whitelist is #name, Public or a hash byte` | `filter whitelist add` with a name that is not a `#name`, `Public` or two hex digits with an optional `0x` (also `add hash` without a name) |
 | `> Filter: error channel is #name or Public` | `filter channel add` with a name that does not start with `#` and is not `Public` (also `filter channel add hash` without a name) |
 | `> Filter: error watch is #name, or <name> <hex key>` | `filter watch add` without a key and with a name that does not start with `#` |
 | `> Filter: syntax error 'filter channel [list \| add [hash] \| remove] <#name \| Public>'` | Wrong number of arguments |
-| `Failed` | `filter channel add` with the list full or a name over 31 characters, or `remove` with no such channel; `filter path add` with the list full or the prefix already blocked, or `remove` with no such prefix; the same for `filter sender`, `filter text`, `filter watch` and `filter allow` (`watch add Public` also fails: it is always watched; `allow add` fails for a channel that is not Public, watched or a `#name`, and `allow remove` needs the channel the exception was added with) |
+| `Failed` | `filter channel add` with the list full or a name over 31 characters, or `remove` with no such channel; `filter path add` with the list full or the prefix already blocked, or `remove` with no such prefix; the same for `filter sender`, `filter text`, `filter watch`, `filter allow` and `filter whitelist` (`watch add Public` also fails: it is always watched; `allow add` fails for a channel that is not Public, watched or a `#name`, and `allow remove` needs the channel the exception was added with) |
 
 An unknown `filter stats` topic is not an error: it returns the list of topics.

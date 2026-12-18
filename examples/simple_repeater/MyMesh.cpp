@@ -1813,6 +1813,11 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     if (sets_clock && memcmp(reply, "OK", 2) == 0) {
       _mesh_clock.markExternal(MeshClock::SRC_ADMIN);
     }
+    // The FEM LNA moves every RSSI reading by about 20 dB, more than the noise
+    // floor estimate can follow: start it over once the radio is free.
+    if (strncmp(command, "set radio.fem.rxgain ", 21) == 0 && strncmp(reply, "OK", 2) == 0) {
+      noise_floor_reset_pending = true;
+    }
   }
 }
 
@@ -1922,6 +1927,13 @@ void MyMesh::loop() {
 
   mesh::Mesh::loop();
   radio2Loop();
+
+  if (noise_floor_reset_pending && !isSending() && !_radio->isReceiving()) {
+    _radio->resetAGC();
+    // resetAGC() starts the noise floor over at 0, unless it found a packet
+    // arriving after all: then try again on the next loop
+    noise_floor_reset_pending = _radio->getNoiseFloor() != 0;
+  }
 
   if (next_flood_advert && millisHasNowPassed(next_flood_advert)) {
     mesh::Packet *pkt = createSelfAdvert();
