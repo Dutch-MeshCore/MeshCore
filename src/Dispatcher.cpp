@@ -144,6 +144,13 @@ void Dispatcher::loop() {
     next_agc_reset_time = futureMillis(getAGCResetInterval());
   }
 
+  if (nf_restart_pending && !_radio->isReceiving()) {
+    _radio->resetAGC();
+    // resetAGC() starts the noise floor over at 0, unless it found a packet
+    // arriving after all: then try again on the next loop
+    nf_restart_pending = _radio->getNoiseFloor() != 0;
+  }
+
   // check inbound (delayed) queue
   {
     Packet* pkt = _mgr->getNextInbound(_ms->getMillis());

@@ -212,6 +212,7 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
     // hook for variant-specific CLI processing
     if (_board->handleCommand(command, sender_timestamp, reply)) {
       if (_prefs->isDirty()) { savePrefs(); }
+      if (mesh::Dispatcher::isRxGainChange(command, reply)) _callbacks->onRxGainChanged();
       return;
     }
 
