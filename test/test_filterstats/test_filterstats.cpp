@@ -615,11 +615,11 @@ TEST(FilterStatsCounters, RecordPathSplitsBySlot) {
 TEST(FilterStatsCounters, RecordPathKeepsTotalWhenSlotIsOutOfRange) {
   Counters c;
 
-  FilterStat::recordPath(c, FILTER_PATH_COUNT);
+  FilterStat::recordPath(c, FILTER_PATH_SLOTS);
   FilterStat::recordPath(c, -1);
 
   EXPECT_EQ(2u, c.path);
-  for (int i = 0; i < FILTER_PATH_COUNT; i++) EXPECT_EQ(0u, c.path_slot[i]);
+  for (int i = 0; i < FILTER_PATH_SLOTS; i++) EXPECT_EQ(0u, c.path_slot[i]);
 }
 
 TEST(FilterStatsCounters, RecordAirAccumulatesSaturating) {

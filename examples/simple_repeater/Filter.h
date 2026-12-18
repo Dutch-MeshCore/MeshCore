@@ -28,6 +28,11 @@
 // Channels `filter whitelist` can hold; the same as the block list.
 #define FILTER_WHITELIST_COUNT 16
 
+// Prefixes `filter path` can hold: the first FILTER_PATH_COUNT are stored where
+// they always were in /filter_prefs, the rest in path_more at the end.
+#define FILTER_PATH_REPEATER FILTER_PATH_SLOTS
+#define FILTER_PATH_MORE (FILTER_PATH_REPEATER - FILTER_PATH_COUNT)
+
 static const uint8_t PUBLIC_CHANNEL_SECRET[PUB_KEY_SIZE] = { 0x8B, 0x33, 0x87, 0xE9, 0xC5, 0xCD, 0xEA, 0x6A,
                                                              0xC9, 0xE5, 0xED, 0xBA, 0xA1, 0x15, 0xCD, 0x72,
                                                              0,    0,    0,    0,    0,    0,    0,    0,
@@ -103,6 +108,11 @@ struct FilterPrefs {
   uint8_t advert_time = false;                      // drop replayed / future-stamped adverts
   uint16_t advert_skew_mins = ADVTIME_SKEW_DEFAULT; // how far ahead of our clock an advert may be
   FlowPrefs flow;                                   // per-flow limiter (FlowLimiter.h), 20 bytes
+  // `filter path`: prefixes 9-16 (path_block holds 1-8; a file without this
+  // field loads them empty), and `filter path first`: match only the first
+  // this-many hops, 0 = any hop as before.
+  PathPrefix path_more[FILTER_PATH_MORE] = {};
+  uint8_t path_first = 0;
 };
 static_assert(PAYLOAD_TYPE_COUNT == 12, "unscoped_hops initialiser lists one entry per payload type");
 
@@ -119,7 +129,18 @@ class Filter {
   mesh::Radio *_radio;   // optional: airtime estimate for the saved-airtime stat
   Counters _cnt;
   FilterChecks::CheckCounters _chk;
+  PathPrefix _paths[FILTER_PATH_REPEATER];   // the whole path block list; _prefs holds it in two parts
   uint32_t _rng_state;
+
+  // _paths -> the two parts in _prefs, after every change and before a save.
+  void storePaths() {
+    memcpy(_prefs.path_block, _paths, sizeof(_prefs.path_block));
+    memcpy(_prefs.path_more, _paths + FILTER_PATH_COUNT, sizeof(_prefs.path_more));
+  }
+  void loadPaths() {
+    memcpy(_paths, _prefs.path_block, sizeof(_prefs.path_block));
+    memcpy(_paths + FILTER_PATH_COUNT, _prefs.path_more, sizeof(_prefs.path_more));
+  }
 
   // Every drop funnels through here so dry-run and the airtime estimate apply
   // to every reason alike. Returns the forwarding verdict.
@@ -167,6 +188,7 @@ public:
     memset(_sender_last, 0, sizeof(_sender_last));
     memset(_text_last, 0, sizeof(_text_last));
     initLimiters();
+    loadPaths();
   }
   void setRadio(mesh::Radio *radio) { _radio = radio; }
   void resetPrefs(void) {
@@ -177,6 +199,7 @@ public:
     memset(_sender_last, 0, sizeof(_sender_last));
     memset(_text_last, 0, sizeof(_text_last));
     initLimiters();
+    loadPaths();
     _flow.configure(_prefs.flow.rules);
     _flow.clear();
   }
@@ -206,6 +229,7 @@ public:
   static bool parseHashByte(const char *text, uint8_t *hash);
   bool addPath(const char *hex, char *formatted);
   bool removePath(const char *hex, char *formatted);
+  void formatPathFirst(char *reply) const;
   bool addSenderRule(const char *name, uint16_t secs, uint8_t prob);
   bool removeSenderRule(const char *name);
   bool addTextRule(const char *text, uint16_t secs, uint8_t prob);

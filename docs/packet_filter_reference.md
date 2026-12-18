@@ -82,6 +82,7 @@ that setting actually dropped. See [Statistics](#statistics).
 | `filter snr <dB>` / `filter snr off` | Do not relay floods heard below this SNR (-30 to 20 dB; see [Minimum SNR](#minimum-snr)) |
 | `filter path list` | Blocked path prefixes |
 | `filter path add <hex>` / `filter path remove <hex>` | Block or unblock a path prefix |
+| `filter path first [1-3 \| off]` | Match the prefixes against only the first hops of the path, or any hop (see [First hops only](#first-hops-only)) |
 | `filter sender list` | Sender rules, in evaluation order |
 | `filter sender add <name> [secs] [prob]` | Block, throttle or dose a sender (see [Sender and text rules](#sender-and-text-rules)) |
 | `filter sender remove <name>` | Remove a sender rule |
@@ -689,8 +690,9 @@ filter path add a1b2
 ```
 
 A prefix is 2 to 8 hex digits (1 to 4 bytes), case-insensitive. Up to
-**8 prefixes** can be blocked. A packet is dropped when **any** entry of its
-path starts with a blocked prefix.
+**16 prefixes** can be blocked. A packet is dropped when **any** entry of its
+path starts with a blocked prefix (or, with `filter path first`, any of its
+first few entries).
 
 Unblock a prefix:
 
@@ -714,6 +716,45 @@ Two things to know:
   or drop 1-byte traffic altogether with `filter hash 2`.
 
 Drops per prefix are reported by `filter stats path`.
+
+## First hops only
+
+The first entries of a path are the repeaters where a packet entered the mesh;
+the later ones only passed it on. To drop traffic that *comes from* a known-bad
+area without hitting traffic that merely *travels through* it, match the
+prefixes against the first hops only:
+
+```text
+filter path first 2
+> Filter: path match first 2 hops
+filter path first off
+> Filter: path match any hop
+```
+
+* `<n>` is 1 to 3: entry 1 is the first repeater that relayed the packet. A
+  path shorter than `<n>` is checked whole.
+* The same list is used; the setting only changes which entries are compared.
+  `off` (the default) compares every entry, as before.
+* Matching is otherwise unchanged, the 1-byte rule included: a 2-digit prefix
+  matches a 1-byte entry, a longer one never does. That rule stays because a
+  1-byte hash is shared by about one repeater in 256; looking at only the first
+  hops makes a chance match less likely than in the whole path, not unlikely
+  enough to cut a full repeater ID down to one byte. To catch 1-byte traffic
+  entering through an area, add its repeaters' 2-digit prefixes, knowing each
+  one also catches every other repeater starting with them.
+* It applies to every flood packet the path list applies to; direct and
+  priority packets are never touched.
+
+**The path is not proof of where a packet came from.** Each repeater adds its
+own ID, but the sender writes the start of the path and can put any IDs there,
+or none. A sender that wants to can make its traffic look as if it entered
+somewhere else, so this is a way to cut down a nuisance, not a guarantee.
+
+`filter stats path` gets a second line with how many packets were relayed
+because the blocked prefix was only further along their path. The eight extra
+prefixes (9 to 16) add 41 bytes to `/filter_prefs`; with the list's working
+copy and per-prefix counters, the setting and the larger list take about
+160 bytes of RAM, the same on every platform (ESP32, nRF52, STM32).
 
 ---
 
@@ -1399,6 +1440,15 @@ A1B2: 412, C3: 0
 ```
 
 Drops per blocked prefix, so you can tell which entry is doing the work.
+With [`filter path first`](#first-hops-only) on, a second line counts the
+packets that were relayed because a blocked prefix was only further along the
+path:
+
+```text
+filter stats path
+A1B2: 412, C3: 0
+  First 2 hops: relayed 87 with a match further on
+```
 
 ### sender and text
 
@@ -1457,7 +1507,7 @@ The following settings persist across reboots:
 * Malformed message filtering
 * Dry-run
 * Advert window (hours)
-* Blocked path prefixes
+* Blocked path prefixes and `filter path first`
 * Sender rules, text rules, allow exceptions and the watch list (including private channel keys)
 * Minimum SNR
 * Message age limit
@@ -1544,7 +1594,9 @@ filter path add <hex prefix>
 
 Monitor `filter stats path` to confirm the entry is doing the work, and
 remember that a short prefix also catches every other repeater whose ID starts
-the same way.
+the same way. When the problem is a whole area that *injects* junk, and its
+repeaters also relay good traffic from elsewhere, list them and add
+`filter path first 1` (or 2) so only what entered the mesh there is dropped.
 
 ## Sizing a Setting Before Enforcing It
 
