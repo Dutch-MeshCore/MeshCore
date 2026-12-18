@@ -2112,6 +2112,7 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
   // hook for variant-specific CLI processing
   if (board.handleCommand(command, sender_timestamp, reply)) {
     if (_prefs.isDirty()) { savePrefs(); }
+    if (isRxGainChange(command, reply)) requestNoiseFloorRestart();
     return true;
   }
 

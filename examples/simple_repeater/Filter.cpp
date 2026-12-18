@@ -2,13 +2,45 @@
 
 #include <limits.h>
 
-// These are copied into the reply buffer verbatim. The help line is already
-// close to the limit, so guard it at compile time rather than let a future
-// subcommand overflow it silently.
+// These are copied into the reply buffer verbatim, so each is guarded at
+// compile time against FILTER_REPLY_SIZE (the 160-byte remote CLI reply).
+//
+// Help is split into groups so it never outgrows one reply: `filter help`
+// lists the core commands and the group names, `filter help <group>` lists one
+// group's settings and their `filter stats` topics. A new rule adds its name
+// to one group, so only that group's line grows; when a group's static_assert
+// fails, split the group and add the new name to FILTER_HELP's group list.
 static const char FILTER_HELP[] =
-    "> filter [help|on|off|reset|dryrun|types|count|stats|hops|rate|channel|hash|malformed|advert|path|sender|text|watch|allow|age|snr|loop|whitelist|multipart]";
+    "> filter [help|on|off|reset|dryrun|types|count|stats]\n"
+    "> filter help [limits|route|channels|content]";
+static const char FILTER_HELP_LIMITS[] =
+    "> filter [hops|rate|snr|age|advert|multipart]\n"
+    "> filter stats [hops|rate|snr|age|advert|unscoped|multipart]";
+static const char FILTER_HELP_ROUTE[] =
+    "> filter [path|loop|hash]\n"
+    "> filter stats [path|loop|hash]";
+static const char FILTER_HELP_CHANNELS[] =
+    "> filter [channel|whitelist|watch]\n"
+    "> filter stats [channel|whitelist]";
+static const char FILTER_HELP_CONTENT[] =
+    "> filter [sender|text|allow|malformed]\n"
+    "> filter stats [sender|text|allow|malformed]";
+// `filter stats` alone, or an unknown topic: the topics that belong to no
+// group, and where to find the rest. Fixed size; it does not grow per rule.
 static const char FILTER_STATS_HELP[] =
-    "> filter stats [hops|rate|channel|hash|malformed|top|advert|path|air|sender|text|allow|age|snr|loop|whitelist|unscoped|multipart]";
+    "> filter stats [top|air|<topic>]\n"
+    "> topics: filter help [limits|route|channels|content]";
+
+struct FilterHelpGroup {
+  const char* name;
+  const char* text;
+};
+static const FilterHelpGroup FILTER_HELP_GROUPS[] = {
+  { "limits", FILTER_HELP_LIMITS },
+  { "route", FILTER_HELP_ROUTE },
+  { "channels", FILTER_HELP_CHANNELS },
+  { "content", FILTER_HELP_CONTENT },
+};
 static const char FILTER_PATH_HELP[] =
     "> filter path [ list | add | remove ] <hex prefix, 2-8 digits>";
 static const char FILTER_RULE_HELP[] =
@@ -40,6 +72,10 @@ static long cliNumber(const char* s, long bad = -1) {
 }
 
 static_assert(sizeof(FILTER_HELP) <= FILTER_REPLY_SIZE, "filter help text no longer fits the reply buffer");
+static_assert(sizeof(FILTER_HELP_LIMITS) <= FILTER_REPLY_SIZE, "filter help limits no longer fits the reply buffer: split the group");
+static_assert(sizeof(FILTER_HELP_ROUTE) <= FILTER_REPLY_SIZE, "filter help route no longer fits the reply buffer: split the group");
+static_assert(sizeof(FILTER_HELP_CHANNELS) <= FILTER_REPLY_SIZE, "filter help channels no longer fits the reply buffer: split the group");
+static_assert(sizeof(FILTER_HELP_CONTENT) <= FILTER_REPLY_SIZE, "filter help content no longer fits the reply buffer: split the group");
 static_assert(sizeof(FILTER_STATS_HELP) <= FILTER_REPLY_SIZE, "filter stats help text no longer fits the reply buffer");
 static_assert(sizeof(FILTER_PATH_HELP) <= FILTER_REPLY_SIZE, "filter path help text no longer fits the reply buffer");
 static_assert(sizeof(FILTER_RULE_HELP) <= FILTER_REPLY_SIZE, "filter rule help text no longer fits the reply buffer");
@@ -404,8 +440,18 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
 
   if (n >= 3) {
 
+    // help <group>; an unknown group gets the top-level help
+    if (strcmp(parts[1], "help") == 0) {
+      strcpy(reply, FILTER_HELP);
+      for (const FilterHelpGroup& g : FILTER_HELP_GROUPS) {
+        if (strcmp(parts[2], g.name) == 0) {
+          strcpy(reply, g.text);
+          break;
+        }
+      }
+
     // stats
-    if (strcmp(parts[1], "stats") == 0) {
+    } else if (strcmp(parts[1], "stats") == 0) {
       if (strcmp(parts[2], "hops") == 0) {
         FilterStat::formatStatsHops(reply, FILTER_REPLY_SIZE, _cnt, _prefs.payload_prefs);
       } else if (strcmp(parts[2], "rate") == 0) {

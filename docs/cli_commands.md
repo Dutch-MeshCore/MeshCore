@@ -282,7 +282,8 @@ Configuration and statistics are kept apart: `filter <setting>` shows and change
 
 ### Enabling and resetting
 **Usage:**
-- `filter help` — list every subcommand
+- `filter help` — the core commands and the help groups
+- `filter help <group>` — one group's settings and their `filter stats` topics; groups: `limits` (hops, rate, snr, age, advert, multipart), `route` (path, loop, hash), `channels` (channel, whitelist, watch), `content` (sender, text, allow, malformed)
 - `filter on`
 - `filter off`
 - `filter reset` — restore the default settings (counters are not affected)
@@ -310,7 +311,7 @@ filter
 
 ### Drop statistics per topic
 **Usage:**
-- `filter stats` — list the available topics
+- `filter stats` — the topics outside the groups (`top`, `air`); the rest are listed per group by `filter help <group>`
 - `filter stats hops`
 - `filter stats rate`
 - `filter stats hash`
