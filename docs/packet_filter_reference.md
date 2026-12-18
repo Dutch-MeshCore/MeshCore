@@ -87,6 +87,10 @@ effect, so a file moved between boards loses nothing.
 | `filter whitelist on` / `filter whitelist off` | Relay only the whitelisted channels' group text and group data, or every channel (see [Channel Whitelist](#channel-whitelist)) |
 | `filter whitelist list` | Whitelisted channels |
 | `filter whitelist add [hash] <#name \| Public \| hex byte>` / `filter whitelist remove <name>` | Add or remove a whitelisted channel |
+| `filter whitelist limit` | Daily limit for channels not on the whitelist (see [Daily limit](#daily-limit-for-unlisted-channels)) |
+| `filter whitelist limit <1-9999>` / `filter whitelist limit off` | Let each unlisted channel send this many group packets a day, or drop them all |
+| `filter whitelist limit hour <0-23>` | UTC hour of the daily check (default 0) |
+| `filter whitelist limit list` / `filter whitelist limit reset` | Counted and blocked hash bytes; release them all |
 | `filter hash` | Current minimum path hash size |
 | `filter hash <bytes>` | Set the minimum path hash size |
 | `filter loop` | Current loop check state |
@@ -1046,6 +1050,67 @@ The whitelist is not the same as `filter allow`: an allow exception lets a
 Drops are reported by `filter stats whitelist`. Up to **16 channels** can be
 listed, the same as the block list.
 
+## Daily limit for unlisted channels
+
+A strict whitelist drops a new channel's very first message. With a daily
+limit an unlisted channel may still send a few group texts or datagrams a
+day, and only a channel that floods is blocked:
+
+```text
+filter whitelist limit 20
+> Filter: whitelist limit 20/day, check 00 UTC in 13h41m, blocked 0
+filter whitelist limit hour 4
+> Filter: whitelist limit check 04 UTC
+```
+
+* Each unlisted channel may send `<n>` (1-9999) group packets per day. The
+  next one is dropped, and so is every later one until the daily check.
+* At the daily check a channel that went over **stays blocked one more day**;
+  every other channel starts the new day with a fresh budget. A blocked channel
+  is still counted, so one that keeps sending more than `<n>` a day stays
+  blocked until it has a quiet day.
+* Channels are counted by their **hash byte**, the only thing a repeater can
+  see of a channel it has no key for. Channels that share a hash byte (about
+  one in 256) **share one budget**, and a flood on one blocks the others too.
+  A private channel that must never be blocked belongs on the whitelist.
+* Listed channels are never counted. The block list still wins, and with the
+  whitelist off or empty the limit does nothing.
+* `filter whitelist limit off` drops every unlisted packet again, as without a
+  limit, and forgets the counts.
+
+The daily check runs at the set UTC hour (`filter whitelist limit hour`,
+default 0). It does not trust the clock alone:
+
+* Two checks are always at least **20 hours of uptime** apart, so a clock that
+  is corrected forwards, or jumps back and forth over the check hour, cannot
+  release a channel early.
+* If **26 hours of uptime** pass without a check (the clock went back and the
+  check hour came round twice in one day, say), the check runs anyway. After
+  such a late check the following checks move back to the set hour within a
+  few days.
+* Without a set clock (it is set by the companion app or `clock sync`), the
+  check runs every 24 hours of uptime. Setting the clock later is not taken as
+  passing the check hour.
+
+The counts and blocks are kept in RAM and **start afresh at every reboot**.
+They change with almost every group packet, so storing them would mean a
+flash write per message or a block lost anyway on a crash; after a reboot the
+clock may also be unset, so a stored block could not be timed. A channel that
+is still flooding is blocked again as soon as it uses up its new budget. The
+limit and the check hour themselves are stored.
+
+```text
+filter whitelist limit list
+3A:412 over, C3:2 held, 7F:12, 01:3
+```
+
+Blocked hash bytes come first: `over` went over today, `held` went over the day
+before and is blocked for today. Then every byte that sent something today,
+most first. `filter whitelist limit reset` releases every byte at once.
+Over-budget drops count as whitelist drops, honour dry-run and add to the
+saved airtime; `filter stats whitelist` gets a second line with the limit's own
+counts. The counts take about 570 bytes of RAM, whether the limit is on or off.
+
 ---
 
 # Minimum Path Hash Size
@@ -1339,7 +1404,16 @@ filter stats whitelist
 ```
 
 An empty list adds `(empty, inactive)` after the channel count. Whitelist drops
-are not part of the `filter` summary line.
+are not part of the `filter` summary line. With a
+[daily limit](#daily-limit-for-unlisted-channels) a second line shows how many
+unlisted packets were relayed within their budget and dropped over it (those
+are part of `dropped` above), and how many hash bytes are blocked now:
+
+```text
+filter stats whitelist
+> Whitelist: on, 3 channels, dropped 2210
+  Limit 20/day: passed 340, over 412, blocked 2
+```
 
 ### malformed
 
@@ -1486,7 +1560,7 @@ The following settings persist across reboots:
 * Hop limits
 * Rate limits
 * Blocked channels
-* Channel whitelist (on/off and its entries)
+* Channel whitelist (on/off and its entries), its daily limit and check hour
 * Minimum hash size
 * Malformed message filtering
 * Dry-run
@@ -1499,8 +1573,8 @@ The following settings persist across reboots:
 * Per-flow limits (on/off, class buckets, direct, ACL multiplier)
 
 Files written by older firmware are shorter; the settings they do not contain
-load at their defaults. The advert origin cache and the flow table are not
-persisted.
+load at their defaults. The advert origin cache, the flow table and the
+whitelist limit's counts and blocks are not persisted.
 
 ---
 

@@ -147,6 +147,7 @@ TEST_F(LiteTest, CompiledOutCommandsSaySo) {
     { NO_FLOW, "filter flow req 5 60", "flow" },
     { NO_WHITELIST, "filter whitelist", "whitelist" },
     { NO_WHITELIST, "filter whitelist add #test", "whitelist" },
+    { NO_WHITELIST, "filter whitelist limit 20", "whitelist" },
     { NO_MULTIPART, "filter multipart", "multipart" },
     { NO_MULTIPART, "filter multipart on", "multipart" },
     { NO_UNSCOPED, "filter hops unscoped", "hops unscoped" },
