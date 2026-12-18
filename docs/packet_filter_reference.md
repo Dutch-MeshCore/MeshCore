@@ -119,6 +119,10 @@ filter help limits
 | `channels` | channel, whitelist, watch | channel, whitelist |
 | `content` | sender, text, allow, malformed | sender, text, allow, malformed |
 
+The Toolbox reads these replies to find out which filter features a radio
+has, so the group names, the names in them and the two-line format do not
+change; a new feature only adds names (or, when a group is full, a new group).
+
 An unknown group returns the `filter help` reply. A new rule is added to one
 group, so only that group's reply grows; the first line of `filter help` keeps
 its `> filter [help|...` shape.

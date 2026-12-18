@@ -35,6 +35,12 @@ struct FilterHelpGroup {
   const char* name;
   const char* text;
 };
+// Contract with the Toolbox, which reads `filter help <group>` to find out which
+// filter features a radio has. Do not rename the groups (limits, route,
+// channels, content) or the command and stats topic names in them, and keep
+// the two-line format: `> filter [...]`, then `> filter stats [...]`. Every
+// stats topic appears in exactly one group. Splitting a group only adds a new
+// group name; the existing names keep answering. test_filter_help pins this.
 static const FilterHelpGroup FILTER_HELP_GROUPS[] = {
   { "limits", FILTER_HELP_LIMITS },
   { "route", FILTER_HELP_ROUTE },
