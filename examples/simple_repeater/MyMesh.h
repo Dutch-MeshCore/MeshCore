@@ -471,6 +471,7 @@ public:
 
   void saveIdentity(const mesh::LocalIdentity& new_id) override;
   void clearStats() override;
+  void onRxGainChanged() override { requestNoiseFloorRestart(); }
 
   void handleCommand(uint32_t sender_timestamp, char* command, char* reply);
   void loop();
