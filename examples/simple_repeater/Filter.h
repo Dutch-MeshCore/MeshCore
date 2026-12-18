@@ -8,8 +8,10 @@
 
 #include "AdvertLimiter.h"
 #include "AdvertTime.h"
+#include "ChannelBudget.h"
 #include "ChannelKey.h"
 #include "FilterChecks.h"
+#include "FilterFeatures.h"
 #include "FilterStats.h"
 #include "FlowLimiter.h"
 #include "Limiter.h"
@@ -108,6 +110,12 @@ struct FilterPrefs {
   uint8_t advert_time = false;                      // drop replayed / future-stamped adverts
   uint16_t advert_skew_mins = ADVTIME_SKEW_DEFAULT; // how far ahead of our clock an advert may be
   FlowPrefs flow;                                   // per-flow limiter (FlowLimiter.h), 20 bytes
+  // `filter whitelist limit`: an unlisted channel may still send this many
+  // group packets a day (0 = off: every one is dropped, as before), counted per
+  // hash byte and checked daily at whitelist_limit_hour UTC. Appended like the
+  // fields above; the counts and blocks themselves are kept in RAM only.
+  uint16_t whitelist_limit = 0;
+  uint8_t whitelist_limit_hour = 0;
   // `filter path`: prefixes 9-16 (path_block holds 1-8; a file without this
   // field loads them empty), and `filter path first`: match only the first
   // this-many hops, 0 = any hop as before.
@@ -122,13 +130,20 @@ class Filter {
   FilterPrefs _prefs;
   Limiter _limiters[PAYLOAD_TYPE_COUNT];
   AdvertLimiter _advert;
+#ifndef DMC_NO_FILTER_ADVERT_TIME
   AdvertTime _advtime;
+#endif
+#ifndef DMC_NO_FILTER_FLOW
   FlowLimiter _flow;
+#endif
   uint32_t _sender_last[FILTER_RULE_COUNT];   // throttle state per sender rule (millis, 0 = never)
   uint32_t _text_last[FILTER_RULE_COUNT];     // throttle state per text rule
   mesh::Radio *_radio;   // optional: airtime estimate for the saved-airtime stat
   Counters _cnt;
   FilterChecks::CheckCounters _chk;
+#ifndef DMC_NO_FILTER_WHITELIST
+  ChannelBudget _budget;   // per-hash-byte counts for `filter whitelist limit`
+#endif
   PathPrefix _paths[FILTER_PATH_REPEATER];   // the whole path block list; _prefs holds it in two parts
   uint32_t _rng_state;
 
@@ -149,6 +164,7 @@ class Filter {
   // Consumes one slot of this payload type's rate budget; true when over it.
   bool overRateLimit(uint8_t type);
 
+#ifndef DMC_NO_FILTER_FLOW
   // Per-flow limiter: false when the packet's flow is out of tokens.
   bool flowAllow(const mesh::Packet *packet);
   // 1, or the configured multiplier when the packet is to or from a saved,
@@ -157,6 +173,7 @@ class Filter {
   void handleFlowCommand(FILESYSTEM *fs, const char **parts, int n, char *reply);
   void formatFlow(char *reply) const;
   void formatFlowStats(char *reply) const;
+#endif
 
   // Rebuild the per-type rate limiters from _prefs. Every path that replaces
   // the prefs (defaults, reset, load) must end here, or the limiters keep
@@ -195,18 +212,30 @@ public:
     _prefs = FilterPrefs();
     _advert.setWindowHours(0);
     _advert.clear();
+#ifndef DMC_NO_FILTER_ADVERT_TIME
     _advtime.clear();
+#endif
     memset(_sender_last, 0, sizeof(_sender_last));
     memset(_text_last, 0, sizeof(_text_last));
     initLimiters();
     loadPaths();
+#ifndef DMC_NO_FILTER_FLOW
     _flow.configure(_prefs.flow.rules);
     _flow.clear();
+#endif
+#ifndef DMC_NO_FILTER_WHITELIST
+    _budget.start(millis(), _rtc->getCurrentTime());
+#endif
   }
   void resetStats(void) {
     _cnt.reset();
     _chk.reset();
+#ifndef DMC_NO_FILTER_FLOW
     _flow.resetStats();
+#endif
+#ifndef DMC_NO_FILTER_WHITELIST
+    _budget.resetStats();
+#endif
   }
   bool allowPacketForward(const mesh::Packet *packet);
   bool hasPriority(const mesh::Packet *packet);
@@ -223,9 +252,17 @@ public:
   bool removeWhitelist(const char *name);
   void listWhitelist(char *out_buf, size_t out_size);
   int whitelistCount(void) const;
+#ifndef DMC_NO_FILTER_WHITELIST
   bool whitelistActive(void) const { return _prefs.whitelist_enabled && whitelistCount() > 0; }
+#else
+  bool whitelistActive(void) const { return false; }   // compiled out: never drops
+#endif
   bool onWhitelist(const mesh::Packet *packet, uint8_t channel_hash) const;
   bool channelListsDrop(const mesh::Packet *packet, uint8_t channel_hash);
+#ifndef DMC_NO_FILTER_WHITELIST
+  void whitelistLimitCommand(FILESYSTEM *fs, const char *const *parts, int n, char *reply);
+  void formatWhitelistLimit(char *reply);
+#endif
   static bool parseHashByte(const char *text, uint8_t *hash);
   bool addPath(const char *hex, char *formatted);
   bool removePath(const char *hex, char *formatted);
