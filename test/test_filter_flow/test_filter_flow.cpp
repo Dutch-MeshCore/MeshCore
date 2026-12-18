@@ -187,8 +187,12 @@ TEST_F(FlowTest, StatsLine) {
 }
 
 TEST_F(FlowTest, HelpNamesFlow) {
-  EXPECT_NE(std::string::npos, run("filter help").find("|flow"));
-  EXPECT_NE(std::string::npos, run("filter stats").find("flow"));
+  // first line the commands, second line the stats topics
+  std::string limits = run("filter help limits");
+  size_t stats = limits.find("\n> filter stats [");
+  ASSERT_NE(std::string::npos, stats) << limits;
+  EXPECT_NE(std::string::npos, limits.substr(0, stats).find("|flow")) << limits;
+  EXPECT_NE(std::string::npos, limits.substr(stats).find("|flow")) << limits;
 }
 
 TEST_F(FlowTest, SettingsSurviveARebootAndReset) {
@@ -215,6 +219,30 @@ TEST_F(FlowTest, AnOlderFileLoadsFlowDefaults) {
 
   Filter older{acl, clock};
   ASSERT_TRUE(older.load(&fs));
+  EXPECT_EQ("> Filter: flow off, direct off, acl x4, req 3/60s, conv 6/20s, group 10/12s, anon 4/150s",
+            runOn(older, "filter flow"));
+}
+
+// A file from before the small checks (it ends at whitelist_hash_only) loads
+// both later sets with their defaults: the small checks, then the flow limiter.
+TEST_F(FlowTest, AFileFromBeforeTheSmallChecksLoadsBothSetsWithDefaults) {
+  run("filter multipart on");
+  run("filter hops unscoped 2 3");
+  run("filter advert time on");
+  run("filter advert time 90");
+  run("filter flow on");
+  run("filter flow req 9 9");
+  std::vector<uint8_t>& raw = fs.raw(FILTER_PREFS_FILE);
+  ASSERT_LT(offsetof(FilterPrefs, whitelist_hash_only), offsetof(FilterPrefs, multipart_check));
+  ASSERT_LT(offsetof(FilterPrefs, advert_skew_mins), offsetof(FilterPrefs, flow));
+  raw.resize(offsetof(FilterPrefs, multipart_check));
+
+  Filter older{acl, clock};
+  ASSERT_TRUE(older.load(&fs));
+  EXPECT_EQ("> Filter: multipart check off", runOn(older, "filter multipart"));
+  EXPECT_EQ("> Filter: no unscoped hop limits", runOn(older, "filter hops unscoped"));
+  std::string adv = runOn(older, "filter advert time");
+  EXPECT_NE(std::string::npos, adv.find("advert time off, skew 60m")) << adv;
   EXPECT_EQ("> Filter: flow off, direct off, acl x4, req 3/60s, conv 6/20s, group 10/12s, anon 4/150s",
             runOn(older, "filter flow"));
 }
