@@ -6,6 +6,7 @@ The filter can selectively block forwarded packets based on:
 
 * Hop count
 * Per-packet-type rate limits
+* Per-flow rate limits (one token bucket per conversation, ahead of the per-type limits)
 * Per-origin advert window (each node's advert at most once per N hours)
 * Minimum SNR of a received flood
 * Blocked path prefixes (isolate one upstream repeater)
@@ -24,7 +25,9 @@ time-on-air to a **saved airtime** counter.
 
 The filter is **disabled by default**.
 
-Direct-routed packets bypass the filter. Priority packets involving known ACL contacts are also exempt.
+Direct-routed packets bypass the filter, unless `filter flow direct on` puts
+them under the per-flow limits. Priority packets involving known ACL contacts
+are also exempt, except from the per-flow limits, where they get a wider bucket.
 
 Configuration and statistics are kept apart. Every `filter <setting>` command
 shows and changes a setting; every `filter stats <topic>` command reports what
@@ -69,6 +72,12 @@ that setting actually dropped. See [Statistics](#statistics).
 | `filter advert clear` | Forget every remembered advert origin (window and advert time) |
 | `filter advert time` | Current advert timestamp check, skew and cache fill |
 | `filter advert time on` / `... off` / `... <minutes>` | Drop replayed or future-stamped adverts (see [Advert timestamp check](#advert-timestamp-check)) |
+| `filter flow` | Current per-flow limits |
+| `filter flow on` / `filter flow off` | Enable or disable the per-flow limits (see [Per-Flow Limits](#per-flow-limits)) |
+| `filter flow <req\|conv\|group\|anon> <burst> <secs>` | Set one flow class's bucket (burst 0-255, 0 = class off; 1-3600 s) |
+| `filter flow direct on` / `filter flow direct off` | Also limit direct-routed packets |
+| `filter flow acl <1-16>` | Multiplier for flows to or from access-list contacts |
+| `filter flow clear` | Forget every tracked flow |
 | `filter snr` | Current minimum SNR and its drops |
 | `filter snr <dB>` / `filter snr off` | Do not relay floods heard below this SNR (-30 to 20 dB; see [Minimum SNR](#minimum-snr)) |
 | `filter path list` | Blocked path prefixes |
@@ -99,13 +108,13 @@ filter help
 > filter help [limits|route|channels|content]
 
 filter help limits
-> filter [hops|rate|snr|age|advert|multipart]
-> filter stats [hops|rate|snr|age|advert|unscoped|multipart]
+> filter [hops|rate|snr|age|advert|multipart|flow]
+> filter stats [hops|rate|snr|age|advert|unscoped|multipart|flow]
 ```
 
 | Group | Settings | Stats topics |
 | ----- | -------- | ------------ |
-| `limits` | hops (incl. `hops unscoped`), rate, snr, age, advert (incl. `advert time`), multipart | hops, rate, snr, age, advert, unscoped, multipart |
+| `limits` | hops (incl. `hops unscoped`), rate, snr, age, advert (incl. `advert time`), multipart, flow | hops, rate, snr, age, advert, unscoped, multipart, flow |
 | `route` | path, loop, hash | path, loop, hash |
 | `channels` | channel, whitelist, watch | channel, whitelist |
 | `content` | sender, text, allow, malformed | sender, text, allow, malformed |
@@ -532,6 +541,93 @@ replay never starts a window or uses up the advert budget. Drops show on the
 second line of `filter stats advert`.
 
 Default: off.
+
+---
+
+# Per-Flow Limits
+
+The per-type rate limits are shared by everyone: one pair of nodes polling
+each other eats the whole REQ budget, and every other node's requests are
+dropped with theirs. The per-flow limits give **each conversation its own token
+bucket**, checked before the shared per-type limit, so the noisy flow runs dry
+while everyone else keeps their share.
+
+A flow is one of four classes, keyed on what is readable in the clear:
+
+| Class | Packet types | Keyed on |
+| ----- | ------------ | -------- |
+| `req` | REQ, RESPONSE | destination hash + source hash |
+| `conv` | TXT_MSG, PATH | destination hash + source hash |
+| `group` | GRP_TXT | channel hash + first relay hop (the sender is encrypted, so the repeater it entered the mesh by stands in for it) |
+| `anon` | ANON_REQ (logins) | destination hash + sender public key prefix |
+
+Each class has a **burst** (how many packets a flow may send back to back) and
+a **period** (seconds for an empty bucket to refill completely). A request and
+its response travel in opposite directions, so they are two flows.
+
+```text
+filter flow on
+filter flow
+> Filter: flow on, direct off, acl x4, req 3/60s, conv 6/20s, group 10/12s, anon 4/150s
+```
+
+Defaults: off; `req 3/60s`, `conv 6/20s`, `group 10/12s`, `anon 4/150s`; direct
+off; ACL multiplier 4. `req 3/60s` lets one node ask another three things in a
+row, then one more every 20 s.
+
+Change one class, or turn it off with a burst of 0:
+
+```text
+filter flow req 5 60
+filter flow group 0 12
+```
+
+## Direct-routed packets
+
+The filter never touches direct-routed packets, so a node polling another over
+a learned route is invisible to it. `filter flow direct on` puts direct-routed
+packets under the per-flow limits (and only those): a direct packet and a flood
+of the same flow share one bucket.
+
+```text
+filter flow direct on
+```
+
+## Access-list contacts
+
+Packets to or from a contact on the repeater's access list skip the rest of
+the filter, but not the per-flow limits: their flows get a bucket and refill
+rate multiplied by `filter flow acl` (1-16, default 4). Only a saved access-list
+entry with a role above guest counts; a guest or shared-password login does
+not. `req` and `conv` packets carry only 1-byte hashes, so another node sharing
+a contact's hash byte gets the same multiplier; `anon` is matched on the full
+key, and `group` has no identity to match.
+
+```text
+filter flow acl 8
+```
+
+## Machine-made timing
+
+A flow whose packets keep arriving at a steady cadence (four intervals in a row
+of at least 5 s, each within 500 ms or 1/16 of the one before, whichever is
+more) is marked machine-made and refills at **half the rate**. One irregular
+interval takes two steps off the count, so a poller that misses one beat stays
+marked, while a person who happened to type at an even pace drops out again.
+`filter stats flow` shows how many tracked flows are marked.
+
+## Table
+
+The repeater tracks up to 32 flows in a fixed 512-byte table (16 bytes a flow,
+the same on every platform). A new flow takes an empty slot, else one whose
+bucket has refilled completely (forgetting it changes nothing), else the least
+recently seen flow, which then starts again with a full bucket when it returns.
+`filter stats flow` counts those evictions; a steadily rising count means more
+live flows than the table holds. The table lives in RAM; `filter flow clear`
+and `filter flow off` empty it.
+
+Per-flow drops follow `filter dryrun`, count toward the saved airtime, and are
+reported by `filter stats flow`.
 
 ---
 
@@ -1254,6 +1350,19 @@ The second line is the [advert timestamp check](#advert-timestamp-check): its
 state and skew, and the adverts it dropped as replays and as stamped too far
 ahead.
 
+### flow
+
+```text
+filter stats flow
+> flow on, tracked 12/32, machine 1, evicted 0, drops req: 41, conv: 3, group: 0, anon: 6, direct: 9
+```
+
+Flows currently holding information (bucket not yet full again) against the
+table size, how many of them are marked machine-made, live flows pushed out by
+a full table, and the drops per class. `direct` counts the drops that were
+direct-routed packets (they are included in the class counts as well). See
+[Per-Flow Limits](#per-flow-limits).
+
 ### snr
 
 ```text
@@ -1353,9 +1462,11 @@ The following settings persist across reboots:
 * Minimum SNR
 * Message age limit
 * Loop check
+* Per-flow limits (on/off, class buckets, direct, ACL multiplier)
 
 Files written by older firmware are shorter; the settings they do not contain
-load at their defaults. The advert origin cache is not persisted.
+load at their defaults. The advert origin cache and the flow table are not
+persisted.
 
 ---
 
@@ -1453,10 +1564,10 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 * Filtering is disabled by default. You have to enable it.
 * In dry-run every drop is counted but nothing is dropped; the status line ends in `(dry-run)`.
 * Only forwarded packets are filtered.
-* Direct-routed packets always bypass the filter.
+* Direct-routed packets bypass the filter, except the per-flow limits with `filter flow direct on`.
 * Channel blocking only affects `GRP_TXT` packets.
 * Malformed message validation only applies to `GRP_TXT` packets.
-* Rate limits are applied per packet type, not per sender. The advert window is the exception: it is per origin.
+* Rate limits are applied per packet type, not per sender. The advert window (per origin) and the per-flow limits (per conversation) are the exceptions.
 * Path prefixes are matched against one path entry at a time; a prefix longer than a 2- or 3-byte hash matches an entry equal to its first bytes, and is never cut down to a 1-byte entry.
 * Sender and text rules read only Public and watched channels (`#name` or private), only plain group texts, and match names as text, not verified identities.
 * The minimum SNR applies to every relayed flood; direct-routed and priority packets bypass it.
@@ -1488,6 +1599,11 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 | `> Filter: error <sender> max 15 chars` | Allow exception sender pattern too long |
 | `> Filter: error <hex key> is 32 or 64 hex digits` | Private channel key of the wrong length or not hex |
 | `> Filter: error <dB> range is -30 to 20, or off` | Minimum SNR out of range or not a number |
+| `> Filter: error <burst> range is 0-255 (0 = off)` | Flow class burst out of range or not a number |
+| `> Filter: error <secs> range is 1-3600` | Flow class period out of range or not a number |
+| `> Filter: error <acl> range is 1-16` | Flow ACL multiplier out of range or not a number |
+| `> Filter: syntax error 'filter flow <class> <burst> <secs>'` | A flow class without both numbers |
+| `> Filter: syntax error 'filter flow direct <on \| off>'` | Wrong argument |
 | `> Filter: syntax error 'filter malformed <on \| off>'` | Wrong argument |
 | `> Filter: syntax error 'filter dryrun <on \| off>'` | Wrong argument |
 | `> Filter: syntax error 'filter loop <on \| off>'` | Wrong argument |

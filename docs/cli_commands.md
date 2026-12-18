@@ -283,7 +283,7 @@ Configuration and statistics are kept apart: `filter <setting>` shows and change
 ### Enabling and resetting
 **Usage:**
 - `filter help` — the core commands and the help groups
-- `filter help <group>` — one group's settings and their `filter stats` topics; groups: `limits` (hops, rate, snr, age, advert, multipart), `route` (path, loop, hash), `channels` (channel, whitelist, watch), `content` (sender, text, allow, malformed)
+- `filter help <group>` — one group's settings and their `filter stats` topics; groups: `limits` (hops, rate, snr, age, advert, multipart, flow), `route` (path, loop, hash), `channels` (channel, whitelist, watch), `content` (sender, text, allow, malformed)
 - `filter on`
 - `filter off`
 - `filter reset` — restore the default settings (counters are not affected)
@@ -475,6 +475,27 @@ filter whitelist on
 - `skew minutes`: `1`–`10080`. Default: `60`.
 
 **Note:** Off by default. Drops a relayed advert whose timestamp is not newer than the last one relayed from the same origin (a replay), or that is more than `skew` minutes ahead of the repeater's clock (only once that clock is set). Origins whose own clock looks unset are never treated as replays. The last timestamps of up to 256 origins are kept in RAM (2 KB); `filter advert clear` forgets them. Drops are reported on the second line of `filter stats advert`.
+
+---
+
+### Per-flow limits
+**Usage:**
+- `filter flow` — show the settings
+- `filter flow on|off`
+- `filter flow <req|conv|group|anon> <burst> <secs>`
+- `filter flow direct on|off`
+- `filter flow acl <multiplier>`
+- `filter flow clear` — forget every tracked flow
+- `filter stats flow` — tracked flows, machine-made flows, evictions and drops per class
+
+**Parameters:**
+- `burst`: `0`–`255` packets a flow may send back to back; `0` turns the class off.
+- `secs`: `1`–`3600`, seconds for an empty bucket to refill completely.
+- `multiplier`: `1`–`16` (default `4`), bucket and refill multiplier for flows to or from saved, non-guest access-list contacts.
+
+**Default:** off; `req 3/60s`, `conv 6/20s`, `group 10/12s`, `anon 4/150s`; direct off.
+
+**Note:** Each conversation gets its own token bucket, checked before the shared per-type rate limit: `req` = REQ/RESPONSE and `conv` = TXT_MSG/PATH keyed on destination + source hash, `group` = group text keyed on channel hash + first relay hop, `anon` = logins keyed on destination + sender key prefix. With `direct on` direct-routed packets are limited too (the rest of the filter still ignores them). Flows with machine-like timing refill at half the rate. Up to 32 flows are tracked in RAM (512 bytes). Follows `filter on/off` and `filter dryrun`. See [packet_filter_reference.md](packet_filter_reference.md#per-flow-limits).
 
 ---
 

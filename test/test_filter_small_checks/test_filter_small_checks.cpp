@@ -430,10 +430,12 @@ TEST_F(SmallChecksTest, OlderShorterFileLoadsDefaults) {
 }
 
 TEST_F(SmallChecksTest, HelpListsTheNewCommands) {
+  // first line the commands, second line the stats topics
   std::string limits = run("filter help limits");
-  EXPECT_TRUE(has(limits, "|multipart]\n")) << limits;
-  EXPECT_TRUE(has(limits, "> filter stats [")) << limits;
-  EXPECT_TRUE(has(limits, "|unscoped|multipart]")) << limits;
+  size_t stats = limits.find("\n> filter stats [");
+  ASSERT_NE(std::string::npos, stats) << limits;
+  EXPECT_TRUE(has(limits.substr(0, stats), "|multipart")) << limits;
+  EXPECT_TRUE(has(limits.substr(stats), "|unscoped|multipart")) << limits;
 }
 
 TEST_F(SmallChecksTest, StatsResetClearsTheNewCounters) {
