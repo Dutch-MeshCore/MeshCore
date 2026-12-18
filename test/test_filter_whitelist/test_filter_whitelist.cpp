@@ -357,7 +357,7 @@ TEST_F(WhitelistTest, StatsReply) {
 
 TEST_F(WhitelistTest, BareCommandShowsHelp) {
   command(filter, fs, "filter whitelist", reply);
-  EXPECT_STREQ("> filter whitelist [ on | off | list | add [hash] <#name | Public | hex byte> | remove <name> ]", reply);
+  EXPECT_STREQ("> filter whitelist [ on | off | list | add [hash] <#name | Public | hex byte> | remove <name> | limit ]", reply);
 }
 
 // ---- persistence ------------------------------------------------------------
