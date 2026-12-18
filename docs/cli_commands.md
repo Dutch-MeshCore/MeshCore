@@ -283,7 +283,7 @@ Configuration and statistics are kept apart: `filter <setting>` shows and change
 ### Enabling and resetting
 **Usage:**
 - `filter help` — the core commands and the help groups
-- `filter help <group>` — one group's settings and their `filter stats` topics; groups: `limits` (hops, rate, snr, age, advert), `route` (path, loop, hash), `channels` (channel, whitelist, watch), `content` (sender, text, allow, malformed)
+- `filter help <group>` — one group's settings and their `filter stats` topics; groups: `limits` (hops, rate, snr, age, advert, multipart), `route` (path, loop, hash), `channels` (channel, whitelist, watch), `content` (sender, text, allow, malformed)
 - `filter on`
 - `filter off`
 - `filter reset` — restore the default settings (counters are not affected)
@@ -327,6 +327,8 @@ filter
 - `filter stats snr` — floods dropped by the minimum SNR
 - `filter stats loop` — looped floods dropped by the loop check, per packet type
 - `filter stats whitelist` — group texts dropped because their channel is not whitelisted
+- `filter stats unscoped` — un-scoped floods dropped per type by `filter hops unscoped`, with the limit in brackets
+- `filter stats multipart` — MULTIPART packets dropped per carried type by `filter multipart`
 
 **Example:**
 ```text
@@ -350,6 +352,28 @@ filter stats hops
 - `max_hops`: `0`–`64`. Flood packets that already carry this many hops are dropped.
 
 **Note:** The drops are reported by `filter stats hops`.
+
+---
+
+### Un-scoped hop limits
+**Usage:**
+- `filter hops unscoped` — list the types that have one
+- `filter hops unscoped <type> <max_hops>|off`
+
+**Parameters:**
+- `type`: Packet type ID, `00`–`11`. See `filter types`.
+- `max_hops`: `0`–`64`; `off` clears it. Default: off for every type.
+
+**Note:** Applies to un-scoped floods only (a plain flood, or a transport flood with code 0). Scoped floods and direct packets keep the normal `filter hops` limit, so e.g. `filter hops unscoped 07 1` keeps un-scoped logins local while scoped ones travel further. Drops are reported by `filter stats unscoped`.
+
+---
+
+### Multipart check
+**Usage:**
+- `filter multipart` — show the current state
+- `filter multipart on|off`
+
+**Note:** Off by default. When on, a MULTIPART packet must also pass the `filter hops` and `filter hops unscoped` limits of the payload type it carries, so wrapping a type in MULTIPART does not get it past them. Drops are reported per carried type by `filter stats multipart`. The current routing code does not relay MULTIPART floods at all, so today the check has nothing to drop; it guards against that changing.
 
 ---
 
@@ -438,6 +462,19 @@ filter whitelist on
 - `hours`: `0`–`720`; `0` or `off` turns the window off. Changing it forgets every origin.
 
 **Note:** Each origin's flood advert (keyed on its full public key) is relayed at most once per window. The window starts only when an advert is actually relayed, so one the advert rate limit dropped is not held back as well. The cache lives in RAM. Drops are reported by `filter stats advert`.
+
+---
+
+### Advert timestamp check
+**Usage:**
+- `filter advert time` — show the state, skew and cache fill
+- `filter advert time on|off`
+- `filter advert time <skew minutes>`
+
+**Parameters:**
+- `skew minutes`: `1`–`10080`. Default: `60`.
+
+**Note:** Off by default. Drops a relayed advert whose timestamp is not newer than the last one relayed from the same origin (a replay), or that is more than `skew` minutes ahead of the repeater's clock (only once that clock is set). Origins whose own clock looks unset are never treated as replays. The last timestamps of up to 256 origins are kept in RAM (2 KB); `filter advert clear` forgets them. Drops are reported on the second line of `filter stats advert`.
 
 ---
 

@@ -125,7 +125,7 @@ TEST_F(HelpTest, NoCommandLostFromTheOldFlatList) {
   }
   for (const char* n : { "help", "on", "off", "reset", "dryrun", "types", "count", "stats", "hops", "rate",
                          "channel", "hash", "malformed", "advert", "path", "sender", "text", "watch", "allow",
-                         "age", "snr", "loop", "whitelist" }) {
+                         "age", "snr", "loop", "whitelist", "multipart" }) {
     EXPECT_TRUE(all.count(n)) << n;
   }
 }

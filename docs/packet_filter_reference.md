@@ -47,6 +47,9 @@ that setting actually dropped. See [Statistics](#statistics).
 | `filter count` | Hop and rate drops per packet type |
 | `filter hops` | Current hop limits |
 | `filter hops <type> <max_hops>` | Set a hop limit |
+| `filter hops unscoped` | Extra hop limits for un-scoped floods |
+| `filter hops unscoped <type> <max_hops>` / `... <type> off` | Set or clear one (see [Un-scoped hop limits](#un-scoped-hop-limits)) |
+| `filter multipart` / `filter multipart on` / `filter multipart off` | MULTIPART must also meet its carried type's hop limits (see [Multipart check](#multipart-check)) |
 | `filter rate` | Current rate limits (incl. soft cutoff) |
 | `filter rate <type> <limit> <secs> [soft]` | Set a rate limit (optional soft cutoff) |
 | `filter channel list` | Blocked channels |
@@ -63,7 +66,9 @@ that setting actually dropped. See [Statistics](#statistics).
 | `filter malformed on` / `filter malformed off` | Enable or disable the malformed scan |
 | `filter advert` | Current per-origin advert window and cache fill |
 | `filter advert <hours>` | Set the window (0-720 h; 0 = off) |
-| `filter advert clear` | Forget every remembered advert origin |
+| `filter advert clear` | Forget every remembered advert origin (window and advert time) |
+| `filter advert time` | Current advert timestamp check, skew and cache fill |
+| `filter advert time on` / `... off` / `... <minutes>` | Drop replayed or future-stamped adverts (see [Advert timestamp check](#advert-timestamp-check)) |
 | `filter snr` | Current minimum SNR and its drops |
 | `filter snr <dB>` / `filter snr off` | Do not relay floods heard below this SNR (-30 to 20 dB; see [Minimum SNR](#minimum-snr)) |
 | `filter path list` | Blocked path prefixes |
@@ -94,13 +99,13 @@ filter help
 > filter help [limits|route|channels|content]
 
 filter help limits
-> filter [hops|rate|snr|age|advert]
-> filter stats [hops|rate|snr|age|advert]
+> filter [hops|rate|snr|age|advert|multipart]
+> filter stats [hops|rate|snr|age|advert|unscoped|multipart]
 ```
 
 | Group | Settings | Stats topics |
 | ----- | -------- | ------------ |
-| `limits` | hops, rate, snr, age, advert | hops, rate, snr, age, advert |
+| `limits` | hops (incl. `hops unscoped`), rate, snr, age, advert (incl. `advert time`), multipart | hops, rate, snr, age, advert, unscoped, multipart |
 | `route` | path, loop, hash | path, loop, hash |
 | `channels` | channel, whitelist, watch | channel, whitelist |
 | `content` | sender, text, allow, malformed | sender, text, allow, malformed |
@@ -261,6 +266,70 @@ Default limits:
 | MULTIPART   | 8        |
 | CONTROL     | 8        |
 
+## Un-scoped hop limits
+
+A second, usually lower, hop limit per packet type that applies to
+**un-scoped floods** only: a plain `FLOOD`, or a `TRANSPORT_FLOOD` with
+transport code 0 (which region matching treats the same way). Scoped floods
+and direct packets keep only the normal `filter hops` limit. The use case is
+keeping un-scoped logins and requests local while scoped ones may travel
+further:
+
+```text
+filter hops unscoped 07 1
+> Filter: OK
+filter hops unscoped 00 2
+> Filter: OK
+filter hops unscoped
+> Unscoped max hops: 00:2,07:1
+```
+
+`max_hops` is `0` to `64` and counts like `filter hops`: an un-scoped flood
+that already carries `max_hops` hops is not relayed, and `0` stops un-scoped
+floods of the type entirely, also from direct neighbours. `off` clears the
+limit again. A packet must pass both limits, so an un-scoped limit above the
+normal one has no effect.
+
+```text
+filter stats unscoped
+[TYPE: DROPS(MAX)]
+00: 14(2)
+07: 233(1)
+```
+
+Lists every type that has a limit or dropped something; a cleared limit shows
+`(off)` until the counters are reset.
+
+Default: off for every type.
+
+## Multipart check
+
+A MULTIPART packet carries a fragment of another payload type, named in the
+low four bits of its first payload byte. Without this check only MULTIPART's
+own limits apply, so wrapping a type in MULTIPART would get it past that
+type's hop limits. With it on, a MULTIPART packet must also pass the
+`filter hops` and `filter hops unscoped` limits of the type it carries:
+
+```text
+filter multipart on
+> Filter: multipart check on
+filter stats multipart
+> Multipart on, dropped 3 [ 00: 2, 07: 1 ]
+```
+
+The drops are listed per carried type. Only the hop limits of the carried type
+are applied: its rate budget is left to the packets of that type itself, and
+MULTIPART's own hop and rate limits still apply as before. A MULTIPART that
+names an unknown type or MULTIPART itself is judged on MULTIPART's limits
+alone.
+
+Note: the current MeshCore routing code does not relay MULTIPART floods at
+all (multipart ACKs travel direct, and direct packets are never filtered), so
+today this check has nothing to drop. It is there so the gap stays closed if
+multipart floods are ever relayed.
+
+Default: off.
+
 ---
 
 # Rate Limiting
@@ -420,6 +489,49 @@ Default:
 ```text
 0 (off)
 ```
+
+## Advert timestamp check
+
+Every advert carries its origin's clock time, and a node stamps each new
+advert later than the one before. With the timestamp check on, a relayed
+advert is dropped when:
+
+* **replay**: its timestamp is not newer than the last advert relayed from the
+  same origin, i.e. an old (validly signed) advert played back; or
+* **future**: it is stamped more than `skew` minutes ahead of this repeater's
+  clock. This half only works once the repeater's clock is set (after
+  2026-01-01); before that nothing is judged to be in the future.
+
+An origin whose own clock looks unset (stamped before 2026-01-01) is never
+treated as a replay: such a node starts from the same boot date after every
+restart.
+
+```text
+filter advert time on
+> Filter: advert time on
+filter advert time 30
+> Filter: OK
+filter advert time
+> Filter: advert time on, skew 30m (cache 87/256)
+```
+
+`skew` is `1` to `10080` minutes (one week); the default is `60`.
+
+The Bloom-style advert window cannot hold a value per origin, so the last
+relayed timestamps live in a table of their own: 256 origins in 2 KB of RAM,
+keyed on a salted hash of the full public key. When it is full, the origin
+with the oldest timestamp is forgotten; a forgotten origin is simply not
+checked for replays until it is relayed again. Only adverts that are really
+relayed are remembered, so an advert some other check dropped never blocks
+the next one. A timestamp remembered while this repeater's clock was still
+unset is ignored once the clock is set, if it lies further ahead than `skew`.
+`filter advert clear` forgets these too, and so does a reboot.
+
+The check runs before the per-origin window and the advert rate limit, so a
+replay never starts a window or uses up the advert budget. Drops show on the
+second line of `filter stats advert`.
+
+Default: off.
 
 ---
 
@@ -1035,7 +1147,7 @@ printing an empty table:
 | `filter stats malformed` | `> Filter: no malformed drops recorded` |
 | `filter stats top` | `> Filter: no source drops recorded` |
 | `filter stats channel` | `None`, when no channels are blocked |
-| `filter stats advert` | `> Filter: advert origin limit off`, when the window is 0 |
+| `filter stats advert` | `> Filter: advert origin limit off`, when the window is 0 (the advert time line follows) |
 | `filter stats path` | `None`, when no prefixes are blocked |
 | `filter stats air` | `> Filter: no airtime saved yet` |
 | `filter stats sender` / `filter stats text` | `None`, when no rule is set |
@@ -1044,6 +1156,8 @@ printing an empty table:
 | `filter stats snr` | `> Filter: min SNR off`, when no minimum is set |
 | `filter stats loop` | `> Filter: loop check off`, or `> Filter: loop check on, no loops dropped` |
 | `filter stats whitelist` | `> Filter: whitelist off`, when the whitelist is off |
+| `filter stats unscoped` | `> Filter: no unscoped hop limits` |
+| `filter stats multipart` | `> Filter: multipart check off` |
 
 The counters live in RAM, so this is also what you see after a reboot or a
 `clear stats`.
@@ -1130,11 +1244,15 @@ totals.
 ```text
 filter stats advert
 > Advert origins: window 48h, dropped 132, cache 87/2048
+> Advert time: on, skew 60m, replay 12, future 3
 ```
 
 The window in force, the adverts dropped because their origin had already
 passed inside it, and how many origins the cache remembers against the number
 it is sized for (more still work; see [Per-Origin Advert Window](#per-origin-advert-window)).
+The second line is the [advert timestamp check](#advert-timestamp-check): its
+state and skew, and the adverts it dropped as replays and as stamped too far
+ahead.
 
 ### snr
 

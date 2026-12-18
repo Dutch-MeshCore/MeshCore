@@ -359,7 +359,9 @@ TEST_F(ExtrasTest, AdvertWindowKeysOnTheWholePublicKey) {
   EXPECT_TRUE(filter.allowPacketForward(&pa));
   EXPECT_TRUE(filter.allowPacketForward(&pb)) << "only the first four bytes are shared";
   EXPECT_FALSE(filter.allowPacketForward(&pa));
-  EXPECT_EQ("> Advert origins: window 1h, dropped 1, cache 2/2048", run("filter stats advert"));
+  // first line only: the advert time check reports on a second line
+  std::string stats = run("filter stats advert");
+  EXPECT_EQ("> Advert origins: window 1h, dropped 1, cache 2/2048", stats.substr(0, stats.find('\n')));
 }
 
 TEST_F(ExtrasTest, ChangingTheAdvertWindowClearsHistory) {

@@ -7,7 +7,9 @@
 #include <helpers/TxtDataHelpers.h>
 
 #include "AdvertLimiter.h"
+#include "AdvertTime.h"
 #include "ChannelKey.h"
+#include "FilterChecks.h"
 #include "FilterStats.h"
 #include "Limiter.h"
 #include "MessageAge.h"
@@ -91,7 +93,16 @@ struct FilterPrefs {
   uint8_t whitelist_enabled = false;
   FilterChannel whitelist_channels[FILTER_WHITELIST_COUNT];
   uint8_t whitelist_hash_only[FILTER_WHITELIST_COUNT] = {};   // 1 = match the hash byte alone
+  // Small checks (FilterChecks.h, AdvertTime.h), appended in this order.
+  uint8_t multipart_check = false;                  // MULTIPART also meets its carried type's hop limits
+  uint8_t unscoped_hops[PAYLOAD_TYPE_COUNT] = {     // per type, un-scoped floods only; FILTER_HOPS_OFF = none
+    FILTER_HOPS_OFF, FILTER_HOPS_OFF, FILTER_HOPS_OFF, FILTER_HOPS_OFF, FILTER_HOPS_OFF, FILTER_HOPS_OFF,
+    FILTER_HOPS_OFF, FILTER_HOPS_OFF, FILTER_HOPS_OFF, FILTER_HOPS_OFF, FILTER_HOPS_OFF, FILTER_HOPS_OFF,
+  };
+  uint8_t advert_time = false;                      // drop replayed / future-stamped adverts
+  uint16_t advert_skew_mins = ADVTIME_SKEW_DEFAULT; // how far ahead of our clock an advert may be
 };
+static_assert(PAYLOAD_TYPE_COUNT == 12, "unscoped_hops initialiser lists one entry per payload type");
 
 class Filter {
   ClientACL *_acl;
@@ -99,10 +110,12 @@ class Filter {
   FilterPrefs _prefs;
   Limiter _limiters[PAYLOAD_TYPE_COUNT];
   AdvertLimiter _advert;
+  AdvertTime _advtime;
   uint32_t _sender_last[FILTER_RULE_COUNT];   // throttle state per sender rule (millis, 0 = never)
   uint32_t _text_last[FILTER_RULE_COUNT];     // throttle state per text rule
   mesh::Radio *_radio;   // optional: airtime estimate for the saved-airtime stat
   Counters _cnt;
+  FilterChecks::CheckCounters _chk;
   uint32_t _rng_state;
 
   // Every drop funnels through here so dry-run and the airtime estimate apply
@@ -148,11 +161,12 @@ public:
     _prefs = FilterPrefs();
     _advert.setWindowHours(0);
     _advert.clear();
+    _advtime.clear();
     memset(_sender_last, 0, sizeof(_sender_last));
     memset(_text_last, 0, sizeof(_text_last));
     initLimiters();
   }
-  void resetStats(void) { _cnt.reset(); }
+  void resetStats(void) { _cnt.reset(); _chk.reset(); }
   bool allowPacketForward(const mesh::Packet *packet);
   bool hasPriority(const mesh::Packet *packet);
   static bool srcHash(const mesh::Packet *packet, uint8_t *out);
