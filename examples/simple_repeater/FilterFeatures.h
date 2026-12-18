@@ -23,8 +23,9 @@
   #define DMC_NO_FILTER_MULTIPART     // filter multipart, filter stats multipart
   #define DMC_NO_FILTER_WATCH         // filter watch: the sender/text rules read Public only
   #define DMC_NO_FILTER_ALLOW         // filter allow, filter stats allow
-  #define DMC_NO_FILTER_AGE           // filter age, filter stats age
 #endif
+// Not in the list above, but can be set on its own:
+//   DMC_NO_FILTER_AGE                // filter age, filter stats age (~0.5 KB)
 
 // The reply of a command or stats topic this build left out.
 #define FILTER_ABSENT_REPLY "> Filter: %s not supported on this board"

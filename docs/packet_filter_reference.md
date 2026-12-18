@@ -48,11 +48,10 @@ which leaves these out:
 | Multipart check | `filter multipart ...` | `multipart` |
 | Watch list | `filter watch ...` (the sender/text rules read Public only) | - |
 | Allow exceptions | `filter allow ...` | `allow` |
-| Message age limit | `filter age ...` | `age` |
 
-Everything else stays: hops, rate (with soft cutoff), snr, advert window, path,
-loop, hash, channel block list, sender and text rules, malformed, dry-run and
-the saved-airtime count.
+Everything else stays: hops, rate (with soft cutoff), snr, message age, advert
+window, path, loop, hash, channel block list, sender and text rules, malformed,
+dry-run and the saved-airtime count.
 
 On those boards a left-out command or stats topic replies
 `> Filter: <name> not supported on this board`, and `filter help` and its
