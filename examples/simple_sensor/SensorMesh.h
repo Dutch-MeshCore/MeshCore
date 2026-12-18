@@ -76,6 +76,7 @@ public:
   mesh::LocalIdentity& getSelfId() override { return self_id; }
   void saveIdentity(const mesh::LocalIdentity& new_id) override;
   void clearStats() override { }
+  void onRxGainChanged() override { requestNoiseFloorRestart(); }
   void applyTempRadioParams(float freq, float bw, uint8_t sf, uint8_t cr, int timeout_mins) override;
   void startRegionsLoad() override;
   bool saveRegions() override;

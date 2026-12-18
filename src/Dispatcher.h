@@ -150,6 +150,7 @@ class Dispatcher {
   unsigned long radio_nonrx_start;
   unsigned long next_floor_calib_time, next_agc_reset_time;
   bool  prev_isrecv_mode;
+  bool  nf_restart_pending;  // see requestNoiseFloorRestart()
   uint32_t n_sent_flood, n_sent_direct;
   uint32_t n_recv_flood, n_recv_direct;
   TxBudget _budget[2];     // airtime budget per radio preset (0 = home; 1 only used by radio2)
@@ -179,6 +180,7 @@ protected:
     _err_flags = 0;
     radio_nonrx_start = 0;
     prev_isrecv_mode = true;
+    nf_restart_pending = false;
     duty_cycle_window_ms = 3600000;
     last_radio_active_ms = 0;
     _active_preset = _ctx_preset = 0;
@@ -239,6 +241,17 @@ public:
   unsigned long getPresetAirTime(uint8_t preset) const { return _preset_air_time[preset & 1]; }
   uint8_t getActivePreset() const { return _active_preset; }
   bool isSending() const { return outbound != NULL; }
+
+  // Start the noise floor estimate over (via resetAGC) as soon as the radio is
+  // neither sending nor receiving. Needed after an RX gain change such as the
+  // FEM LNA: the estimate only takes samples up to 14 dB above itself, so it
+  // follows a drop but cannot follow a ~20 dB rise.
+  void requestNoiseFloorRestart() { nf_restart_pending = true; }
+
+  // true for a `set radio.fem.rxgain ...` command that the board accepted
+  static bool isRxGainChange(const char* command, const char* reply) {
+    return strncmp(command, "set radio.fem.rxgain ", 21) == 0 && strncmp(reply, "OK", 2) == 0;
+  }
   uint8_t getTxDutyCyclePercent();   // true TX duty cycle, 0..100 (% of wall-clock spent transmitting, ~60s window)
   uint32_t getNumSentFlood() const { return n_sent_flood; }
   uint32_t getNumSentDirect() const { return n_sent_direct; }
