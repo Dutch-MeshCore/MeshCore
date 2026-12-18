@@ -21,6 +21,9 @@
 // (main.cpp) and over the mesh (MyMesh.cpp).
 #define FILTER_REPLY_SIZE    160
 
+// Channels `filter whitelist` can hold; the same as the block list.
+#define FILTER_WHITELIST_COUNT 16
+
 static const uint8_t PUBLIC_CHANNEL_SECRET[PUB_KEY_SIZE] = { 0x8B, 0x33, 0x87, 0xE9, 0xC5, 0xCD, 0xEA, 0x6A,
                                                              0xC9, 0xE5, 0xED, 0xBA, 0xA1, 0x15, 0xCD, 0x72,
                                                              0,    0,    0,    0,    0,    0,    0,    0,
@@ -79,6 +82,13 @@ struct FilterPrefs {
   uint8_t watch_keylen[FILTER_WATCH_COUNT] = {};
   AllowRule allow_rules[FILTER_ALLOW_COUNT] = {};   // senders the sender/text rules let through
   int8_t snr_min = FILTER_SNR_OFF;                  // quarter dB; flood packets heard below are not relayed
+  // Channel whitelist (`filter whitelist`): when on and not empty, only group
+  // texts on a listed channel are relayed. Appended like the fields above, so
+  // older files load it as off and empty. An entry's name is a #name, Public,
+  // or a bare hash byte ("5A") for a channel known only by its PSK.
+  uint8_t whitelist_enabled = false;
+  FilterChannel whitelist_channels[FILTER_WHITELIST_COUNT];
+  uint8_t whitelist_hash_only[FILTER_WHITELIST_COUNT] = {};   // 1 = match the hash byte alone
 };
 
 class Filter {
@@ -152,6 +162,13 @@ public:
   static bool getChannelHash(const char *name, mesh::GroupChannel *gc);
   static bool validChannelName(const char *name);
   void listChannelNames(char *out_buf, size_t out_size, bool with_counts = false);
+  bool addWhitelist(const char *name, bool hash_only = false);
+  bool removeWhitelist(const char *name);
+  void listWhitelist(char *out_buf, size_t out_size);
+  int whitelistCount(void) const;
+  bool whitelistActive(void) const { return _prefs.whitelist_enabled && whitelistCount() > 0; }
+  bool onWhitelist(const mesh::Packet *packet, uint8_t channel_hash) const;
+  static bool parseHashByte(const char *text, uint8_t *hash);
   bool addPath(const char *hex, char *formatted);
   bool removePath(const char *hex, char *formatted);
   bool addSenderRule(const char *name, uint16_t secs, uint8_t prob);

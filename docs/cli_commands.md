@@ -324,6 +324,7 @@ filter
 - `filter stats age` — group texts dropped by the message age limit (`filter age <minutes>|off`)
 - `filter stats allow` — per allow exception, the messages from senders it covers
 - `filter stats snr` — floods dropped by the minimum SNR
+- `filter stats whitelist` — group texts dropped because their channel is not whitelisted
 
 **Example:**
 ```text
@@ -376,6 +377,30 @@ filter stats hops
 - `name`: Channel name to block, starting with `#` (the key is derived from the whole name, `#` included), or `Public` for the public channel. Any other name is refused. Group-text packets on a blocked channel are dropped.
 
 **Note:** Up to 16 channels can be blocked. The value in brackets is the channel hash byte. A plain `add` drops a packet only when its MAC also checks out under the channel's key, so other channels sharing the hash byte (about one in 256) are still forwarded. `add hash` drops on the hash byte alone and is listed with `hash`; adding a listed channel again switches its mode. Drops per channel are reported by `filter stats channel`.
+
+---
+
+### Channel whitelist (GRP_TXT)
+**Usage:**
+- `filter whitelist` — show the usage
+- `filter whitelist on` / `filter whitelist off`
+- `filter whitelist list`
+- `filter whitelist add <#name | Public | hex byte>`
+- `filter whitelist add hash <#name | Public>`
+- `filter whitelist remove <name>`
+
+**Parameters:**
+- `name`: A channel name starting with `#`, `Public`, or a private channel's hash byte as two hex digits (for example `5A`).
+
+**Example:**
+```text
+filter whitelist add Public
+filter whitelist add #regio-noord
+filter whitelist on
+> Filter: whitelist on
+```
+
+**Note:** When on and not empty, only group texts on a listed channel are relayed; an empty list has no effect. Matching is the same as `filter channel`: a plain `add` also checks the MAC under the channel's key, `add hash` and a hex byte match the hash byte alone. Public and watched channels (`filter watch`) are relayed only when listed. The block list is checked first, dry-run is honoured, and all other packet types (direct messages, adverts, ACKs, paths, requests, group data) are never affected. Not to be confused with `filter allow`, which lets a sender past the sender/text rules. Up to 16 channels. Drops are reported by `filter stats whitelist`.
 
 ---
 
@@ -478,7 +503,7 @@ filter stats hops
 - `sender`: A sender pattern, as for `filter sender`.
 - `channel` (optional): `Public`, a watched channel's name, or a `#name`; omitted or `any` means every channel the rules read.
 
-**Note:** Up to 8. An exception only skips the sender and text rules, not the rate limit, the age limit or channel blocking. Remove one with the channel it was added with. Counts are reported by `filter stats allow`.
+**Note:** Up to 8. An exception only skips the sender and text rules, not the rate limit, the age limit, channel blocking or the channel whitelist (`filter whitelist`, which picks channels, not senders). Remove one with the channel it was added with. Counts are reported by `filter stats allow`.
 
 ---
 
