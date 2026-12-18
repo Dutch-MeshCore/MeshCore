@@ -87,6 +87,83 @@ struct MQTTFilterStatsView {
   // minimum SNR for relaying flood packets, quarter dB; -128 = off
   int8_t snr_min_q = -128;
 
+  // --- repeater filter rules added after the first release ---
+  // Each block is filled by FilterExport::fill() (examples/simple_repeater/FilterExport.h)
+  // and shaped by one add*() function in MQTTFilterStatsJson.h. A new rule adds its
+  // block here, one fill step and one add*() step; nothing else changes.
+
+  // loop check (`filter loop`): floods whose 2-/3-byte path repeats a hash
+  bool     loop_enabled = false;
+  uint32_t loop_total = 0;
+  uint32_t loop_type[TYPE_COUNT] = {};           // drops by payload type
+
+  // channel whitelist (`filter whitelist`); inactive while empty
+  bool     whitelist_enabled = false;
+  uint8_t  whitelist_channels = 0;               // entries on the list
+  uint32_t whitelist_total = 0;                  // group texts on a channel not listed
+
+  // hop limit for un-scoped floods (`filter hops unscoped`); 0xFF = no limit
+  static constexpr uint8_t UNSCOPED_OFF = 0xFF;
+  static_assert(TYPE_COUNT == 12, "unscoped_max below lists one UNSCOPED_OFF per payload type");
+  uint8_t  unscoped_max[TYPE_COUNT] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+  uint32_t unscoped_drops[TYPE_COUNT] = {};
+  uint32_t unscoped_total = 0;
+
+  // MULTIPART carrying a type that is over its own hop limits (`filter multipart`)
+  bool     multipart_enabled = false;
+  uint32_t multipart_total = 0;
+
+  // advert time check (`filter advert time`): replayed / future-stamped adverts
+  bool     advert_time_enabled = false;
+  uint16_t advert_skew_mins = 0;
+  uint32_t advert_replay = 0;
+  uint32_t advert_future = 0;
+
+  // per-flow limiter (`filter flow`)
+  static constexpr int FLOW_CLASSES = 4;             // req, conv, group, anon (FlowLimiter.h)
+  bool     flow_enabled = false;
+  bool     flow_direct = false;                  // direct-routed packets are limited too
+  uint8_t  flow_acl_mult = 0;                    // bucket multiplier for access-list flows
+  struct FlowClass { uint8_t burst; uint16_t secs; uint32_t drops; };   // burst 0 = class not limited
+  FlowClass flow_class[FLOW_CLASSES] = {};
+  uint32_t flow_direct_drops = 0;                // of the class drops, those on direct packets
+  uint32_t flow_evicted = 0;                     // live flows pushed out by a full table
+  uint8_t  flow_tracked = 0;                     // flows in the table that still hold state
+  uint8_t  flow_slots = 0;                       // table capacity
+  uint8_t  flow_machine = 0;                     // tracked flows judged machine-made
+
+  // login sweep and dead-target hold (`filter flow sweep|dead`), part of the flow rules
+  uint8_t  sweep_targets = 0;                    // 0 = off
+  uint16_t sweep_mins = 0;
+  uint32_t sweep_drops = 0;
+  uint8_t  sweep_tracked = 0;                    // login keys inside a live window
+  uint8_t  dead_requests = 0;                    // 0 = off
+  uint16_t dead_mins = 0;
+  uint32_t dead_drops = 0;
+  uint32_t dead_revived = 0;                     // held flows a reply brought back
+  uint8_t  dead_tracked = 0;
+  uint8_t  dead_held = 0;
+
+  // daily limit for unlisted channels (`filter whitelist limit`)
+  uint16_t whitelist_limit = 0;                  // group packets per hash byte per day; 0 = off
+  uint8_t  whitelist_limit_hour = 0;             // UTC hour of the daily check
+  uint32_t whitelist_limit_passed = 0;           // relayed within the budget
+  uint32_t whitelist_limit_over = 0;             // dropped as over budget or blocked (also in whitelist_total)
+  uint32_t whitelist_limit_checks = 0;           // daily checks since boot
+  uint16_t whitelist_limit_blocked = 0;          // hash bytes blocked right now
+
+  // `filter path first`: match a blocked prefix only on the first N hops; 0 = any hop
+  uint8_t  path_first = 0;
+  uint32_t path_later = 0;                       // relayed although a blocked prefix sits further on
+
+  // full-key rules (`filter key`), drops in key_total
+  static constexpr int KEY_RULES = 16;
+  static constexpr int KEY_PREFIX_CHARS = 17;    // 8 bytes as hex, and the terminator
+  struct KeyEntry { char prefix[KEY_PREFIX_CHARS]; uint16_t secs; uint32_t drops; };   // secs 0 = block
+  KeyEntry keys[KEY_RULES] = {};
+  int      key_count = 0;
+  uint32_t key_total = 0;
+
   // --- duty-cycle region gating (transient runtime state; see RegionMap::applyDutyGate) ---
   bool    dc_gate_enabled = false;   // feature opt-in flag
   uint8_t dc_gate_duty = 0;          // live TX duty cycle, 0..100 %

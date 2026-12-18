@@ -9,7 +9,9 @@
 // size against the 8 KB publish buffer) is verified on `native`.
 #include "helpers/MQTTFilterStatsJson.h"
 
-static const size_t PUBLISH_BUFFER = 8192;   // MQTTBridge::FILTER_JSON_BUFFER_SIZE
+static const size_t PUBLISH_BUFFER = 12288;   // MQTTBridge::FILTER_JSON_BUFFER_SIZE
+// Room kept free for the rules still to be exported (key rules, sweep/dead, ...).
+static const size_t SPARE_MARGIN = 1024;
 
 static void envelope(MQTTFilterStatsView& v) {
   v.origin = "repeater-1";
@@ -303,6 +305,136 @@ TEST(MQTTFilterStatsJson, PublishesMeshClockRadio2AndFleet) {
   EXPECT_EQ(2u, fl["rate_limited"].as<uint32_t>());
 }
 
+TEST(MQTTFilterStatsJson, RuleBlocksAreAlwaysPresentWhenNothingIsConfigured) {
+  MQTTFilterStatsView v;
+  envelope(v);
+
+  JsonDocument doc;
+  deserializeJson(doc, render(v));
+
+  EXPECT_FALSE(doc["loop"]["enabled"].as<bool>());
+  EXPECT_EQ(0u, doc["loop"]["types"].size());
+  EXPECT_FALSE(doc["whitelist"]["enabled"].as<bool>());
+  EXPECT_EQ(0, doc["whitelist"]["channels"].as<int>());
+  EXPECT_EQ(0u, doc["unscoped"]["hops_max"].size()) << "no type has an un-scoped limit by default";
+  EXPECT_EQ(0u, doc["unscoped"]["drops"].size());
+  EXPECT_FALSE(doc["multipart"]["enabled"].as<bool>());
+  EXPECT_FALSE(doc["advert"]["time"]["enabled"].as<bool>());
+  EXPECT_FALSE(doc["flow"]["enabled"].as<bool>());
+  EXPECT_EQ(0, doc["whitelist"]["limit"]["per_day"].as<int>());
+  EXPECT_EQ(0, doc["path_first"]["hops"].as<int>());
+  EXPECT_EQ(0, doc["flow"]["sweep"]["targets"].as<int>());
+  EXPECT_EQ(0, doc["flow"]["dead"]["requests"].as<int>());
+  EXPECT_FALSE(doc["keys"].is<JsonArray>()) << "key rules are listed only when set";
+  for (const char* k : { "loop", "whitelist", "unscoped", "multipart", "advert_time", "flow", "key", "sweep", "dead" }) {
+    EXPECT_EQ(0u, doc["totals"][k].as<uint32_t>()) << k;
+  }
+}
+
+TEST(MQTTFilterStatsJson, PublishesLoopWhitelistUnscopedMultipartAndAdvertTime) {
+  MQTTFilterStatsView v;
+  envelope(v);
+  v.loop_enabled = true;
+  v.loop_total = 30;
+  v.loop_type[4] = 20;
+  v.loop_type[5] = 10;
+  v.whitelist_enabled = true;
+  v.whitelist_channels = 3;
+  v.whitelist_total = 44;
+  v.unscoped_max[4] = 2;
+  v.unscoped_max[5] = 0;
+  v.unscoped_drops[4] = 9;
+  v.unscoped_total = 9;
+  v.multipart_enabled = true;
+  v.multipart_total = 6;
+  v.advert_time_enabled = true;
+  v.advert_skew_mins = 90;
+  v.advert_replay = 11;
+  v.advert_future = 4;
+
+  JsonDocument doc;
+  deserializeJson(doc, render(v));
+
+  EXPECT_EQ(30u, doc["totals"]["loop"].as<uint32_t>());
+  EXPECT_EQ(44u, doc["totals"]["whitelist"].as<uint32_t>());
+  EXPECT_EQ(9u, doc["totals"]["unscoped"].as<uint32_t>());
+  EXPECT_EQ(6u, doc["totals"]["multipart"].as<uint32_t>());
+  EXPECT_EQ(15u, doc["totals"]["advert_time"].as<uint32_t>()) << "replay + future";
+
+  EXPECT_TRUE(doc["loop"]["enabled"].as<bool>());
+  EXPECT_EQ(2u, doc["loop"]["types"].size()) << "zero types are left out";
+  EXPECT_EQ(20u, doc["loop"]["types"]["04"].as<uint32_t>());
+  EXPECT_EQ(10u, doc["loop"]["types"]["05"].as<uint32_t>());
+
+  EXPECT_TRUE(doc["whitelist"]["enabled"].as<bool>());
+  EXPECT_EQ(3, doc["whitelist"]["channels"].as<int>());
+
+  ASSERT_EQ(2u, doc["unscoped"]["hops_max"].size());
+  EXPECT_EQ(2, doc["unscoped"]["hops_max"]["04"].as<int>());
+  EXPECT_EQ(0, doc["unscoped"]["hops_max"]["05"].as<int>()) << "0 is a real limit, not off";
+  EXPECT_EQ(9u, doc["unscoped"]["drops"]["04"].as<uint32_t>());
+
+  EXPECT_TRUE(doc["multipart"]["enabled"].as<bool>());
+
+  JsonObject t = doc["advert"]["time"];
+  EXPECT_TRUE(t["enabled"].as<bool>());
+  EXPECT_EQ(90, t["skew_mins"].as<int>());
+  EXPECT_EQ(11u, t["replay"].as<uint32_t>());
+  EXPECT_EQ(4u, t["future"].as<uint32_t>());
+}
+
+TEST(MQTTFilterStatsJson, PublishesTheFlowLimiter) {
+  MQTTFilterStatsView v;
+  envelope(v);
+  v.flow_enabled = true;
+  v.flow_direct = true;
+  v.flow_acl_mult = 4;
+  v.flow_class[0] = { 3, 60, 100 };
+  v.flow_class[1] = { 6, 20, 200 };
+  v.flow_class[2] = { 0, 12, 0 };      // group: not limited
+  v.flow_class[3] = { 4, 150, 7 };
+  v.flow_direct_drops = 25;
+  v.flow_evicted = 2;
+  v.flow_tracked = 18;
+  v.flow_slots = 32;
+  v.flow_machine = 5;
+
+  JsonDocument doc;
+  deserializeJson(doc, render(v));
+
+  EXPECT_EQ(307u, doc["totals"]["flow"].as<uint32_t>()) << "sum over the classes";
+  JsonObject f = doc["flow"];
+  EXPECT_TRUE(f["enabled"].as<bool>());
+  EXPECT_TRUE(f["direct"].as<bool>());
+  EXPECT_EQ(4, f["acl_mult"].as<int>());
+  EXPECT_EQ(3, f["classes"]["req"]["burst"].as<int>());
+  EXPECT_EQ(60, f["classes"]["req"]["secs"].as<int>());
+  EXPECT_EQ(100u, f["classes"]["req"]["drops"].as<uint32_t>());
+  EXPECT_EQ(200u, f["classes"]["conv"]["drops"].as<uint32_t>());
+  EXPECT_EQ(0, f["classes"]["group"]["burst"].as<int>());
+  EXPECT_EQ(7u, f["classes"]["anon"]["drops"].as<uint32_t>());
+  EXPECT_EQ(25u, f["direct_drops"].as<uint32_t>());
+  EXPECT_EQ(2u, f["evicted"].as<uint32_t>());
+  EXPECT_EQ(18, f["table"]["tracked"].as<int>());
+  EXPECT_EQ(32, f["table"]["slots"].as<int>());
+  EXPECT_EQ(5, f["table"]["machine"].as<int>());
+}
+
+TEST(MQTTFilterStatsJson, SummedTotalsSaturateInsteadOfWrapping) {
+  MQTTFilterStatsView v;
+  envelope(v);
+  v.advert_replay = 4294967295u;
+  v.advert_future = 5;
+  v.flow_class[0].drops = 4294967295u;
+  v.flow_class[1].drops = 1;
+
+  JsonDocument doc;
+  deserializeJson(doc, render(v));
+
+  EXPECT_EQ(4294967295u, doc["totals"]["advert_time"].as<uint32_t>());
+  EXPECT_EQ(4294967295u, doc["totals"]["flow"].as<uint32_t>());
+}
+
 TEST(MQTTFilterStatsJson, HeavyRealisticPayloadFitsThePublishBuffer) {
   MQTTFilterStatsView v;
   envelope(v);
@@ -386,11 +518,43 @@ TEST(MQTTFilterStatsJson, HeavyRealisticPayloadFitsThePublishBuffer) {
   v.bat_gate_mv = 29999; v.bat_gate_cut_mv = 29998; v.bat_gate_resume_mv = 30000;
   v.bat_gate_secs = 4294967295u; v.bat_gate_suspends = 4294967295u; v.bat_gate_held = 4294967295u;
 
+  // repeater rules added after the first release, every counter at its maximum
+  v.loop_enabled = true; v.loop_total = 4294967295u;
+  v.whitelist_enabled = true; v.whitelist_channels = 255; v.whitelist_total = 4294967295u;
+  v.multipart_enabled = true; v.multipart_total = 4294967295u;
+  v.unscoped_total = 4294967295u;
+  for (int i = 0; i < MQTTFilterStatsView::TYPE_COUNT; i++) {
+    v.loop_type[i] = 4294967295u;
+    v.unscoped_max[i] = 64;
+    v.unscoped_drops[i] = 4294967295u;
+  }
+  v.advert_time_enabled = true; v.advert_skew_mins = 65535;
+  v.advert_replay = v.advert_future = 4294967295u;
+  v.flow_enabled = true; v.flow_direct = true; v.flow_acl_mult = 16;
+  for (int i = 0; i < MQTTFilterStatsView::FLOW_CLASSES; i++) v.flow_class[i] = { 255, 3600, 4294967295u };
+  v.flow_direct_drops = v.flow_evicted = 4294967295u;
+  v.flow_tracked = v.flow_slots = v.flow_machine = 255;
+  v.sweep_targets = 8; v.sweep_mins = 1440; v.sweep_drops = 4294967295u; v.sweep_tracked = 16;
+  v.dead_requests = 50; v.dead_mins = 1440; v.dead_drops = v.dead_revived = 4294967295u;
+  v.dead_tracked = v.dead_held = 32;
+  v.whitelist_limit = 9999; v.whitelist_limit_hour = 23;
+  v.whitelist_limit_passed = v.whitelist_limit_over = v.whitelist_limit_checks = 4294967295u;
+  v.whitelist_limit_blocked = 256;
+  v.path_first = 3; v.path_later = 4294967295u;
+  v.key_total = 4294967295u;
+  for (int i = 0; i < MQTTFilterStatsView::KEY_RULES; i++) {
+    snprintf(v.keys[i].prefix, sizeof(v.keys[i].prefix), "%016X", 0x0102030405060708ULL + i);   // the longest prefix
+    v.keys[i].secs = 65535;
+    v.keys[i].drops = 4294967295u;
+  }
+  v.key_count = MQTTFilterStatsView::KEY_RULES;
+
   size_t len = 0;
   render(v, &len);
 
   printf("worst-case filter payload: %u bytes (buffer %u)\n", (unsigned)len, (unsigned)PUBLISH_BUFFER);
   EXPECT_LT(len, PUBLISH_BUFFER) << "payload of " << len << " bytes would be dropped by the bridge";
+  EXPECT_LT(len + SPARE_MARGIN, PUBLISH_BUFFER) << "worst case leaves under " << SPARE_MARGIN << " bytes of margin";
 }
 
 int main(int argc, char** argv) {

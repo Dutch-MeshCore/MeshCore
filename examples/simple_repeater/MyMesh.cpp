@@ -1,4 +1,5 @@
 #include "MyMesh.h"
+#include "FilterExport.h"
 #include <algorithm>
 #include <climits>
 #include <stdlib.h>  // for qsort()
@@ -2553,6 +2554,9 @@ void MyMesh::publishFilterStatsIfDue(uint32_t now) {
   }
   v.allow_count = na;
 
+  // loop, whitelist, unscoped hops, multipart, advert time, per-flow limiter
+  FilterExport::fillRules(v, _filter, millis());
+
   // duty-cycle region gating state (lets the observer see which repeaters are
   // shedding inter-region traffic, and how hard, across the mesh)
   v.dc_gate_enabled = _prefs.dc_gate_enabled != 0;
@@ -2639,7 +2643,7 @@ void MyMesh::publishFilterStatsIfDue(uint32_t now) {
   if (s_boot_id == 0) s_boot_id = (uint16_t)((getRTCClock()->getCurrentTime() & 0xFFFF) | 1);
   v.boot_id = s_boot_id;
 
-  // Serialize straight into the bridge's publish buffer (no second 8 KB copy).
+  // Serialize straight into the bridge's publish buffer (no second copy).
   size_t cap = 0;
   char* json_buf = bridge->acquireFilterStatsBuffer(&cap);
   if (!json_buf) return;   // previous snapshot still in flight
@@ -3132,6 +3136,7 @@ void MyMesh::pushSNMPStats(uint32_t now) {
   t.text = c.text;
   t.age = c.age;
   t.air_ms = c.air_ms;
+  FilterExport::fillSnmp(t, _filter, millis());
   _snmp_agent.updateFilterStats(t);
 }
 #endif

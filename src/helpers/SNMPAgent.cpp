@@ -31,6 +31,33 @@ MeshSNMPAgent::MeshSNMPAgent()
     _filter_hops(0), _filter_rate(0), _filter_channel(0), _filter_hash(0),
     _filter_malformed(0), _filter_advert(0), _filter_path(0), _filter_sender(0),
     _filter_text(0), _filter_age(0), _filter_air_ms(0),
+    _filter_loop_enabled(0), _filter_loop(0),
+    _filter_whitelist_enabled(0), _filter_whitelist_channels(0), _filter_whitelist(0),
+    _filter_unscoped(0), _filter_multipart_enabled(0), _filter_multipart(0),
+    _filter_advert_time_enabled(0), _filter_advert_skew_mins(0),
+    _filter_advert_replay(0), _filter_advert_future(0),
+    _filter_flow_enabled(0), _filter_flow_direct(0), _filter_flow_acl_mult(0),
+    _filter_flow_drops{0, 0, 0, 0}, _filter_flow_direct_drops(0),
+    _filter_flow_tracked(0), _filter_flow_slots(0), _filter_flow_machine(0), _filter_flow_evicted(0),
+    _filter_whitelist_limit(0),
+    _filter_whitelist_limit_hour(0),
+    _filter_whitelist_limit_passed(0),
+    _filter_whitelist_limit_over(0),
+    _filter_whitelist_limit_blocked(0),
+    _filter_path_first(0),
+    _filter_path_later(0),
+    _filter_key_rules(0),
+    _filter_key(0),
+    _filter_sweep_targets(0),
+    _filter_sweep_mins(0),
+    _filter_sweep_drops(0),
+    _filter_sweep_tracked(0),
+    _filter_dead_requests(0),
+    _filter_dead_mins(0),
+    _filter_dead_drops(0),
+    _filter_dead_revived(0),
+    _filter_dead_tracked(0),
+    _filter_dead_held(0),
     _bat_gate_enabled(0), _bat_gate_suspended(0), _bat_gate_mv(0), _bat_gate_cut_mv(0),
     _bat_gate_resume_mv(0), _bat_gate_suspends(0), _bat_gate_held(0),
     _neighbour_count(0)
@@ -113,6 +140,50 @@ void MeshSNMPAgent::begin(const char* community) {
     _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.11.0", &_filter_text);
     _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.12.0", &_filter_age);
     _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.13.0", &_filter_air_ms);
+    // Rules added after the first release. Append only; never renumber.
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.14.0", &_filter_loop_enabled);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.15.0", &_filter_loop);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.16.0", &_filter_whitelist_enabled);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.17.0", &_filter_whitelist_channels);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.18.0", &_filter_whitelist);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.19.0", &_filter_unscoped);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.20.0", &_filter_multipart_enabled);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.21.0", &_filter_multipart);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.22.0", &_filter_advert_time_enabled);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.23.0", &_filter_advert_skew_mins);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.24.0", &_filter_advert_replay);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.25.0", &_filter_advert_future);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.26.0", &_filter_flow_enabled);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.27.0", &_filter_flow_direct);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.28.0", &_filter_flow_acl_mult);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.29.0", &_filter_flow_drops[0]);   // req
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.30.0", &_filter_flow_drops[1]);   // conv
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.31.0", &_filter_flow_drops[2]);   // group
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.32.0", &_filter_flow_drops[3]);   // anon
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.33.0", &_filter_flow_direct_drops);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.34.0", &_filter_flow_tracked);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.35.0", &_filter_flow_slots);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.36.0", &_filter_flow_machine);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.37.0", &_filter_flow_evicted);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.38.0", &_filter_whitelist_limit);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.39.0", &_filter_whitelist_limit_hour);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.40.0", &_filter_whitelist_limit_passed);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.41.0", &_filter_whitelist_limit_over);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.42.0", &_filter_whitelist_limit_blocked);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.43.0", &_filter_path_first);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.44.0", &_filter_path_later);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.45.0", &_filter_key_rules);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.46.0", &_filter_key);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.47.0", &_filter_sweep_targets);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.48.0", &_filter_sweep_mins);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.49.0", &_filter_sweep_drops);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.50.0", &_filter_sweep_tracked);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.51.0", &_filter_dead_requests);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.52.0", &_filter_dead_mins);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.53.0", &_filter_dead_drops);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.54.0", &_filter_dead_revived);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.55.0", &_filter_dead_tracked);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.56.0", &_filter_dead_held);
 
     // Battery gate group (.11.x.0). .9 and .10 are companion-only.
     _snmp.addIntegerHandler(MESHCORE_OID_BASE ".11.1.0", &_bat_gate_enabled);
@@ -230,6 +301,46 @@ void MeshSNMPAgent::updateFilterStats(const SNMPFilterTotals& t) {
   _filter_text = t.text;
   _filter_age = t.age;
   _filter_air_ms = t.air_ms;
+  _filter_loop_enabled = t.loop_enabled ? 1 : 0;
+  _filter_loop = t.loop;
+  _filter_whitelist_enabled = t.whitelist_enabled ? 1 : 0;
+  _filter_whitelist_channels = t.whitelist_channels;
+  _filter_whitelist = t.whitelist;
+  _filter_unscoped = t.unscoped;
+  _filter_multipart_enabled = t.multipart_enabled ? 1 : 0;
+  _filter_multipart = t.multipart;
+  _filter_advert_time_enabled = t.advert_time_enabled ? 1 : 0;
+  _filter_advert_skew_mins = t.advert_skew_mins;
+  _filter_advert_replay = t.advert_replay;
+  _filter_advert_future = t.advert_future;
+  _filter_flow_enabled = t.flow_enabled ? 1 : 0;
+  _filter_flow_direct = t.flow_direct ? 1 : 0;
+  _filter_flow_acl_mult = t.flow_acl_mult;
+  for (int i = 0; i < 4; i++) _filter_flow_drops[i] = t.flow_drops[i];
+  _filter_flow_direct_drops = t.flow_direct_drops;
+  _filter_flow_tracked = t.flow_tracked;
+  _filter_flow_slots = t.flow_slots;
+  _filter_flow_machine = t.flow_machine;
+  _filter_flow_evicted = t.flow_evicted;
+  _filter_whitelist_limit = t.whitelist_limit;
+  _filter_whitelist_limit_hour = t.whitelist_limit_hour;
+  _filter_whitelist_limit_passed = t.whitelist_limit_passed;
+  _filter_whitelist_limit_over = t.whitelist_limit_over;
+  _filter_whitelist_limit_blocked = t.whitelist_limit_blocked;
+  _filter_path_first = t.path_first;
+  _filter_path_later = t.path_later;
+  _filter_key_rules = t.key_rules;
+  _filter_key = t.key;
+  _filter_sweep_targets = t.sweep_targets;
+  _filter_sweep_mins = t.sweep_mins;
+  _filter_sweep_drops = t.sweep_drops;
+  _filter_sweep_tracked = t.sweep_tracked;
+  _filter_dead_requests = t.dead_requests;
+  _filter_dead_mins = t.dead_mins;
+  _filter_dead_drops = t.dead_drops;
+  _filter_dead_revived = t.dead_revived;
+  _filter_dead_tracked = t.dead_tracked;
+  _filter_dead_held = t.dead_held;
 }
 
 void MeshSNMPAgent::setNodeName(const char* name) {
