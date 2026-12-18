@@ -289,6 +289,208 @@ TEST_F(ExportTest, FlowDropsTableUseAndDirectDropsAreExported) {
   EXPECT_EQ(0u, snmp().loop);
 }
 
+// ---- whitelist daily limit, path first, key rules, login sweep, dead target ----
+
+TEST_F(ExportTest, NewRulesAreOffByDefault) {
+  MQTTFilterStatsView v = view();
+  EXPECT_EQ(0, v.whitelist_limit);
+  EXPECT_EQ(0u, v.whitelist_limit_passed);
+  EXPECT_EQ(0, v.path_first);
+  EXPECT_EQ(0, v.key_count);
+  EXPECT_EQ(0u, v.key_total);
+  EXPECT_EQ(0, v.sweep_targets);
+  EXPECT_EQ(0, v.dead_requests);
+
+  JsonDocument doc;
+  deserializeJson(doc, json());
+  EXPECT_EQ(0, doc["whitelist"]["limit"]["per_day"].as<int>());
+  EXPECT_EQ(0, doc["path_first"]["hops"].as<int>());
+  EXPECT_FALSE(doc["keys"].is<JsonArray>()) << "no rules, no list";
+  EXPECT_EQ(0u, doc["totals"]["key"].as<uint32_t>());
+  EXPECT_EQ(0, doc["flow"]["sweep"]["targets"].as<int>());
+  EXPECT_EQ(0, doc["flow"]["dead"]["requests"].as<int>());
+}
+
+TEST_F(ExportTest, WhitelistLimitCountsPassedAndOverPerPacket) {
+  run("filter on");
+  run("filter whitelist add 5A");
+  run("filter whitelist on");
+  run("filter whitelist limit 2");
+  run("filter whitelist limit hour 6");
+
+  mesh::Packet other = flood(PAYLOAD_TYPE_GRP_TXT, 0);
+  other.payload[0] = 0x11;   // an unlisted channel
+  int passed = 0;
+  for (int i = 0; i < 5; i++) passed += filter.allowPacketForward(&other) ? 1 : 0;
+  EXPECT_EQ(2, passed);
+
+  MQTTFilterStatsView v = view();
+  EXPECT_EQ(2, v.whitelist_limit);
+  EXPECT_EQ(6, v.whitelist_limit_hour);
+  EXPECT_EQ(2u, v.whitelist_limit_passed);
+  EXPECT_EQ(3u, v.whitelist_limit_over);
+  EXPECT_EQ(1, v.whitelist_limit_blocked) << "hash byte 11 is over its budget";
+  EXPECT_EQ(3u, v.whitelist_total) << "over-budget packets are whitelist drops too";
+
+  SNMPFilterTotals t = snmp();
+  EXPECT_EQ(2, t.whitelist_limit);
+  EXPECT_EQ(6, t.whitelist_limit_hour);
+  EXPECT_EQ(2u, t.whitelist_limit_passed);
+  EXPECT_EQ(3u, t.whitelist_limit_over);
+  EXPECT_EQ(1, t.whitelist_limit_blocked);
+
+  JsonDocument doc;
+  deserializeJson(doc, json());
+  JsonObject lim = doc["whitelist"]["limit"];
+  EXPECT_EQ(2, lim["per_day"].as<int>());
+  EXPECT_EQ(6, lim["hour"].as<int>());
+  EXPECT_EQ(2u, lim["passed"].as<uint32_t>());
+  EXPECT_EQ(3u, lim["over"].as<uint32_t>());
+  EXPECT_EQ(1, lim["blocked"].as<int>());
+
+  filter.resetStats();
+  EXPECT_EQ(0u, view().whitelist_limit_passed);
+  EXPECT_EQ(0u, snmp().whitelist_limit_over);
+}
+
+TEST_F(ExportTest, PathFirstExportsTheSettingAndTheRelayedWithMatchFurtherOn) {
+  run("filter on");
+  run("filter path add A1");
+  run("filter path first 1");
+
+  mesh::Packet later = makePacket(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_GRP_TXT, 3);
+  later.path[0] = 0x10;
+  later.path[1] = 0x11;
+  later.path[2] = 0xA1;   // the blocked repeater is the third hop, not the first
+  EXPECT_TRUE(filter.allowPacketForward(&later));
+  mesh::Packet first = makePacket(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_GRP_TXT, 2);
+  first.path[0] = 0xA1;
+  first.path[1] = 0x11;
+  EXPECT_FALSE(filter.allowPacketForward(&first));
+
+  MQTTFilterStatsView v = view();
+  EXPECT_EQ(1, v.path_first);
+  EXPECT_EQ(1u, v.path_later);
+  EXPECT_EQ(1u, filter.getCounters().path);
+
+  SNMPFilterTotals t = snmp();
+  EXPECT_EQ(1, t.path_first);
+  EXPECT_EQ(1u, t.path_later);
+
+  JsonDocument doc;
+  deserializeJson(doc, json());
+  EXPECT_EQ(1, doc["path_first"]["hops"].as<int>());
+  EXPECT_EQ(1u, doc["path_first"]["later"].as<uint32_t>());
+}
+
+TEST_F(ExportTest, KeyRulesExportPrefixSecsAndDrops) {
+  run("filter on");
+  run("filter key add A1B2C3D4");
+  run("filter key add 0102030405060708 30");
+
+  uint8_t key[PUB_KEY_SIZE];
+  memset(key, 0x55, sizeof(key));
+  key[0] = 0xA1; key[1] = 0xB2; key[2] = 0xC3; key[3] = 0xD4;
+  mesh::Packet adv = flood(PAYLOAD_TYPE_ADVERT, 0);
+  memcpy(adv.payload, key, sizeof(key));
+  adv.payload_len = PUB_KEY_SIZE + 4 + 64;
+  for (int i = 0; i < 3; i++) EXPECT_FALSE(filter.allowPacketForward(&adv));
+
+  MQTTFilterStatsView v = view();
+  ASSERT_EQ(2, v.key_count);
+  EXPECT_STREQ("A1B2C3D4", v.keys[0].prefix);
+  EXPECT_EQ(0, v.keys[0].secs);
+  EXPECT_EQ(3u, v.keys[0].drops);
+  EXPECT_STREQ("0102030405060708", v.keys[1].prefix);
+  EXPECT_EQ(30, v.keys[1].secs);
+  EXPECT_EQ(0u, v.keys[1].drops);
+  EXPECT_EQ(3u, v.key_total);
+
+  EXPECT_EQ(2, snmp().key_rules);
+  EXPECT_EQ(3u, snmp().key);
+
+  JsonDocument doc;
+  deserializeJson(doc, json());
+  EXPECT_EQ(3u, doc["totals"]["key"].as<uint32_t>());
+  ASSERT_EQ(2u, doc["keys"].size());
+  EXPECT_STREQ("A1B2C3D4", doc["keys"][0]["prefix"]);
+  EXPECT_EQ(3u, doc["keys"][0]["drops"].as<uint32_t>());
+  EXPECT_EQ(30, doc["keys"][1]["secs"].as<int>());
+
+  run("filter key clear");
+  EXPECT_EQ(0, view().key_count);
+}
+
+TEST_F(ExportTest, LoginSweepAndDeadTargetAreExported) {
+  run("filter on");
+  run("filter rate 0 0 0");
+  run("filter flow on");
+  run("filter flow sweep 1 30");
+  run("filter flow dead 2 15");
+
+  MQTTFilterStatsView v = view();
+  EXPECT_EQ(1, v.sweep_targets);
+  EXPECT_EQ(30, v.sweep_mins);
+  EXPECT_EQ(2, v.dead_requests);
+  EXPECT_EQ(15, v.dead_mins);
+
+  // one login key, a second target: over the sweep budget
+  uint8_t key[PUB_KEY_SIZE];
+  memset(key, 0x77, sizeof(key));
+  mesh::Packet login = flood(PAYLOAD_TYPE_ANON_REQ, 0);
+  login.payload[0] = 0x21;
+  memcpy(&login.payload[1], key, sizeof(key));
+  login.payload_len = 1 + PUB_KEY_SIZE + 20;
+  EXPECT_TRUE(filter.allowPacketForward(&login));
+  login.payload[0] = 0x22;
+  EXPECT_FALSE(filter.allowPacketForward(&login));
+
+  // a request nobody answers: the third one is held
+  mesh::Packet req = flood(PAYLOAD_TYPE_REQ, 0);
+  req.payload[0] = 0x31;
+  req.payload[1] = 0x32;
+  EXPECT_TRUE(filter.allowPacketForward(&req));
+  EXPECT_TRUE(filter.allowPacketForward(&req));
+  EXPECT_FALSE(filter.allowPacketForward(&req));
+
+  v = view();
+  EXPECT_EQ(1u, v.sweep_drops);
+  EXPECT_EQ(1, v.sweep_tracked);
+  EXPECT_EQ(1u, v.dead_drops);
+  EXPECT_EQ(1, v.dead_held);
+  EXPECT_GE(v.dead_tracked, 1);
+  EXPECT_EQ(0u, v.dead_revived);
+
+  // a reply from the target clears the held flow
+  mesh::Packet reply = flood(PAYLOAD_TYPE_RESPONSE, 0);
+  reply.payload[0] = 0x32;   // to the requester
+  reply.payload[1] = 0x31;   // from the target
+  filter.allowPacketForward(&reply);
+  EXPECT_EQ(1u, view().dead_revived);
+  EXPECT_EQ(0, view().dead_held);
+
+  SNMPFilterTotals t = snmp();
+  EXPECT_EQ(1, t.sweep_targets);
+  EXPECT_EQ(1u, t.sweep_drops);
+  EXPECT_EQ(2, t.dead_requests);
+  EXPECT_EQ(1u, t.dead_drops);
+  EXPECT_EQ(1u, t.dead_revived);
+
+  JsonDocument doc;
+  deserializeJson(doc, json());
+  EXPECT_EQ(1u, doc["totals"]["sweep"].as<uint32_t>());
+  EXPECT_EQ(1u, doc["totals"]["dead"].as<uint32_t>());
+  EXPECT_EQ(1, doc["flow"]["sweep"]["targets"].as<int>());
+  EXPECT_EQ(30, doc["flow"]["sweep"]["mins"].as<int>());
+  EXPECT_EQ(1u, doc["flow"]["sweep"]["drops"].as<uint32_t>());
+  EXPECT_EQ(2, doc["flow"]["dead"]["requests"].as<int>());
+  EXPECT_EQ(1u, doc["flow"]["dead"]["revived"].as<uint32_t>());
+
+  filter.resetStats();
+  EXPECT_EQ(0u, view().sweep_drops);
+  EXPECT_EQ(0u, view().dead_drops);
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

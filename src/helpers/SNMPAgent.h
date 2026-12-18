@@ -19,7 +19,8 @@
 //   .5.x.0  = network     (RSSI, or -127 when disconnected or the medium has no RSSI)
 //   .6.x.0  = duty gate   (region gating state; repeater only)
 //   .7.x.0  = filter      (packet filter drop totals and rule state; repeater only)
-//                         .1-.13 first release, .14-.37 loop/whitelist/unscoped/multipart/advert time/flow
+//                         .1-.13 first release, .14-.37 loop/whitelist/unscoped/multipart/advert time/flow,
+//                         .38-.56 whitelist limit/path first/key rules/login sweep/dead target
 //   .8.x.0  = neighbours  (neighbour count)
 //
 // Levels are INTEGER. Running totals added after the first release are Counter32, so
@@ -174,6 +175,25 @@ private:
   int _filter_flow_slots;
   int _filter_flow_machine;
   uint32_t _filter_flow_evicted;
+  int _filter_whitelist_limit;
+  int _filter_whitelist_limit_hour;
+  uint32_t _filter_whitelist_limit_passed;
+  uint32_t _filter_whitelist_limit_over;
+  int _filter_whitelist_limit_blocked;
+  int _filter_path_first;
+  uint32_t _filter_path_later;
+  int _filter_key_rules;
+  uint32_t _filter_key;
+  int _filter_sweep_targets;
+  int _filter_sweep_mins;
+  uint32_t _filter_sweep_drops;
+  int _filter_sweep_tracked;
+  int _filter_dead_requests;
+  int _filter_dead_mins;
+  uint32_t _filter_dead_drops;
+  uint32_t _filter_dead_revived;
+  int _filter_dead_tracked;
+  int _filter_dead_held;
 
   // Battery gate OIDs (repeater only)
   int _bat_gate_enabled;

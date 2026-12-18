@@ -39,6 +39,25 @@ MeshSNMPAgent::MeshSNMPAgent()
     _filter_flow_enabled(0), _filter_flow_direct(0), _filter_flow_acl_mult(0),
     _filter_flow_drops{0, 0, 0, 0}, _filter_flow_direct_drops(0),
     _filter_flow_tracked(0), _filter_flow_slots(0), _filter_flow_machine(0), _filter_flow_evicted(0),
+    _filter_whitelist_limit(0),
+    _filter_whitelist_limit_hour(0),
+    _filter_whitelist_limit_passed(0),
+    _filter_whitelist_limit_over(0),
+    _filter_whitelist_limit_blocked(0),
+    _filter_path_first(0),
+    _filter_path_later(0),
+    _filter_key_rules(0),
+    _filter_key(0),
+    _filter_sweep_targets(0),
+    _filter_sweep_mins(0),
+    _filter_sweep_drops(0),
+    _filter_sweep_tracked(0),
+    _filter_dead_requests(0),
+    _filter_dead_mins(0),
+    _filter_dead_drops(0),
+    _filter_dead_revived(0),
+    _filter_dead_tracked(0),
+    _filter_dead_held(0),
     _bat_gate_enabled(0), _bat_gate_suspended(0), _bat_gate_mv(0), _bat_gate_cut_mv(0),
     _bat_gate_resume_mv(0), _bat_gate_suspends(0), _bat_gate_held(0),
     _neighbour_count(0)
@@ -146,6 +165,25 @@ void MeshSNMPAgent::begin(const char* community) {
     _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.35.0", &_filter_flow_slots);
     _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.36.0", &_filter_flow_machine);
     _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.37.0", &_filter_flow_evicted);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.38.0", &_filter_whitelist_limit);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.39.0", &_filter_whitelist_limit_hour);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.40.0", &_filter_whitelist_limit_passed);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.41.0", &_filter_whitelist_limit_over);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.42.0", &_filter_whitelist_limit_blocked);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.43.0", &_filter_path_first);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.44.0", &_filter_path_later);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.45.0", &_filter_key_rules);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.46.0", &_filter_key);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.47.0", &_filter_sweep_targets);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.48.0", &_filter_sweep_mins);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.49.0", &_filter_sweep_drops);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.50.0", &_filter_sweep_tracked);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.51.0", &_filter_dead_requests);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.52.0", &_filter_dead_mins);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.53.0", &_filter_dead_drops);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.54.0", &_filter_dead_revived);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.55.0", &_filter_dead_tracked);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.56.0", &_filter_dead_held);
 
     // Battery gate group (.11.x.0). .9 and .10 are companion-only.
     _snmp.addIntegerHandler(MESHCORE_OID_BASE ".11.1.0", &_bat_gate_enabled);
@@ -284,6 +322,25 @@ void MeshSNMPAgent::updateFilterStats(const SNMPFilterTotals& t) {
   _filter_flow_slots = t.flow_slots;
   _filter_flow_machine = t.flow_machine;
   _filter_flow_evicted = t.flow_evicted;
+  _filter_whitelist_limit = t.whitelist_limit;
+  _filter_whitelist_limit_hour = t.whitelist_limit_hour;
+  _filter_whitelist_limit_passed = t.whitelist_limit_passed;
+  _filter_whitelist_limit_over = t.whitelist_limit_over;
+  _filter_whitelist_limit_blocked = t.whitelist_limit_blocked;
+  _filter_path_first = t.path_first;
+  _filter_path_later = t.path_later;
+  _filter_key_rules = t.key_rules;
+  _filter_key = t.key;
+  _filter_sweep_targets = t.sweep_targets;
+  _filter_sweep_mins = t.sweep_mins;
+  _filter_sweep_drops = t.sweep_drops;
+  _filter_sweep_tracked = t.sweep_tracked;
+  _filter_dead_requests = t.dead_requests;
+  _filter_dead_mins = t.dead_mins;
+  _filter_dead_drops = t.dead_drops;
+  _filter_dead_revived = t.dead_revived;
+  _filter_dead_tracked = t.dead_tracked;
+  _filter_dead_held = t.dead_held;
 }
 
 void MeshSNMPAgent::setNodeName(const char* name) {

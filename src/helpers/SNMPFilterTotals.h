@@ -21,7 +21,7 @@ struct SNMPFilterTotals {
   uint32_t age = 0;
   uint32_t air_ms = 0;     // estimated TX airtime the drops saved
 
-  // .14 - .37, the rules added after the first release
+  // .14 - .56, the rules added after the first release
   bool loop_enabled = false;
   uint32_t loop = 0;                // `filter loop` drops
   bool whitelist_enabled = false;
@@ -43,4 +43,25 @@ struct SNMPFilterTotals {
   uint8_t flow_slots = 0;
   uint8_t flow_machine = 0;
   uint32_t flow_evicted = 0;
+
+  // .38 - .56: whitelist daily limit, path first, key rules, login sweep, dead target
+  uint16_t whitelist_limit = 0;            // per hash byte per day; 0 = off
+  uint8_t whitelist_limit_hour = 0;
+  uint32_t whitelist_limit_passed = 0;
+  uint32_t whitelist_limit_over = 0;
+  uint16_t whitelist_limit_blocked = 0;
+  uint8_t path_first = 0;                  // 0 = any hop
+  uint32_t path_later = 0;
+  uint8_t key_rules = 0;                   // rules set
+  uint32_t key = 0;                        // drops by key rules
+  uint8_t sweep_targets = 0;               // 0 = off
+  uint16_t sweep_mins = 0;
+  uint32_t sweep_drops = 0;
+  uint8_t sweep_tracked = 0;
+  uint8_t dead_requests = 0;               // 0 = off
+  uint16_t dead_mins = 0;
+  uint32_t dead_drops = 0;
+  uint32_t dead_revived = 0;
+  uint8_t dead_tracked = 0;
+  uint8_t dead_held = 0;
 };

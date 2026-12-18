@@ -9,7 +9,7 @@
 // size against the 8 KB publish buffer) is verified on `native`.
 #include "helpers/MQTTFilterStatsJson.h"
 
-static const size_t PUBLISH_BUFFER = 10240;   // MQTTBridge::FILTER_JSON_BUFFER_SIZE
+static const size_t PUBLISH_BUFFER = 12288;   // MQTTBridge::FILTER_JSON_BUFFER_SIZE
 // Room kept free for the rules still to be exported (key rules, sweep/dead, ...).
 static const size_t SPARE_MARGIN = 1024;
 
@@ -321,7 +321,12 @@ TEST(MQTTFilterStatsJson, RuleBlocksAreAlwaysPresentWhenNothingIsConfigured) {
   EXPECT_FALSE(doc["multipart"]["enabled"].as<bool>());
   EXPECT_FALSE(doc["advert"]["time"]["enabled"].as<bool>());
   EXPECT_FALSE(doc["flow"]["enabled"].as<bool>());
-  for (const char* k : { "loop", "whitelist", "unscoped", "multipart", "advert_time", "flow" }) {
+  EXPECT_EQ(0, doc["whitelist"]["limit"]["per_day"].as<int>());
+  EXPECT_EQ(0, doc["path_first"]["hops"].as<int>());
+  EXPECT_EQ(0, doc["flow"]["sweep"]["targets"].as<int>());
+  EXPECT_EQ(0, doc["flow"]["dead"]["requests"].as<int>());
+  EXPECT_FALSE(doc["keys"].is<JsonArray>()) << "key rules are listed only when set";
+  for (const char* k : { "loop", "whitelist", "unscoped", "multipart", "advert_time", "flow", "key", "sweep", "dead" }) {
     EXPECT_EQ(0u, doc["totals"][k].as<uint32_t>()) << k;
   }
 }
@@ -529,6 +534,20 @@ TEST(MQTTFilterStatsJson, HeavyRealisticPayloadFitsThePublishBuffer) {
   for (int i = 0; i < MQTTFilterStatsView::FLOW_CLASSES; i++) v.flow_class[i] = { 255, 3600, 4294967295u };
   v.flow_direct_drops = v.flow_evicted = 4294967295u;
   v.flow_tracked = v.flow_slots = v.flow_machine = 255;
+  v.sweep_targets = 8; v.sweep_mins = 1440; v.sweep_drops = 4294967295u; v.sweep_tracked = 16;
+  v.dead_requests = 50; v.dead_mins = 1440; v.dead_drops = v.dead_revived = 4294967295u;
+  v.dead_tracked = v.dead_held = 32;
+  v.whitelist_limit = 9999; v.whitelist_limit_hour = 23;
+  v.whitelist_limit_passed = v.whitelist_limit_over = v.whitelist_limit_checks = 4294967295u;
+  v.whitelist_limit_blocked = 256;
+  v.path_first = 3; v.path_later = 4294967295u;
+  v.key_total = 4294967295u;
+  for (int i = 0; i < MQTTFilterStatsView::KEY_RULES; i++) {
+    snprintf(v.keys[i].prefix, sizeof(v.keys[i].prefix), "%016X", 0x0102030405060708ULL + i);   // the longest prefix
+    v.keys[i].secs = 65535;
+    v.keys[i].drops = 4294967295u;
+  }
+  v.key_count = MQTTFilterStatsView::KEY_RULES;
 
   size_t len = 0;
   render(v, &len);

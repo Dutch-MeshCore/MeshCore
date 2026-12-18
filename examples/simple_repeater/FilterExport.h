@@ -30,11 +30,12 @@ namespace FilterExport {
   inline void fillRules(MQTTFilterStatsView& v, const Filter& f, uint32_t now_ms) {
     static_assert(MQTTFilterStatsView::TYPE_COUNT == PAYLOAD_TYPE_COUNT, "view and filter cover the same payload types");
     static_assert(MQTTFilterStatsView::FLOW_CLASSES == FLOW_CLASS_COUNT, "view and limiter have the same flow classes");
+    static_assert(MQTTFilterStatsView::KEY_RULES == FILTER_KEY_COUNT, "view and filter hold the same number of key rules");
+    static_assert(MQTTFilterStatsView::KEY_PREFIX_CHARS == 2 * FILTER_KEY_MAX_LEN + 1, "view fits the longest key prefix as hex");
 
     const Counters& c = f.getCounters();
     const FilterChecks::CheckCounters& k = f.getCheckCounters();
     const FilterPrefs& p = f.getPrefs();
-    const FlowLimiter& fl = f.getFlow();
 
     // loop check
     v.loop_enabled = p.loop_check != 0;
@@ -63,7 +64,9 @@ namespace FilterExport {
     v.advert_replay = k.adv_replay;
     v.advert_future = k.adv_future;
 
+#ifndef DMC_NO_FILTER_FLOW
     // per-flow limiter
+    const FlowLimiter& fl = f.getFlow();
     v.flow_enabled = p.flow.enabled != 0;
     v.flow_direct = p.flow.direct != 0;
     v.flow_acl_mult = p.flow.acl_mult;
@@ -77,14 +80,61 @@ namespace FilterExport {
     v.flow_tracked = (uint8_t)fl.tracked(now_ms);
     v.flow_slots = (uint8_t)fl.capacitySlots();
     v.flow_machine = (uint8_t)fl.machineCount(now_ms);
+
+    // login sweep and dead-target hold
+    const FlowGuard& g = f.getGuard();
+    const FlowGuardPrefs& gp = p.guard;
+    v.sweep_targets = gp.sweep_targets;
+    v.sweep_mins = gp.sweep_mins;
+    v.sweep_drops = g.sweepDrops();
+    v.sweep_tracked = (uint8_t)g.sweepTracked(gp.sweep_mins, now_ms);
+    v.dead_requests = gp.dead_requests;
+    v.dead_mins = gp.dead_mins;
+    v.dead_drops = g.deadDrops();
+    v.dead_revived = g.deadCleared();
+    v.dead_tracked = (uint8_t)g.deadTracked(now_ms);
+    v.dead_held = (uint8_t)g.deadHeld(now_ms);
+#endif
+
+#ifndef DMC_NO_FILTER_WHITELIST
+    // daily limit for unlisted channels
+    const ChannelBudget& b = f.getBudget();
+    v.whitelist_limit = p.whitelist_limit;
+    v.whitelist_limit_hour = p.whitelist_limit_hour;
+    v.whitelist_limit_passed = b.stats().passed;
+    v.whitelist_limit_over = b.stats().over;
+    v.whitelist_limit_checks = b.stats().checks;
+    v.whitelist_limit_blocked = p.whitelist_limit > 0 ? (uint16_t)b.blockedCount(p.whitelist_limit) : 0;
+#endif
+
+#ifndef DMC_NO_FILTER_PATH_FIRST
+    v.path_first = p.path_first;
+    v.path_later = c.path_later;
+#endif
+
+#ifndef DMC_NO_FILTER_KEY
+    // full-key rules, in slot order
+    const KeyRuleState& ks = f.getKeys();
+    int nk = 0;
+    for (int i = 0; i < FILTER_KEY_COUNT && nk < MQTTFilterStatsView::KEY_RULES; i++) {
+      const KeyRule& r = p.key_rules[i];
+      if (r.len == 0) continue;
+      FilterKeys::format(v.keys[nk].prefix, sizeof(v.keys[nk].prefix), r);
+      v.keys[nk].secs = r.secs;
+      v.keys[nk].drops = ks.drops(i);
+      nk++;
+    }
+    v.key_count = nk;
+    v.key_total = ks.total();
+#endif
   }
 
-  // Same rules for the SNMP filter group (.7.14 and up).
+  // Same rules for the SNMP filter group (.7.14 and up). A rule compiled out of the
+  // build (DMC_NO_FILTER_*) leaves its fields at zero.
   inline void fillSnmp(SNMPFilterTotals& t, const Filter& f, uint32_t now_ms) {
     const Counters& c = f.getCounters();
     const FilterChecks::CheckCounters& k = f.getCheckCounters();
     const FilterPrefs& p = f.getPrefs();
-    const FlowLimiter& fl = f.getFlow();
 
     t.loop_enabled = p.loop_check != 0;
     t.loop = c.loop;
@@ -103,6 +153,8 @@ namespace FilterExport {
     t.advert_replay = k.adv_replay;
     t.advert_future = k.adv_future;
 
+#ifndef DMC_NO_FILTER_FLOW
+    const FlowLimiter& fl = f.getFlow();
     t.flow_enabled = p.flow.enabled != 0;
     t.flow_direct = p.flow.direct != 0;
     t.flow_acl_mult = p.flow.acl_mult;
@@ -112,5 +164,43 @@ namespace FilterExport {
     t.flow_slots = (uint8_t)fl.capacitySlots();
     t.flow_machine = (uint8_t)fl.machineCount(now_ms);
     t.flow_evicted = fl.evicted();
+
+    const FlowGuard& g = f.getGuard();
+    const FlowGuardPrefs& gp = p.guard;
+    t.sweep_targets = gp.sweep_targets;
+    t.sweep_mins = gp.sweep_mins;
+    t.sweep_drops = g.sweepDrops();
+    t.sweep_tracked = (uint8_t)g.sweepTracked(gp.sweep_mins, now_ms);
+    t.dead_requests = gp.dead_requests;
+    t.dead_mins = gp.dead_mins;
+    t.dead_drops = g.deadDrops();
+    t.dead_revived = g.deadCleared();
+    t.dead_tracked = (uint8_t)g.deadTracked(now_ms);
+    t.dead_held = (uint8_t)g.deadHeld(now_ms);
+#endif
+
+#ifndef DMC_NO_FILTER_WHITELIST
+    const ChannelBudget& b = f.getBudget();
+    t.whitelist_limit = p.whitelist_limit;
+    t.whitelist_limit_hour = p.whitelist_limit_hour;
+    t.whitelist_limit_passed = b.stats().passed;
+    t.whitelist_limit_over = b.stats().over;
+    t.whitelist_limit_blocked = p.whitelist_limit > 0 ? (uint16_t)b.blockedCount(p.whitelist_limit) : 0;
+#endif
+
+#ifndef DMC_NO_FILTER_PATH_FIRST
+    t.path_first = p.path_first;
+    t.path_later = c.path_later;
+#endif
+
+#ifndef DMC_NO_FILTER_KEY
+    const KeyRuleState& ks = f.getKeys();
+    int nk = 0;
+    for (int i = 0; i < FILTER_KEY_COUNT; i++) {
+      if (p.key_rules[i].len != 0) nk++;
+    }
+    t.key_rules = (uint8_t)nk;
+    t.key = ks.total();
+#endif
   }
 }

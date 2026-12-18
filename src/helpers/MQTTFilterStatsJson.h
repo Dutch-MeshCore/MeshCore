@@ -50,6 +50,13 @@ namespace MQTTFilterStatsJson {
     JsonObject o = root["whitelist"].to<JsonObject>();
     o["enabled"] = v.whitelist_enabled;
     o["channels"] = v.whitelist_channels;                     // 0 = on but inactive
+    JsonObject lim = o["limit"].to<JsonObject>();             // `filter whitelist limit`
+    lim["per_day"] = v.whitelist_limit;                       // 0 = off
+    lim["hour"] = v.whitelist_limit_hour;
+    lim["passed"] = v.whitelist_limit_passed;
+    lim["over"] = v.whitelist_limit_over;                     // already counted in totals.whitelist
+    lim["checks"] = v.whitelist_limit_checks;
+    lim["blocked"] = v.whitelist_limit_blocked;
   }
 
   inline void addUnscoped(JsonObject root, const MQTTFilterStatsView& v) {
@@ -77,6 +84,24 @@ namespace MQTTFilterStatsJson {
     o["future"] = v.advert_future;
   }
 
+  inline void addPathFirst(JsonObject root, const MQTTFilterStatsView& v) {
+    JsonObject o = root["path_first"].to<JsonObject>();
+    o["hops"] = v.path_first;                                 // 0 = a blocked prefix counts on any hop
+    o["later"] = v.path_later;
+  }
+
+  // Full-key rules, omitted when none are set (like `paths`); drops are in totals.key.
+  inline void addKeys(JsonObject root, const MQTTFilterStatsView& v) {
+    if (v.key_count <= 0) return;
+    JsonArray arr = root["keys"].to<JsonArray>();
+    for (int i = 0; i < v.key_count; i++) {
+      JsonObject e = arr.add<JsonObject>();
+      e["prefix"] = v.keys[i].prefix;                         // persists in the view
+      e["secs"] = v.keys[i].secs;                             // 0 = block
+      e["drops"] = v.keys[i].drops;
+    }
+  }
+
   inline void addFlow(JsonObject root, const MQTTFilterStatsView& v) {
     static const char* const names[MQTTFilterStatsView::FLOW_CLASSES] = { "req", "conv", "group", "anon" };
     JsonObject o = root["flow"].to<JsonObject>();
@@ -96,6 +121,18 @@ namespace MQTTFilterStatsJson {
     tbl["tracked"] = v.flow_tracked;
     tbl["slots"] = v.flow_slots;
     tbl["machine"] = v.flow_machine;
+    JsonObject sw = o["sweep"].to<JsonObject>();
+    sw["targets"] = v.sweep_targets;                          // 0 = off
+    sw["mins"] = v.sweep_mins;
+    sw["drops"] = v.sweep_drops;
+    sw["tracked"] = v.sweep_tracked;
+    JsonObject dd = o["dead"].to<JsonObject>();
+    dd["requests"] = v.dead_requests;                         // 0 = off
+    dd["mins"] = v.dead_mins;
+    dd["drops"] = v.dead_drops;
+    dd["revived"] = v.dead_revived;
+    dd["tracked"] = v.dead_tracked;
+    dd["held"] = v.dead_held;
   }
 
   inline void fill(JsonObject root, const MQTTFilterStatsView& v) {
@@ -133,6 +170,9 @@ namespace MQTTFilterStatsJson {
     uint32_t flow_total = 0;
     for (int i = 0; i < MQTTFilterStatsView::FLOW_CLASSES; i++) flow_total = satAdd(flow_total, v.flow_class[i].drops);
     totals["flow"] = flow_total;
+    totals["key"] = v.key_total;
+    totals["sweep"] = v.sweep_drops;
+    totals["dead"] = v.dead_drops;
     root["air_ms"] = v.air_ms;
 
     char key[4];  // two-digit type id, mutable so ArduinoJson copies it
@@ -259,6 +299,8 @@ namespace MQTTFilterStatsJson {
     addWhitelist(root, v);
     addUnscoped(root, v);
     addMultipart(root, v);
+    addPathFirst(root, v);
+    addKeys(root, v);
     addFlow(root, v);
 
     JsonObject cfg = root["config"].to<JsonObject>();

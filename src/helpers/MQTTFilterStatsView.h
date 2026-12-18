@@ -132,6 +132,38 @@ struct MQTTFilterStatsView {
   uint8_t  flow_slots = 0;                       // table capacity
   uint8_t  flow_machine = 0;                     // tracked flows judged machine-made
 
+  // login sweep and dead-target hold (`filter flow sweep|dead`), part of the flow rules
+  uint8_t  sweep_targets = 0;                    // 0 = off
+  uint16_t sweep_mins = 0;
+  uint32_t sweep_drops = 0;
+  uint8_t  sweep_tracked = 0;                    // login keys inside a live window
+  uint8_t  dead_requests = 0;                    // 0 = off
+  uint16_t dead_mins = 0;
+  uint32_t dead_drops = 0;
+  uint32_t dead_revived = 0;                     // held flows a reply brought back
+  uint8_t  dead_tracked = 0;
+  uint8_t  dead_held = 0;
+
+  // daily limit for unlisted channels (`filter whitelist limit`)
+  uint16_t whitelist_limit = 0;                  // group packets per hash byte per day; 0 = off
+  uint8_t  whitelist_limit_hour = 0;             // UTC hour of the daily check
+  uint32_t whitelist_limit_passed = 0;           // relayed within the budget
+  uint32_t whitelist_limit_over = 0;             // dropped as over budget or blocked (also in whitelist_total)
+  uint32_t whitelist_limit_checks = 0;           // daily checks since boot
+  uint16_t whitelist_limit_blocked = 0;          // hash bytes blocked right now
+
+  // `filter path first`: match a blocked prefix only on the first N hops; 0 = any hop
+  uint8_t  path_first = 0;
+  uint32_t path_later = 0;                       // relayed although a blocked prefix sits further on
+
+  // full-key rules (`filter key`), drops in key_total
+  static constexpr int KEY_RULES = 16;
+  static constexpr int KEY_PREFIX_CHARS = 17;    // 8 bytes as hex, and the terminator
+  struct KeyEntry { char prefix[KEY_PREFIX_CHARS]; uint16_t secs; uint32_t drops; };   // secs 0 = block
+  KeyEntry keys[KEY_RULES] = {};
+  int      key_count = 0;
+  uint32_t key_total = 0;
+
   // --- duty-cycle region gating (transient runtime state; see RegionMap::applyDutyGate) ---
   bool    dc_gate_enabled = false;   // feature opt-in flag
   uint8_t dc_gate_duty = 0;          // live TX duty cycle, 0..100 %
