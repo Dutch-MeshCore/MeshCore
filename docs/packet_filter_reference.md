@@ -146,8 +146,13 @@ filter help limits
 | `channels` | channel, whitelist, watch | channel, whitelist |
 | `content` | sender, text, allow, malformed | sender, text, allow, malformed |
 
-On the STM32 repeaters the groups leave out the rules those boards do not
-build (see [STM32 repeaters](#stm32-repeaters-256-kb-flash)).
+The Toolbox reads these replies to find out which filter features a radio
+has, so the group names, the names in them and the two-line format do not
+change; a new feature only adds names (or, when a group is full, a new group).
+The one exception is a board that does not build a rule: on the STM32
+repeaters the groups leave out the rules those boards lack (see
+[STM32 repeaters](#stm32-repeaters-256-kb-flash)), and those commands reply
+`not supported on this board`.
 
 An unknown group returns the `filter help` reply. A new rule is added to one
 group, so only that group's reply grows; the first line of `filter help` keeps

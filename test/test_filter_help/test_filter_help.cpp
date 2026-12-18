@@ -116,6 +116,17 @@ TEST_F(HelpTest, EveryListedStatsTopicExists) {
   EXPECT_EQ(stats_help, run("filter stats nosuchtopic"));
 }
 
+// The Toolbox maps each name to one group: no command or stats topic is listed
+// by two groups.
+TEST_F(HelpTest, EveryNameIsInExactlyOneGroup) {
+  std::set<std::string> cmds, topics;
+  for (const char* g : GROUPS) {
+    std::string reply = run(std::string("filter help ") + g);
+    for (const std::string& n : listed(reply, "> filter [")) EXPECT_TRUE(cmds.insert(n).second) << g << ": " << n;
+    for (const std::string& t : listed(reply, "> filter stats [")) EXPECT_TRUE(topics.insert(t).second) << g << ": " << t;
+  }
+}
+
 // Every subcommand of the old flat `filter help` line is still in a group,
 // unless this build left it out (FilterFeatures.h), when it says so.
 TEST_F(HelpTest, NoCommandLostFromTheOldFlatList) {
