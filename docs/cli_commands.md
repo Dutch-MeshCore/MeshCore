@@ -324,6 +324,7 @@ filter
 - `filter stats age` — group texts dropped by the message age limit (`filter age <minutes>|off`)
 - `filter stats allow` — per allow exception, the messages from senders it covers
 - `filter stats snr` — floods dropped by the minimum SNR
+- `filter stats loop` — looped floods dropped by the loop check, per packet type
 
 **Example:**
 ```text
@@ -423,6 +424,17 @@ filter stats hops
 - `dB`: `-30` to `20`, in quarter-dB steps (`-7`, `-7.5`, `-7.25`).
 
 **Note:** A flood heard below this SNR is not relayed. Direct-routed and priority packets are never affected. Drops are reported by `filter stats snr`.
+
+---
+
+### Loop check
+**Usage:**
+- `filter loop` — show the current state
+- `filter loop <on|off>`
+
+**Default:** `off`
+
+**Note:** Drops a flood whose path holds the same repeater hash twice: it went round a loop of repeaters. Only 2- and 3-byte path hashes are checked (1-byte hashes collide too often to show a loop); direct-routed and priority packets are never affected. Unlike `set loop.detect`, which only looks for this repeater's own ID, it catches a loop between any repeaters on the way. It runs before the rate limits, so a looped flood never uses up a rate budget. Drops are reported by `filter stats loop`. See [packet_filter_reference.md](packet_filter_reference.md#loop-check).
 
 ---
 
@@ -702,6 +714,7 @@ Refer to the node's manual for the correct settings to use.
 **Notes:**
 - This controls the external LoRa FEM receive-path LNA where the board supports it.
 - This is separate from `radio.rxgain`, which controls the radio chip receive gain mode.
+- On a repeater a successful change restarts the noise floor estimate once the radio is idle, so it follows the change in gain at once instead of staying at the old level.
 
 ---
 
