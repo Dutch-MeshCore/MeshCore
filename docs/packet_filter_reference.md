@@ -37,7 +37,8 @@ that setting actually dropped. See [Statistics](#statistics).
 | Command | Purpose |
 | ------- | ------- |
 | `filter` | Status and the drop totals per reason |
-| `filter help` | List every subcommand |
+| `filter help` | Core commands and the help groups |
+| `filter help <group>` | One group's settings and stats topics (see [Help groups](#help-groups)) |
 | `filter on` / `filter off` | Enable or disable filtering |
 | `filter reset` | Restore all settings to their defaults |
 | `filter dryrun` | Current dry-run state |
@@ -80,12 +81,33 @@ that setting actually dropped. See [Statistics](#statistics).
 | `filter age <minutes>` / `filter age off` | Drop group texts stamped more than this far in the past or future (1-10080 min; see [Message age limit](#message-age-limit)) |
 | `filter stats <topic>` | Drops for one topic, in detail |
 
-The same list is available on the device:
+## Help groups
+
+A remote CLI reply holds at most 160 bytes, too little for every subcommand
+on one line. `filter help` therefore lists the core commands and the help
+groups, and `filter help <group>` lists one group: its settings on the first
+line, their `filter stats` topics on the second.
 
 ```text
 filter help
-> filter [help|on|off|reset|dryrun|types|count|stats|hops|rate|channel|hash|malformed|advert|path|sender|text|watch|allow|age|snr|loop|whitelist]
+> filter [help|on|off|reset|dryrun|types|count|stats]
+> filter help [limits|route|channels|content]
+
+filter help limits
+> filter [hops|rate|snr|age|advert]
+> filter stats [hops|rate|snr|age|advert]
 ```
+
+| Group | Settings | Stats topics |
+| ----- | -------- | ------------ |
+| `limits` | hops, rate, snr, age, advert | hops, rate, snr, age, advert |
+| `route` | path, loop, hash | path, loop, hash |
+| `channels` | channel, whitelist, watch | channel, whitelist |
+| `content` | sender, text, allow, malformed | sender, text, allow, malformed |
+
+An unknown group returns the `filter help` reply. A new rule is added to one
+group, so only that group's reply grows; the first line of `filter help` keeps
+its `> filter [help|...` shape.
 
 Commands that change a setting reply `> Filter: OK` unless noted otherwise.
 
@@ -994,10 +1016,13 @@ detail that would not fit on the summary line.
 
 ```text
 filter stats
-> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr | loop | whitelist ]
+> filter stats [top|air|<topic>]
+> topics: filter help [limits|route|channels|content]
 ```
 
-An unknown topic returns that same list.
+`top` and `air` belong to no group; every other topic is listed by
+`filter help <group>` (see [Help groups](#help-groups)). An unknown topic
+returns that same reply.
 
 Until something has actually been dropped, each topic says so rather than
 printing an empty table:
