@@ -6,9 +6,9 @@
 // close to the limit, so guard it at compile time rather than let a future
 // subcommand overflow it silently.
 static const char FILTER_HELP[] =
-    "> filter [help|on|off|reset|dryrun|types|count|stats|hops|rate|channel|hash|malformed|advert|path|sender|text|watch|allow|age|snr|loop|whitelist]";
+    "> filter [help|on|off|reset|dryrun|types|count|stats|hops|rate|channel|hash|malformed|advert|path|sender|text|watch|allow|age|snr|loop|whitelist|multipart]";
 static const char FILTER_STATS_HELP[] =
-    "> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr | loop | whitelist ]";
+    "> filter stats [hops|rate|channel|hash|malformed|top|advert|path|air|sender|text|allow|age|snr|loop|whitelist|unscoped|multipart]";
 static const char FILTER_PATH_HELP[] =
     "> filter path [ list | add | remove ] <hex prefix, 2-8 digits>";
 static const char FILTER_RULE_HELP[] =
@@ -21,6 +21,8 @@ static const char FILTER_WHITELIST_HELP[] =
     "> filter whitelist [ on | off | list | add [hash] <#name | Public | hex byte> | remove <name> ]";
 static const char FILTER_WHITELIST_NAME_ERR[] =
     "> Filter: error whitelist is #name, Public or a hash byte";
+static const char FILTER_HOPS_UNSCOPED_ERR[] =
+    "> Filter: syntax error 'filter hops unscoped [<type> <max_hops | off>]'";
 static const char FILTER_PATTERN_ERR[] =
     "> Filter: error bad <pattern> syntax";
 static const char FILTER_RULE_ARGS_ERR[] =
@@ -106,6 +108,32 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
       if (have_src) FilterStat::recordSrc(_cnt, src);
       return drop(packet);
     }
+    // un-scoped floods of this type: a second, usually lower, hop limit
+    if (FilterChecks::overUnscopedHops(packet, _prefs.unscoped_hops[type])) {
+      FilterChecks::recordUnscoped(_chk, type);
+      if (have_src) FilterStat::recordSrc(_cnt, src);
+      return drop(packet);
+    }
+    // a MULTIPART packet also meets the hop limits of the type it carries
+    int inner = _prefs.multipart_check ? FilterChecks::multipartInner(packet) : -1;
+    if (inner >= 0 && FilterChecks::hopCheck(packet, (uint8_t)inner, _prefs.payload_prefs, _prefs.unscoped_hops) !=
+                          FilterChecks::HOP_OK) {
+      FilterChecks::recordMultipart(_chk, (uint8_t)inner);
+      return drop(packet);
+    }
+    // advert timestamp: a replay of an older advert, or one stamped too far
+    // ahead; ahead of the advert window so a replay never starts or uses one
+    bool advert_time = _prefs.advert_time && type == PAYLOAD_TYPE_ADVERT && packet->payload_len >= ADVTIME_KEY_LEN + 4;
+    uint32_t advert_ts = 0;
+    if (advert_time) {
+      memcpy(&advert_ts, &packet->payload[ADVTIME_KEY_LEN], 4);   // pub_key, then the timestamp
+      AdvertTimeVerdict v = _advtime.check(packet->payload, advert_ts, _rtc->getCurrentTime(), _prefs.advert_skew_mins);
+      if (v != ADVTIME_PASS) {
+        FilterStat::bump(v == ADVTIME_REPLAY ? _chk.adv_replay : _chk.adv_future);
+        if (have_src) FilterStat::recordSrc(_cnt, src);
+        return drop(packet);
+      }
+    }
     // per-origin advert window, ahead of the per-type limiter so a repeat
     // advert never eats the budget of a legitimate one
     bool advert_window = type == PAYLOAD_TYPE_ADVERT && packet->payload_len >= ADVERT_KEY_LEN;
@@ -125,6 +153,7 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
     // only an advert that is really relayed starts its origin's window; one
     // the rate limit dropped must not be held back for hours on top of that
     if (advert_window) _advert.record(packet->payload);
+    if (advert_time) _advtime.record(packet->payload, advert_ts, _rtc->getCurrentTime(), _prefs.advert_skew_mins);
   }
 
   // group data: the channel lists only. It is not text, so the content checks
@@ -351,6 +380,8 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
     } else if (strcmp(parts[1], "advert") == 0) {
       sprintf(reply, "> Filter: advert origin window %uh (cache %d/%d)", (unsigned)_prefs.advert_hours,
               _advert.getCount(), _advert.getCapacity());
+    } else if (strcmp(parts[1], "multipart") == 0) {
+      sprintf(reply, "> Filter: multipart check %s", _prefs.multipart_check ? "on" : "off");
     } else if (strcmp(parts[1], "path") == 0) {
       strcpy(reply, FILTER_PATH_HELP);
     } else if (strcmp(parts[1], "sender") == 0 || strcmp(parts[1], "text") == 0) {
@@ -390,6 +421,11 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
       } else if (strcmp(parts[2], "advert") == 0) {
         FilterStat::formatStatsAdvert(reply, FILTER_REPLY_SIZE, _cnt, _prefs.advert_hours,
                                       _advert.getCount(), _advert.getCapacity());
+        // the timestamp check on its own line; the line above stays as it was for parsers
+        size_t used = strlen(reply);
+        snprintf(reply + used, FILTER_REPLY_SIZE - used, "\n> Advert time: %s, skew %um, replay %lu, future %lu",
+                 _prefs.advert_time ? "on" : "off", (unsigned)_prefs.advert_skew_mins,
+                 (unsigned long)_chk.adv_replay, (unsigned long)_chk.adv_future);
       } else if (strcmp(parts[2], "path") == 0) {
         FilterStat::formatPathList(reply, FILTER_REPLY_SIZE, _prefs.path_block, &_cnt);
       } else if (strcmp(parts[2], "air") == 0) {
@@ -409,6 +445,10 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         FilterStat::formatStatsLoop(reply, FILTER_REPLY_SIZE, _cnt, _prefs.loop_check);
       } else if (strcmp(parts[2], "whitelist") == 0) {
         FilterStat::formatStatsWhitelist(reply, FILTER_REPLY_SIZE, _cnt, _prefs.whitelist_enabled, whitelistCount());
+      } else if (strcmp(parts[2], "unscoped") == 0) {
+        FilterChecks::formatStatsUnscoped(reply, FILTER_REPLY_SIZE, _chk, _prefs.unscoped_hops);
+      } else if (strcmp(parts[2], "multipart") == 0) {
+        FilterChecks::formatStatsMultipart(reply, FILTER_REPLY_SIZE, _chk, _prefs.multipart_check);
       } else {
         strcpy(reply, FILTER_STATS_HELP);
       }
@@ -416,7 +456,25 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
     // hops
     } else if (strcmp(parts[1], "hops") == 0) {
 
-      if (n == 4) {
+      if (strcmp(parts[2], "unscoped") == 0) {
+        if (n == 3) {
+          FilterChecks::formatUnscopedList(reply, FILTER_REPLY_SIZE, _prefs.unscoped_hops);
+        } else if (n == 5) {
+          long type = cliNumber(parts[3]);
+          uint8_t max;
+          if (type < 0 || type >= PAYLOAD_TYPE_COUNT) {
+            strcpy(reply, "> Filter: error <type> range is 0-11");
+          } else if (!FilterChecks::parseUnscopedMax(parts[4], &max)) {
+            strcpy(reply, "> Filter: error <max_hops> range is 0-64, or off");
+          } else {
+            _prefs.unscoped_hops[type] = max;
+            save(fs);
+            strcpy(reply, "> Filter: OK");
+          }
+        } else {
+          strcpy(reply, FILTER_HOPS_UNSCOPED_ERR);
+        }
+      } else if (n == 4) {
         long type = cliNumber(parts[2]);
         long count = cliNumber(parts[3]);
 
@@ -592,11 +650,38 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         strcpy(reply, "> Filter: syntax error 'filter loop <on | off>'");
       }
 
+    // multipart
+    } else if (strcmp(parts[1], "multipart") == 0) {
+      if (strcmp(parts[2], "on") == 0 || strcmp(parts[2], "off") == 0) {
+        _prefs.multipart_check = strcmp(parts[2], "on") == 0;
+        sprintf(reply, "> Filter: multipart check %s", _prefs.multipart_check ? "on" : "off");
+        save(fs);
+      } else {
+        strcpy(reply, "> Filter: syntax error 'filter multipart <on | off>'");
+      }
+
     // advert
     } else if (strcmp(parts[1], "advert") == 0) {
       if (strcmp(parts[2], "clear") == 0) {
         _advert.clear();
+        _advtime.clear();
         strcpy(reply, "> Filter: advert cache cleared");
+      } else if (strcmp(parts[2], "time") == 0) {
+        uint16_t skew;
+        if (n == 3) {
+          sprintf(reply, "> Filter: advert time %s, skew %um (cache %d/%d)", _prefs.advert_time ? "on" : "off",
+                  (unsigned)_prefs.advert_skew_mins, _advtime.getCount(), _advtime.getCapacity());
+        } else if (strcmp(parts[3], "on") == 0 || strcmp(parts[3], "off") == 0) {
+          _prefs.advert_time = strcmp(parts[3], "on") == 0;
+          sprintf(reply, "> Filter: advert time %s", _prefs.advert_time ? "on" : "off");
+          save(fs);
+        } else if (AdvertTime::parseSkew(parts[3], &skew)) {
+          _prefs.advert_skew_mins = skew;
+          save(fs);
+          strcpy(reply, "> Filter: OK");
+        } else {
+          strcpy(reply, "> Filter: error 'filter advert time <on | off | skew minutes 1-10080>'");
+        }
       } else {
         // "off" like `filter age` and `filter snr`; atol() happened to read it as 0
         long hours = strcmp(parts[2], "off") == 0 ? 0 : cliNumber(parts[2]);
@@ -1213,6 +1298,7 @@ bool Filter::load(FILESYSTEM* fs) {
   _rng_state ^= (_rtc->getCurrentTime() << 1) | 1u;
   // per-boot salt for the advert limiter's probes (it forgets every origin)
   _advert.setSalt(_rng_state ^ ((uint32_t)nextRandom() << 24) ^ ((uint32_t)nextRandom() << 8));
+  _advtime.setSalt(_rng_state ^ ((uint32_t)nextRandom() << 16) ^ nextRandom());
 
   if (fs == nullptr || !fs->exists(FILTER_PREFS_FILE)) return true;
 
@@ -1276,6 +1362,18 @@ bool Filter::load(FILESYSTEM* fs) {
   }
   if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, whitelist_hash_only), sizeof(_prefs.whitelist_hash_only))) {
     memset(_prefs.whitelist_hash_only, 0, sizeof(_prefs.whitelist_hash_only));
+  }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, multipart_check), sizeof(_prefs.multipart_check))) {
+    _prefs.multipart_check = false;
+  }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, unscoped_hops), sizeof(_prefs.unscoped_hops))) {
+    memset(_prefs.unscoped_hops, FILTER_HOPS_OFF, sizeof(_prefs.unscoped_hops));
+  }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, advert_time), sizeof(_prefs.advert_time))) {
+    _prefs.advert_time = false;
+  }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, advert_skew_mins), sizeof(_prefs.advert_skew_mins))) {
+    _prefs.advert_skew_mins = ADVTIME_SKEW_DEFAULT;
   }
 
   _prefs.filter_enabled = constrain(_prefs.filter_enabled, 0, 1);
@@ -1344,6 +1442,14 @@ bool Filter::load(FILESYSTEM* fs) {
       mode = 0;
     }
   }
+  _prefs.multipart_check = constrain(_prefs.multipart_check, 0, 1);
+  for (uint8_t i = 0; i < PAYLOAD_TYPE_COUNT; ++i) {
+    if (_prefs.unscoped_hops[i] != FILTER_HOPS_OFF && _prefs.unscoped_hops[i] > FILTER_HOPS_MAX) {
+      _prefs.unscoped_hops[i] = FILTER_HOPS_OFF;
+    }
+  }
+  _prefs.advert_time = constrain(_prefs.advert_time, 0, 1);
+  if (_prefs.advert_skew_mins < 1 || _prefs.advert_skew_mins > ADVTIME_SKEW_MAX) _prefs.advert_skew_mins = ADVTIME_SKEW_DEFAULT;
 
   file.close();
   return true;
