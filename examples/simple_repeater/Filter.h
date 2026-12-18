@@ -277,6 +277,17 @@ public:
   // Read-only access for the MQTT filter-stats publisher.
   const Counters& getCounters(void) const { return _cnt; }
   const FilterPrefs& getPrefs(void) const { return _prefs; }
+  const FilterChecks::CheckCounters& getCheckCounters(void) const { return _chk; }
+#ifndef DMC_NO_FILTER_FLOW
+  const FlowLimiter& getFlow(void) const { return _flow; }
+  const FlowGuard& getGuard(void) const { return _guard; }
+#endif
+#ifndef DMC_NO_FILTER_WHITELIST
+  const ChannelBudget& getBudget(void) const { return _budget; }
+#endif
+#ifndef DMC_NO_FILTER_KEY
+  const KeyRuleState& getKeys(void) const { return _keys; }
+#endif
   bool isEnabled(void) const { return _prefs.filter_enabled; }
   int getAdvertCacheCount(void) const { return _advert.getCount(); }
   int getAdvertCacheCapacity(void) const { return _advert.getCapacity(); }

@@ -1801,7 +1801,7 @@ counter set plus the per-type configuration is sent uncut.
 
 The message carries: an identity envelope (`origin`, `origin_id`, `timestamp`,
 `uptime_secs`, `boot_id`, `enabled`, `dryrun`); `totals` per reason (`hops`,
-`rate`, `channel`, `hash`, `malformed`, `advert`, `path`, `sender`, `text`, `age`, `snr`, `allow`); `air_ms`, the
+`rate`, `channel`, `hash`, `malformed`, `advert`, `path`, `sender`, `text`, `age`, `snr`, `allow`, `loop`, `whitelist`, `unscoped`, `multipart`, `advert_time`, `flow`, `key`, `sweep`, `dead`); `air_ms`, the
 estimated time-on-air the drops saved; per-type `hops` and `rate` drops
 (non-zero types only); the `hash` size split and top blocked types;
 `malformed` reasons; per-channel `channels`; the worst `top_sources`; the
@@ -1810,8 +1810,16 @@ estimated time-on-air the drops saved; per-type `hops` and `rate` drops
 `watch_private`), the `allow` exceptions and the `snr` minimum; a `config`
 block with each type's `limit`/`secs`/`soft`/`hops_max`; a `region_gate`
 block with the live duty-cycle region-gating state; a `battery_gate` block
-with the live battery-gate state; and `clock_mesh`, `radio2` and `fleet`
-blocks with the state of those repeater features.
+with the live battery-gate state; `clock_mesh`, `radio2` and `fleet`
+blocks with the state of those repeater features; and the state of the
+[loop check](#loop-check), [channel whitelist](#channel-whitelist),
+[un-scoped hop limits](#un-scoped-hop-limits), [multipart check](#multipart-check),
+[advert timestamp check](#advert-timestamp-check), [per-flow limits](#per-flow-limits) with the
+[login sweep](#login-sweep) and [dead-target hold](#dead-targets), the
+[daily limit for unlisted channels](#daily-limit-for-unlisted-channels), `filter path first`
+and the [full-key rules](#full-key-rules)
+(`loop`, `whitelist` with `whitelist.limit`, `unscoped`, `multipart`, `advert.time`, `flow` with
+`flow.sweep` and `flow.dead`, `path_first`, `keys`).
 
 ### dryrun, advert, age, paths, air_ms
 
@@ -1909,6 +1917,65 @@ The current state of the [battery gate](cli_commands.md#battery-gate-repeater-on
 | `suspends` | Times relaying was suspended. Cumulative; reset by `clear stats` and on reboot. |
 | `held` | Packets not relayed while suspended. Cumulative, saturating; reset by `clear stats` and on reboot. |
 
+### loop, whitelist, unscoped, multipart, advert.time, flow, path_first, keys
+
+State and drops of the rules added after the first release of the topic. Every
+block is always present (read `enabled` first; `unscoped` has none and its lists
+are empty until a limit is set) except `keys`, which is left out while no key rule
+is set, and each rule's drop total is in `totals` next to the older rules. Settings are in these blocks too, not in the `config` topic.
+
+```json
+"totals": { "loop": 30, "whitelist": 44, "unscoped": 9, "multipart": 0, "advert_time": 15, "flow": 307,
+            "key": 12, "sweep": 3, "dead": 41 },
+"loop": { "enabled": true, "types": { "02": 20, "05": 10 } },
+"whitelist": { "enabled": true, "channels": 3,
+               "limit": { "per_day": 20, "hour": 0, "passed": 61, "over": 44, "checks": 2, "blocked": 1 } },
+"unscoped": { "hops_max": { "04": 2, "05": 0 }, "drops": { "04": 9 } },
+"multipart": { "enabled": false },
+"advert": { "window_h": 48, "cache": 87, "cache_size": 256,
+            "time": { "enabled": true, "skew_mins": 60, "replay": 11, "future": 4 } },
+"flow": { "enabled": true, "direct": false, "acl_mult": 4,
+          "classes": { "req": { "burst": 3, "secs": 60, "drops": 100 },
+                       "conv": { "burst": 6, "secs": 20, "drops": 200 },
+                       "group": { "burst": 10, "secs": 12, "drops": 0 },
+                       "anon": { "burst": 4, "secs": 150, "drops": 7 } },
+          "direct_drops": 25, "evicted": 2,
+          "table": { "tracked": 18, "slots": 32, "machine": 5 },
+          "sweep": { "targets": 3, "mins": 60, "drops": 3, "tracked": 2 },
+          "dead": { "requests": 5, "mins": 10, "drops": 41, "revived": 2, "tracked": 9, "held": 1 } },
+"path_first": { "hops": 1, "later": 6 },
+"keys": [ { "prefix": "A1B2C3D4", "secs": 0, "drops": 9 },
+          { "prefix": "0102030405060708", "secs": 30, "drops": 3 } ]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `totals.loop` / `loop.types` | Floods dropped by the [loop check](#loop-check), in total and by payload type (two-digit key, non-zero types only). |
+| `loop.enabled` | `filter loop on`. |
+| `totals.whitelist` | Group texts and group data dropped because their channel is not on the [whitelist](#channel-whitelist). |
+| `whitelist.enabled` / `channels` | `filter whitelist on`, and the entries on the list. `enabled` with `channels` `0` is inactive: nothing is dropped. |
+| `totals.unscoped` / `unscoped.drops` | Un-scoped floods dropped by [`filter hops unscoped`](#un-scoped-hop-limits), in total and by payload type (non-zero types only). |
+| `unscoped.hops_max` | The limit per payload type, only for the types that have one. `0` is a limit (drop every un-scoped flood of that type), not "off". |
+| `totals.multipart` / `multipart.enabled` | Drops by the [multipart check](#multipart-check), and whether it is on. |
+| `totals.advert_time` | `advert.time.replay` + `advert.time.future`, saturating. Separate from `totals.advert` (the per-origin window). |
+| `advert.time.enabled` / `skew_mins` | `filter advert time on`, and how many minutes ahead of the repeater's clock an advert may be. |
+| `advert.time.replay` / `future` | Adverts not newer than the last relayed one of that origin, and adverts stamped too far ahead. |
+| `totals.flow` | Packets dropped by the [per-flow limits](#per-flow-limits), the sum of the four `flow.classes[*].drops`. |
+| `flow.enabled` / `direct` / `acl_mult` | `filter flow on`, whether direct-routed packets are limited too, and the bucket multiplier for access-list flows. |
+| `flow.classes.<req\|conv\|group\|anon>` | Per flow class: `burst` (packets back to back, `0` = class not limited), `secs` (to refill an empty bucket) and `drops`. |
+| `flow.direct_drops` | Of the class drops, those on direct-routed packets (only non-zero with `direct` on). |
+| `flow.table` | `tracked`: flows in the table that still hold state; `slots`: the table size; `machine`: tracked flows judged machine-made. `tracked` close to `slots` means busy flows can push each other out. |
+| `flow.evicted` | Live flows pushed out of a full table. |
+| `totals.sweep` / `flow.sweep` | Logins dropped by the [login sweep](#login-sweep). `targets` is the budget per key (`0` = off), `mins` the window, `tracked` the login keys inside a live window. |
+| `totals.dead` / `flow.dead` | Requests dropped by the [dead-target hold](#dead-targets). `requests` is the unanswered count that starts a hold (`0` = off), `mins` the hold period, `revived` the held flows a reply brought back, `tracked` the flows watched and `held` those held now. |
+| `whitelist.limit` | The [daily limit for unlisted channels](#daily-limit-for-unlisted-channels): `per_day` group packets per hash byte (`0` = off), `hour` of the UTC check, `passed` relayed within the budget, `over` dropped as over budget or blocked, `checks` daily checks since boot, `blocked` hash bytes blocked now. The `over` packets are also in `totals.whitelist`. |
+| `path_first` | `filter path first`: `hops` is how many hops from the origin a blocked prefix counts on (`0` = any hop), `later` the packets relayed because the prefix only sits further on. Drops stay in `totals.path`. |
+| `totals.key` / `keys[]` | Packets dropped by the [full-key rules](#full-key-rules), in total and per rule in slot order: `prefix` (upper-case hex, 8 to 16 digits), `secs` (`0` = block, else one packet per `secs`) and `drops`. `keys` is omitted when no rule is set. |
+
+The message is at most about 10.1 KB with every counter at its maximum and every
+list full (the bridge buffer is 12 KB; a test asserts a 1 KB margin), so it is
+always sent whole.
+
 ### clock_mesh, radio2, fleet
 
 State of [mesh clock sync](cli_commands.md) (`clock mesh`), the second LoRa
@@ -1960,6 +2027,65 @@ set mqtt.filter.interval <seconds>
 Publishes every `<seconds>` (clamped to the 60–600 s band); `0` disables the
 topic. Default **60 s**. Read it with `get mqtt.filter.interval`. The value is
 stored in `/mqtt.json`.
+
+---
+
+# Publishing statistics over SNMP (observer builds)
+
+Observer builds with SNMP on (`set snmp on`, UDP 161, read-only SNMPv2c) expose the
+filter counters of a repeater under `.1.3.6.1.4.1.99999.7.x.0`. The group is
+registered on repeaters only. Numbers are never reused: new values are appended.
+Counter32 values saturate at 4294967295 and reset on `clear stats` and on reboot,
+like the CLI counters. Integer 0/1 values are flags. Values are refreshed every 2 s.
+
+| OID (`.7.x.0`) | Type | Value |
+| --- | --- | --- |
+| `.1` | Integer | filter on (0/1) |
+| `.2` | Integer | dry-run on (0/1) |
+| `.3` / `.4` | Counter32 | hop-limit drops / rate-limit drops, all payload types |
+| `.5` / `.6` / `.7` | Counter32 | channel / hash / malformed drops |
+| `.8` / `.9` | Counter32 | advert window / blocked path drops |
+| `.10` / `.11` / `.12` | Counter32 | sender rule / text rule / message age drops |
+| `.13` | Counter32 | estimated TX airtime saved (ms) |
+| `.14` | Integer | loop check on |
+| `.15` | Counter32 | loop check drops |
+| `.16` | Integer | channel whitelist on |
+| `.17` | Integer | channels on the whitelist |
+| `.18` | Counter32 | whitelist drops |
+| `.19` | Counter32 | un-scoped hop limit drops, all payload types |
+| `.20` | Integer | multipart check on |
+| `.21` | Counter32 | multipart check drops |
+| `.22` | Integer | advert timestamp check on |
+| `.23` | Integer | advert skew allowed (minutes) |
+| `.24` / `.25` | Counter32 | advert replay drops / advert future drops |
+| `.26` | Integer | per-flow limiter on |
+| `.27` | Integer | limiter also covers direct packets |
+| `.28` | Integer | access-list multiplier |
+| `.29` / `.30` / `.31` / `.32` | Counter32 | flow drops: req / conv / group / anon |
+| `.33` | Counter32 | flow drops on direct packets |
+| `.34` | Integer | flows tracked now |
+| `.35` | Integer | flow table size |
+| `.36` | Integer | tracked flows judged machine-made |
+| `.37` | Counter32 | flows evicted from a full table |
+| `.38` | Integer | whitelist daily limit per hash byte (`0` = off) |
+| `.39` | Integer | whitelist limit check hour (UTC) |
+| `.40` / `.41` | Counter32 | unlisted-channel packets relayed within the limit / dropped over it |
+| `.42` | Integer | hash bytes blocked by the limit now |
+| `.43` | Integer | `filter path first` hops (`0` = any hop) |
+| `.44` | Counter32 | packets relayed because a blocked prefix only sits further on |
+| `.45` | Integer | full-key rules set |
+| `.46` | Counter32 | full-key rule drops |
+| `.47` | Integer | login sweep targets per key (`0` = off) |
+| `.48` | Integer | login sweep window (minutes) |
+| `.49` | Counter32 | login sweep drops |
+| `.50` | Integer | login keys tracked now |
+| `.51` | Integer | dead-target requests before a hold (`0` = off) |
+| `.52` | Integer | dead-target hold period (minutes) |
+| `.53` / `.54` | Counter32 | dead-target drops / held flows a reply revived |
+| `.55` / `.56` | Integer | dead-target flows tracked now / held now |
+
+The battery gate has its own group, `.11.x.0` (see
+[Battery gate](cli_commands.md#battery-gate-repeater-only)).
 
 ---
 

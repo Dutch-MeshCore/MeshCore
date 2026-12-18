@@ -96,12 +96,14 @@ public:
   static const int kMaxNtpServers = 6;
 
   // Filter-stats JSON buffer size. The mesh task serializes straight into it
-  // (acquireFilterStatsBuffer), so there is one copy only. 8192: the worst case
+  // (acquireFilterStatsBuffer), so there is one copy only. 12288: the worst case
   // (every counter saturated, 16 blocked channels and 4 watch channels with
   // 31-char names, 8 sender/text/allow rules at full length, 8 path prefixes,
-  // plus the battery gate, mesh clock, radio2 and fleet blocks) is ~7.5 KB; the
-  // bound is asserted by test_mqtt_filter_stats_json.
-  static const size_t FILTER_JSON_BUFFER_SIZE = 8192;
+  // 16 key rules, plus the battery gate, mesh clock, radio2, fleet, loop,
+  // whitelist and its daily limit, unscoped hops, multipart, advert time, path
+  // first and flow blocks) is ~10.1 KB; the bound, and a 1 KB margin for the next
+  // rules, are asserted by test_mqtt_filter_stats_json.
+  static const size_t FILTER_JSON_BUFFER_SIZE = 12288;
 
   // Node-config JSON buffer size, filled in place like the filter-stats one.
   // 6144: the worst case (owner_info of 119 characters that all need escaping,
