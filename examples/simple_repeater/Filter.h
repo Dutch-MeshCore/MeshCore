@@ -8,6 +8,7 @@
 
 #include "AdvertLimiter.h"
 #include "AdvertTime.h"
+#include "ChannelBudget.h"
 #include "ChannelKey.h"
 #include "FilterChecks.h"
 #include "FilterStats.h"
@@ -103,6 +104,12 @@ struct FilterPrefs {
   uint8_t advert_time = false;                      // drop replayed / future-stamped adverts
   uint16_t advert_skew_mins = ADVTIME_SKEW_DEFAULT; // how far ahead of our clock an advert may be
   FlowPrefs flow;                                   // per-flow limiter (FlowLimiter.h), 20 bytes
+  // `filter whitelist limit`: an unlisted channel may still send this many
+  // group packets a day (0 = off: every one is dropped, as before), counted per
+  // hash byte and checked daily at whitelist_limit_hour UTC. Appended like the
+  // fields above; the counts and blocks themselves are kept in RAM only.
+  uint16_t whitelist_limit = 0;
+  uint8_t whitelist_limit_hour = 0;
 };
 static_assert(PAYLOAD_TYPE_COUNT == 12, "unscoped_hops initialiser lists one entry per payload type");
 
@@ -119,6 +126,7 @@ class Filter {
   mesh::Radio *_radio;   // optional: airtime estimate for the saved-airtime stat
   Counters _cnt;
   FilterChecks::CheckCounters _chk;
+  ChannelBudget _budget;   // per-hash-byte counts for `filter whitelist limit`
   uint32_t _rng_state;
 
   // Every drop funnels through here so dry-run and the airtime estimate apply
@@ -179,11 +187,13 @@ public:
     initLimiters();
     _flow.configure(_prefs.flow.rules);
     _flow.clear();
+    _budget.start(millis(), _rtc->getCurrentTime());
   }
   void resetStats(void) {
     _cnt.reset();
     _chk.reset();
     _flow.resetStats();
+    _budget.resetStats();
   }
   bool allowPacketForward(const mesh::Packet *packet);
   bool hasPriority(const mesh::Packet *packet);
@@ -203,6 +213,8 @@ public:
   bool whitelistActive(void) const { return _prefs.whitelist_enabled && whitelistCount() > 0; }
   bool onWhitelist(const mesh::Packet *packet, uint8_t channel_hash) const;
   bool channelListsDrop(const mesh::Packet *packet, uint8_t channel_hash);
+  void whitelistLimitCommand(FILESYSTEM *fs, const char *const *parts, int n, char *reply);
+  void formatWhitelistLimit(char *reply);
   static bool parseHashByte(const char *text, uint8_t *hash);
   bool addPath(const char *hex, char *formatted);
   bool removePath(const char *hex, char *formatted);

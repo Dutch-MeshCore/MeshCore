@@ -50,7 +50,9 @@ static const char FILTER_WATCH_HELP[] =
 static const char FILTER_ALLOW_HELP[] =
     "> filter allow [ list | add <sender> [channel] | remove <sender> [channel] ]";
 static const char FILTER_WHITELIST_HELP[] =
-    "> filter whitelist [ on | off | list | add [hash] <#name | Public | hex byte> | remove <name> ]";
+    "> filter whitelist [ on | off | list | add [hash] <#name | Public | hex byte> | remove <name> | limit ]";
+static const char FILTER_WHITELIST_LIMIT_HELP[] =
+    "> filter whitelist limit [ <1-9999> | off | hour <0-23> | list | reset ]";
 static const char FILTER_WHITELIST_NAME_ERR[] =
     "> Filter: error whitelist is #name, Public or a hash byte";
 static const char FILTER_HOPS_UNSCOPED_ERR[] =
@@ -93,6 +95,7 @@ static_assert(FlowLimiter::TYPE_REQ == PAYLOAD_TYPE_REQ && FlowLimiter::TYPE_RES
               "FlowLimiter payload type numbers out of step with Packet.h");
 
 static const char* const FLOW_CLASS_NAMES[FLOW_CLASS_COUNT] = { "req", "conv", "group", "anon" };
+static_assert(sizeof(FILTER_WHITELIST_LIMIT_HELP) <= FILTER_REPLY_SIZE, "filter whitelist limit help text no longer fits the reply buffer");
 
 bool Filter::drop(const mesh::Packet* packet) {
   // The airtime this drop saves is what the repeater would have billed for
@@ -105,6 +108,11 @@ bool Filter::drop(const mesh::Packet* packet) {
 
 bool Filter::allowPacketForward(const mesh::Packet* packet) {
   if (!_prefs.filter_enabled) return true;
+
+  // the whitelist limit's daily check, on every packet so it never waits long
+  if (_prefs.whitelist_limit > 0) {
+    _budget.tick(millis(), _rtc->getCurrentTime(), _prefs.whitelist_limit_hour, _prefs.whitelist_limit);
+  }
 
   // Per-flow limiter, first: ahead of the access-list free pass below (ACL
   // flows get a wider bucket here, not a bypass) and ahead of the shared
@@ -327,8 +335,11 @@ bool Filter::channelListsDrop(const mesh::Packet* packet, uint8_t channel_hash) 
     return true;
   }
 
-  // whitelist: after the block list, so a channel on both is dropped as blocked
+  // whitelist: after the block list, so a channel on both is dropped as blocked.
+  // With a limit, an unlisted channel's hash byte may still send its daily
+  // budget; over it, the drop counts as a whitelist drop like any other.
   if (whitelistActive() && !onWhitelist(packet, channel_hash)) {
+    if (_prefs.whitelist_limit > 0 && _budget.allow(channel_hash, _prefs.whitelist_limit)) return false;
     FilterStat::recordWhitelist(_cnt);
     return true;
   }
@@ -633,6 +644,14 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         FilterStat::formatStatsLoop(reply, FILTER_REPLY_SIZE, _cnt, _prefs.loop_check);
       } else if (strcmp(parts[2], "whitelist") == 0) {
         FilterStat::formatStatsWhitelist(reply, FILTER_REPLY_SIZE, _cnt, _prefs.whitelist_enabled, whitelistCount());
+        if (_prefs.whitelist_enabled && _prefs.whitelist_limit > 0) {
+          // a second line, so the first reads as before
+          const ChannelBudget::Stats& st = _budget.stats();
+          size_t len = strlen(reply);
+          snprintf(reply + len, FILTER_REPLY_SIZE - len, "\n  Limit %u/day: passed %lu, over %lu, blocked %d",
+                   (unsigned)_prefs.whitelist_limit, (unsigned long)st.passed, (unsigned long)st.over,
+                   _budget.blockedCount(_prefs.whitelist_limit));
+        }
       } else if (strcmp(parts[2], "unscoped") == 0) {
         FilterChecks::formatStatsUnscoped(reply, FILTER_REPLY_SIZE, _chk, _prefs.unscoped_hops);
       } else if (strcmp(parts[2], "multipart") == 0) {
@@ -762,6 +781,8 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         save(fs);
       } else if (strcmp(parts[2], "list") == 0) {
         listWhitelist(reply, FILTER_REPLY_SIZE);
+      } else if (strcmp(parts[2], "limit") == 0) {
+        whitelistLimitCommand(fs, parts, n, reply);
       } else if (strcmp(parts[2], "add") == 0 && n >= 4) {
         bool hash_only = n >= 5 && strcmp(parts[3], "hash") == 0;
         const char* name = hash_only ? parts[4] : parts[3];
@@ -1467,6 +1488,70 @@ int Filter::whitelistCount(void) const {
   return n;
 }
 
+// `filter whitelist limit [<n> | off | hour <h> | list | reset]`.
+void Filter::whitelistLimitCommand(FILESYSTEM* fs, const char* const* parts, int n, char* reply) {
+  const char* arg = n >= 4 ? parts[3] : nullptr;
+  if (arg == nullptr) {
+    formatWhitelistLimit(reply);
+  } else if (strcmp(arg, "off") == 0) {
+    _prefs.whitelist_limit = 0;
+    _budget.start(millis(), _rtc->getCurrentTime());   // nothing carried over to a later `limit <n>`
+    strcpy(reply, "> Filter: whitelist limit off");
+    save(fs);
+  } else if (strcmp(arg, "hour") == 0) {
+    long hour = n >= 5 ? cliNumber(parts[4]) : -1;
+    if (hour < 0 || hour > 23) {
+      strcpy(reply, "> Filter: error <hour> range is 0-23 (UTC)");
+    } else {
+      _prefs.whitelist_limit_hour = (uint8_t)hour;
+      sprintf(reply, "> Filter: whitelist limit check %02u UTC", (unsigned)hour);
+      save(fs);
+    }
+  } else if (strcmp(arg, "list") == 0) {
+    if (_prefs.whitelist_limit == 0) {
+      strcpy(reply, "> Filter: whitelist limit off");
+    } else {
+      _budget.tick(millis(), _rtc->getCurrentTime(), _prefs.whitelist_limit_hour, _prefs.whitelist_limit);
+      _budget.formatList(reply, FILTER_REPLY_SIZE, _prefs.whitelist_limit);
+    }
+  } else if (strcmp(arg, "reset") == 0) {
+    _budget.clearCounts();
+    strcpy(reply, "> Filter: whitelist limit counts reset");
+  } else {
+    long limit = cliNumber(arg);
+    if (limit < 1 || limit > BUDGET_LIMIT_MAX) {
+      strcpy(reply, FILTER_WHITELIST_LIMIT_HELP);
+    } else {
+      if (_prefs.whitelist_limit == 0) _budget.start(millis(), _rtc->getCurrentTime());
+      _prefs.whitelist_limit = (uint16_t)limit;
+      formatWhitelistLimit(reply);
+      save(fs);
+    }
+  }
+}
+
+// "> Filter: whitelist limit 20/day, check 00 UTC in 5h12m, blocked 2". The limit
+// only acts while the whitelist itself does.
+void Filter::formatWhitelistLimit(char* reply) {
+  uint16_t limit = _prefs.whitelist_limit;
+  if (limit == 0) {
+    strcpy(reply, "> Filter: whitelist limit off");
+    return;
+  }
+  uint32_t now = _rtc->getCurrentTime();
+  _budget.tick(millis(), now, _prefs.whitelist_limit_hour, limit);
+  uint32_t secs = _budget.secsToNextCheck(millis(), now, _prefs.whitelist_limit_hour);
+  char when[24];
+  if (ChannelBudget::clockSet(now)) {
+    snprintf(when, sizeof(when), "check %02u UTC", (unsigned)_prefs.whitelist_limit_hour);
+  } else {
+    snprintf(when, sizeof(when), "check by uptime");
+  }
+  snprintf(reply, FILTER_REPLY_SIZE, "> Filter: whitelist limit %u/day, %s in %luh%02lum, blocked %d%s", (unsigned)limit,
+           when, (unsigned long)(secs / 3600UL), (unsigned long)((secs / 60UL) % 60UL), _budget.blockedCount(limit),
+           whitelistActive() ? "" : " (whitelist inactive)");
+}
+
 // Same matching as the block list: the hash byte, then the MAC under the
 // entry's key unless it matches on the byte alone. The MAC is computed only on
 // a hash match, and every entry with the byte is tried.
@@ -1495,6 +1580,8 @@ bool Filter::load(FILESYSTEM* fs) {
   _advtime.setSalt(_rng_state ^ ((uint32_t)nextRandom() << 16) ^ nextRandom());
   // and for the flow keys, so nobody can aim one flow's key at another's
   _flow.setSalt(_rng_state ^ ((uint32_t)nextRandom() << 16) ^ nextRandom());
+  // whitelist limit: counts and blocks are not persisted, a boot starts afresh
+  _budget.start(millis(), _rtc->getCurrentTime());
 
   if (fs == nullptr || !fs->exists(FILTER_PREFS_FILE)) return true;
 
@@ -1573,6 +1660,12 @@ bool Filter::load(FILESYSTEM* fs) {
   }
   if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, flow), sizeof(_prefs.flow))) {
     _prefs.flow = FlowPrefs();
+  }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, whitelist_limit), sizeof(_prefs.whitelist_limit))) {
+    _prefs.whitelist_limit = 0;
+  }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, whitelist_limit_hour), sizeof(_prefs.whitelist_limit_hour))) {
+    _prefs.whitelist_limit_hour = 0;
   }
 
   _prefs.filter_enabled = constrain(_prefs.filter_enabled, 0, 1);
@@ -1656,6 +1749,8 @@ bool Filter::load(FILESYSTEM* fs) {
     _prefs.flow.rules[i].secs = constrain(_prefs.flow.rules[i].secs, 1, FLOW_SECS_MAX);
   }
   _flow.configure(_prefs.flow.rules);
+  if (_prefs.whitelist_limit > BUDGET_LIMIT_MAX) _prefs.whitelist_limit = 0;
+  if (_prefs.whitelist_limit_hour > 23) _prefs.whitelist_limit_hour = 0;
 
   file.close();
   return true;
