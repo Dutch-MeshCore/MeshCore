@@ -155,6 +155,8 @@ TEST_F(LiteTest, CompiledOutCommandsSaySo) {
     { NO_FLOW, "filter flow", "flow" },
     { NO_FLOW, "filter flow on", "flow" },
     { NO_FLOW, "filter flow req 5 60", "flow" },
+    { NO_FLOW, "filter flow sweep 3 10", "flow" },
+    { NO_FLOW, "filter flow dead 3 10", "flow" },
     { NO_WHITELIST, "filter whitelist", "whitelist" },
     { NO_WHITELIST, "filter whitelist add #test", "whitelist" },
     { NO_WHITELIST, "filter whitelist limit 20", "whitelist" },
@@ -187,7 +189,8 @@ TEST_F(LiteTest, CompiledOutCommandsSaySo) {
 TEST_F(LiteTest, CompiledOutStatsTopicsSaySo) {
   struct { bool off; const char* topic; } cases[] = {
     { NO_FLOW, "flow" }, { NO_WHITELIST, "whitelist" }, { NO_MULTIPART, "multipart" }, { NO_UNSCOPED, "unscoped" },
-    { NO_ALLOW, "allow" }, { NO_KEY, "key" }, { NO_AGE, "age" },
+    { NO_ALLOW, "allow" }, { NO_KEY, "key" },
+    { NO_FLOW, "sweep" }, { NO_FLOW, "dead" }, { NO_AGE, "age" },
   };
   for (const auto& c : cases) {
     std::string reply = run(std::string("filter stats ") + c.topic);
@@ -205,6 +208,8 @@ TEST_F(LiteTest, CompiledOutStatsTopicsSaySo) {
 TEST_F(LiteTest, HelpListsOnlyWhatIsBuilt) {
   EXPECT_EQ(!NO_FLOW, inHelp("> filter [", "flow"));
   EXPECT_EQ(!NO_FLOW, inHelp("> filter stats [", "flow"));
+  EXPECT_EQ(!NO_FLOW, inHelp("> filter stats [", "sweep"));
+  EXPECT_EQ(!NO_FLOW, inHelp("> filter stats [", "dead"));
   EXPECT_EQ(!NO_WHITELIST, inHelp("> filter [", "whitelist"));
   EXPECT_EQ(!NO_WHITELIST, inHelp("> filter stats [", "whitelist"));
   EXPECT_EQ(!NO_MULTIPART, inHelp("> filter [", "multipart"));

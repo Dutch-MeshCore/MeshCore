@@ -7,6 +7,8 @@ The filter can selectively block forwarded packets based on:
 * Hop count
 * Per-packet-type rate limits
 * Per-flow rate limits (one token bucket per conversation, ahead of the per-type limits)
+* Login sweeps (one key logging in to many nodes) and requests to a node that
+  no longer answers
 * Per-origin advert window (each node's advert at most once per N hours)
 * Minimum SNR of a received flood
 * Blocked path prefixes (isolate one upstream repeater)
@@ -43,7 +45,7 @@ which leaves these out:
 
 | Left out | Commands | Stats topic |
 | -------- | -------- | ----------- |
-| Per-flow limits | `filter flow ...` | `flow` |
+| Per-flow limits, login sweep, dead-target hold | `filter flow ...` (incl. `flow sweep`, `flow dead`) | `flow`, `sweep`, `dead` |
 | Channel whitelist | `filter whitelist ...` | `whitelist` |
 | Advert timestamp check | `filter advert time ...` | the `Advert time` line of `advert` |
 | Un-scoped hop limits | `filter hops unscoped ...` | `unscoped` |
@@ -111,7 +113,9 @@ effect, so a file moved between boards loses nothing.
 | `filter flow <req\|conv\|group\|anon> <burst> <secs>` | Set one flow class's bucket (burst 0-255, 0 = class off; 1-3600 s) |
 | `filter flow direct on` / `filter flow direct off` | Also limit direct-routed packets |
 | `filter flow acl <1-16>` | Multiplier for flows to or from access-list contacts |
-| `filter flow clear` | Forget every tracked flow |
+| `filter flow clear` | Forget every tracked flow (and the sweep and dead-target tables) |
+| `filter flow sweep <targets> <minutes>` / `filter flow sweep off` | Login sweep budget: one key logs in to at most `targets` nodes per window (see [Login sweep](#login-sweep)) |
+| `filter flow dead <requests> <minutes>` / `filter flow dead off` | Hold a request flow that got no reply to one request per `minutes` (see [Dead targets](#dead-targets)) |
 | `filter snr` | Current minimum SNR and its drops |
 | `filter snr <dB>` / `filter snr off` | Do not relay floods heard below this SNR (-30 to 20 dB; see [Minimum SNR](#minimum-snr)) |
 | `filter path list` | Blocked path prefixes |
@@ -147,12 +151,12 @@ filter help
 
 filter help limits
 > filter [hops|rate|snr|age|advert|multipart|flow]
-> filter stats [hops|rate|snr|age|advert|unscoped|multipart|flow]
+> filter stats [hops|rate|snr|age|advert|unscoped|multipart|flow|sweep|dead]
 ```
 
 | Group | Settings | Stats topics |
 | ----- | -------- | ------------ |
-| `limits` | hops (incl. `hops unscoped`), rate, snr, age, advert (incl. `advert time`), multipart, flow | hops, rate, snr, age, advert, unscoped, multipart, flow |
+| `limits` | hops (incl. `hops unscoped`), rate, snr, age, advert (incl. `advert time`), multipart, flow (incl. `flow sweep`, `flow dead`) | hops, rate, snr, age, advert, unscoped, multipart, flow, sweep, dead |
 | `route` | path, loop, hash, key | path, loop, hash, key |
 | `channels` | channel, whitelist, watch | channel, whitelist |
 | `content` | sender, text, allow, malformed | sender, text, allow, malformed |
@@ -674,6 +678,91 @@ and `filter flow off` empty it.
 
 Per-flow drops follow `filter dryrun`, count toward the saved airtime, and are
 reported by `filter stats flow`.
+
+## Login sweep
+
+A login (ANON_REQ) carries the sender's full public key. A node that logs in to
+one repeater after another, trying a password on each, shows up here as one key
+reaching many different destinations. The sweep budget lets one key log in to
+at most `targets` different nodes per window through this repeater:
+
+```text
+filter flow sweep 4 60
+> Filter: OK
+filter flow sweep off
+> Filter: flow sweep off
+```
+
+* `targets` is `1` to `8`; `minutes` is `1` to `1440`. The window starts at the
+  key's first login and lasts `minutes`; the next login after that starts a new
+  one.
+* Logins to a node the key already used in its window always pass: retrying a
+  password on one node is left to the per-flow `anon` bucket.
+* A key on the repeater's access list (a saved entry with a role above guest)
+  is exempt.
+* Up to 16 keys are tracked in RAM (320 bytes). When the table is full, the key
+  whose window started longest ago is forgotten.
+
+A key is free to make, so this stops a careless or scripted sweep, not someone
+who uses a new key for every node. The other way round, a relay cannot check
+that a login really comes from the key it carries: someone who knows a node's
+public key (every advert shows it) can send logins in its name and use up its
+budget, so that node's logins to *new* nodes are dropped here until the window
+ends. Keep the window short (an hour or less), and put the keys that must
+always get through on the access list.
+
+## Dead targets
+
+Companion apps and scripts keep asking nodes for status, telemetry or a login
+long after the node has left the mesh, and every one of those requests is a
+flood. The dead-target hold watches flooded request flows A->B (REQ, and
+logins) and the replies B->A (RESPONSE, PATH or TXT_MSG, flooded or direct)
+that pass through this repeater.
+Once the last `requests` requests of a flow saw no reply, it is **held**: one
+request per `minutes` still goes through, the rest are dropped.
+
+```text
+filter flow dead 5 10
+> Filter: OK
+filter flow dead off
+> Filter: flow dead off
+```
+
+* `requests` is `1` to `50`; `minutes` is `1` to `1440`.
+* Any reply from B to A clears the flow at once, also when the reply comes
+  back direct-routed through this repeater. The one request let through per
+  period makes sure a node that returns is found again.
+* A flow with no request for 24 hours starts over.
+* Flows are matched on the 1-byte hashes of both ends (a login's sender on the
+  first byte of its key), the same bytes the reply carries the other way
+  round.
+* Requests to or from an access-list contact are never held.
+* Direct-routed requests are never counted or held, also with
+  `filter flow direct on`: a request over a learned route is often answered
+  with a bare ACK (a room server's keep-alive is), which carries no hashes to
+  match. A node that stops answering makes its callers fall back to flooding,
+  and that is what this check is for.
+* A request this repeater drops for another reason (a rate limit, the per-flow
+  limits, ...) is not counted, so the repeater never holds a flow over gaps it
+  caused itself.
+* Up to 32 flows are tracked in RAM (384 bytes). A full table gives up the
+  least recently active flow that is not held, so the held ones stay put.
+
+Replies that travel back by another route never pass this repeater, and nor do
+replies the repeater turns away before the packet filter runs (`flood.max`, an
+unknown region, loop detection, the battery gate), so a node that is answered
+that way looks dead from here. Requests and replies are not authenticated
+either: forged requests can get a pair held, and a forged reply clears a hold.
+That is why a held flow is slowed down rather than cut off; keep `requests`
+high enough that a short gap does not trip it.
+
+Both checks run before the per-flow limits and work whether those are on or
+off. The sweep check looks at direct-routed logins only with
+`filter flow direct on`, like the per-flow limits. Both follow
+`filter on`/`off` and `filter dryrun`; like the full-key rules, they only use
+up a key's budget or count a request when the packet is really relayed.
+`filter flow clear` forgets both tables; drops are reported by
+`filter stats sweep` and `filter stats dead`.
 
 ---
 
@@ -1471,6 +1560,7 @@ printing an empty table:
 | `filter stats unscoped` | `> Filter: no unscoped hop limits` |
 | `filter stats multipart` | `> Filter: multipart check off` |
 | `filter stats key` | `None`, when no full-key rule is set |
+| `filter stats sweep` / `filter stats dead` | the state line with zero drops |
 
 The counters live in RAM, so this is also what you see after a reboot or a
 `clear stats`.
@@ -1588,6 +1678,21 @@ table size, how many of them are marked machine-made, live flows pushed out by
 a full table, and the drops per class. `direct` counts the drops that were
 direct-routed packets (they are included in the class counts as well). See
 [Per-Flow Limits](#per-flow-limits).
+
+### sweep and dead
+
+```text
+filter stats sweep
+> sweep on, keys 3/16, drops 12
+filter stats dead
+> dead on, flows 9/32, held 2, drops 41, revived 1
+```
+
+`sweep`: the keys inside a live window against the table size, and the logins
+dropped for going over the budget. `dead`: the flows tracked against the table
+size, how many of them are held, the requests dropped while held, and how many
+held flows a reply brought back. See [Login sweep](#login-sweep) and
+[Dead targets](#dead-targets).
 
 ### key
 

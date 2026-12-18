@@ -13,6 +13,7 @@
 #include "FilterChecks.h"
 #include "FilterFeatures.h"
 #include "FilterStats.h"
+#include "FlowGuard.h"
 #include "FlowLimiter.h"
 #include "KeyRules.h"
 #include "Limiter.h"
@@ -123,6 +124,7 @@ struct FilterPrefs {
   PathPrefix path_more[FILTER_PATH_MORE] = {};
   uint8_t path_first = 0;
   KeyRule key_rules[FILTER_KEY_COUNT] = {};         // full-key rules (KeyRules.h), 192 bytes
+  FlowGuardPrefs guard;                             // login sweep + dead target (FlowGuard.h), 8 bytes
 };
 static_assert(PAYLOAD_TYPE_COUNT == 12, "unscoped_hops initialiser lists one entry per payload type");
 
@@ -140,6 +142,9 @@ class Filter {
 #endif
 #ifndef DMC_NO_FILTER_KEY
   KeyRuleState _keys;
+#endif
+#ifndef DMC_NO_FILTER_FLOW
+  FlowGuard _guard;
 #endif
   uint32_t _sender_last[FILTER_RULE_COUNT];   // throttle state per sender rule (millis, 0 = never)
   uint32_t _text_last[FILTER_RULE_COUNT];     // throttle state per text rule
@@ -178,6 +183,12 @@ class Filter {
   void handleFlowCommand(FILESYSTEM *fs, const char **parts, int n, char *reply);
   void formatFlow(char *reply) const;
   void formatFlowStats(char *reply) const;
+  // Login sweep and dead-target hold: false when either holds the request back.
+  bool guardAllow(const mesh::Packet *packet);
+  // A saved, non-guest access-list entry with this 1-byte hash / this full key.
+  bool aclHash(uint8_t hash) const;
+  bool aclKey(const uint8_t *pub_key) const;
+  bool handleGuardCommand(FILESYSTEM *fs, const char **parts, int n, char *reply);
 #endif
 #ifndef DMC_NO_FILTER_KEY
   // Full-key rules: false when a rule blocks or throttles the packet.
@@ -243,6 +254,9 @@ public:
     _keys.clear();
     _keys.resetStats();
 #endif
+#ifndef DMC_NO_FILTER_FLOW
+    _guard.clear();
+#endif
   }
   void resetStats(void) {
     _cnt.reset();
@@ -255,6 +269,9 @@ public:
 #endif
 #ifndef DMC_NO_FILTER_KEY
     _keys.resetStats();
+#endif
+#ifndef DMC_NO_FILTER_FLOW
+    _guard.resetStats();
 #endif
   }
   bool allowPacketForward(const mesh::Packet *packet);

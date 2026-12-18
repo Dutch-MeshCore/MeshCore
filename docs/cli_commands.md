@@ -496,16 +496,21 @@ filter whitelist on
 - `filter flow direct on|off`
 - `filter flow acl <multiplier>`
 - `filter flow clear` — forget every tracked flow
+- `filter flow sweep <targets> <minutes>|off`
+- `filter flow dead <requests> <minutes>|off`
 - `filter stats flow` — tracked flows, machine-made flows, evictions and drops per class
+- `filter stats sweep` / `filter stats dead`
 
 **Parameters:**
 - `burst`: `0`–`255` packets a flow may send back to back; `0` turns the class off.
 - `secs`: `1`–`3600`, seconds for an empty bucket to refill completely.
 - `multiplier`: `1`–`16` (default `4`), bucket and refill multiplier for flows to or from saved, non-guest access-list contacts.
+- `targets`: `1`–`8`, different nodes one login key may log in to per window; `minutes`: `1`–`1440`, the window.
+- `requests`: `1`–`50`, unanswered requests before a flow is held; `minutes`: `1`–`1440`, one request per this period passes while held.
 
-**Default:** off; `req 3/60s`, `conv 6/20s`, `group 10/12s`, `anon 4/150s`; direct off.
+**Default:** off; `req 3/60s`, `conv 6/20s`, `group 10/12s`, `anon 4/150s`; direct off; sweep off; dead off.
 
-**Note:** Each conversation gets its own token bucket, checked before the shared per-type rate limit: `req` = REQ/RESPONSE and `conv` = TXT_MSG/PATH keyed on destination + source hash, `group` = group text keyed on channel hash + first relay hop, `anon` = logins keyed on destination + sender key prefix. With `direct on` direct-routed packets are limited too (the rest of the filter still ignores them). Flows with machine-like timing refill at half the rate. Up to 32 flows are tracked in RAM (512 bytes). Follows `filter on/off` and `filter dryrun`. See [packet_filter_reference.md](packet_filter_reference.md#per-flow-limits).
+**Note:** Each conversation gets its own token bucket, checked before the shared per-type rate limit: `req` = REQ/RESPONSE and `conv` = TXT_MSG/PATH keyed on destination + source hash, `group` = group text keyed on channel hash + first relay hop, `anon` = logins keyed on destination + sender key prefix. With `direct on` direct-routed packets are limited too (the rest of the filter still ignores them). Flows with machine-like timing refill at half the rate. Up to 32 flows are tracked in RAM (512 bytes). `sweep` caps how many different nodes one login key reaches through this repeater (repeats to a used node pass; access-list keys exempt). `dead` holds a flooded REQ/login flow A→B whose last `requests` relayed requests saw no reply from B to A; any RESPONSE, PATH or TXT_MSG from B to A clears it, and a flow quiet for 24 h starts over. Both work with `flow` on or off and keep their own tables (320 + 384 bytes). Follows `filter on/off` and `filter dryrun`. See [packet_filter_reference.md](packet_filter_reference.md#per-flow-limits).
 
 ---
 
