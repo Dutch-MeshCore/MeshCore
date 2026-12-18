@@ -168,6 +168,7 @@ public:
   int whitelistCount(void) const;
   bool whitelistActive(void) const { return _prefs.whitelist_enabled && whitelistCount() > 0; }
   bool onWhitelist(const mesh::Packet *packet, uint8_t channel_hash) const;
+  bool channelListsDrop(const mesh::Packet *packet, uint8_t channel_hash);
   static bool parseHashByte(const char *text, uint8_t *hash);
   bool addPath(const char *hex, char *formatted);
   bool removePath(const char *hex, char *formatted);

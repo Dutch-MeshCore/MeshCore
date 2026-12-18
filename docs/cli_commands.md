@@ -366,7 +366,7 @@ filter stats hops
 
 ---
 
-### Channel filtering (GRP_TXT)
+### Channel filtering (GRP_TXT, GRP_DATA)
 **Usage:**
 - `filter channel list`
 - `filter channel add <#name | Public>`
@@ -374,13 +374,13 @@ filter stats hops
 - `filter channel remove <#name | Public>`
 
 **Parameters:**
-- `name`: Channel name to block, starting with `#` (the key is derived from the whole name, `#` included), or `Public` for the public channel. Any other name is refused. Group-text packets on a blocked channel are dropped.
+- `name`: Channel name to block, starting with `#` (the key is derived from the whole name, `#` included), or `Public` for the public channel. Any other name is refused. Group-text and group-data packets on a blocked channel are dropped.
 
 **Note:** Up to 16 channels can be blocked. The value in brackets is the channel hash byte. A plain `add` drops a packet only when its MAC also checks out under the channel's key, so other channels sharing the hash byte (about one in 256) are still forwarded. `add hash` drops on the hash byte alone and is listed with `hash`; adding a listed channel again switches its mode. Drops per channel are reported by `filter stats channel`.
 
 ---
 
-### Channel whitelist (GRP_TXT)
+### Channel whitelist (GRP_TXT, GRP_DATA)
 **Usage:**
 - `filter whitelist` — show the usage
 - `filter whitelist on` / `filter whitelist off`
@@ -390,7 +390,7 @@ filter stats hops
 - `filter whitelist remove <name>`
 
 **Parameters:**
-- `name`: A channel name starting with `#`, `Public`, or a private channel's hash byte as two hex digits (for example `5A`).
+- `name`: A channel name starting with `#`, `Public`, or a private channel's hash byte as two hex digits (for example `5A` or `0x5a`).
 
 **Example:**
 ```text
@@ -400,7 +400,7 @@ filter whitelist on
 > Filter: whitelist on
 ```
 
-**Note:** When on and not empty, only group texts on a listed channel are relayed; an empty list has no effect. Matching is the same as `filter channel`: a plain `add` also checks the MAC under the channel's key, `add hash` and a hex byte match the hash byte alone. Public and watched channels (`filter watch`) are relayed only when listed. The block list is checked first, dry-run is honoured, and all other packet types (direct messages, adverts, ACKs, paths, requests, group data) are never affected. Not to be confused with `filter allow`, which lets a sender past the sender/text rules. Up to 16 channels. Drops are reported by `filter stats whitelist`.
+**Note:** When on and not empty, only group texts and group data on a listed channel are relayed; an empty list has no effect. Matching is the same as `filter channel`: a plain `add` also checks the MAC under the channel's key, `add hash` and a hex byte match the hash byte alone. Public and watched channels (`filter watch`) are relayed only when listed. The block list is checked first, dry-run is honoured, and all other packet types (direct messages, adverts, ACKs, paths, requests, trace) are never affected. Not to be confused with `filter allow`, which lets a sender past the sender/text rules. Up to 16 channels. Drops are reported by `filter stats whitelist`.
 
 ---
 

@@ -50,7 +50,7 @@ that setting actually dropped. See [Statistics](#statistics).
 | `filter channel list` | Blocked channels |
 | `filter channel add [hash]` / `filter channel remove` | Block or unblock a channel (by key, or by hash byte only) |
 | `filter whitelist` | Whitelist help |
-| `filter whitelist on` / `filter whitelist off` | Relay only the whitelisted channels' group text, or every channel (see [Channel Whitelist](#channel-whitelist)) |
+| `filter whitelist on` / `filter whitelist off` | Relay only the whitelisted channels' group text and group data, or every channel (see [Channel Whitelist](#channel-whitelist)) |
 | `filter whitelist list` | Whitelisted channels |
 | `filter whitelist add [hash] <#name \| Public \| hex byte>` / `filter whitelist remove <name>` | Add or remove a whitelisted channel |
 | `filter hash` | Current minimum path hash size |
@@ -714,7 +714,9 @@ filter channel remove #test
 
 Up to **16 channels** can be blocked.
 
-Only **Group Text (GRP_TXT)** packets are affected.
+Only **Group Text (GRP_TXT)** and **Group Data (GRP_DATA)** packets are
+affected. Group data only gets the channel match: the malformed scan, the age
+limit and the sender and text rules read group text alone.
 
 ---
 
@@ -722,8 +724,8 @@ Only **Group Text (GRP_TXT)** packets are affected.
 
 The block list cannot keep up when new channels keep appearing. A repeater
 that should carry only a few channels lists those instead: with the whitelist
-on and at least one entry, a group text is relayed only when its channel is on
-the list.
+on and at least one entry, a group text or group datagram is relayed only when
+its channel is on the list.
 
 ```text
 filter whitelist add Public
@@ -743,7 +745,7 @@ An entry matches the way a block list entry does:
   through.
 * `add hash <#name | Public>`: the hash byte alone, so every channel sharing it
   passes too. Listed with `hash`.
-* `add <hex byte>`, for example `add 5A`: a private channel, which has no
+* `add <hex byte>`, for example `add 5A` or `add 0x5a`: a private channel, which has no
   `#name` to derive its key from, by its hash byte. It always matches on the
   byte alone (about one channel in 256 shares it) and is listed as
   `5A (5A hash)`. The channel hash byte of a private channel is shown by the
@@ -754,8 +756,10 @@ the name it is listed under (`filter whitelist remove 5A` for a hash byte).
 
 Rules:
 
-* Only **Group Text (GRP_TXT)** packets are affected. Direct messages, adverts,
-  ACKs, paths, requests, trace and group data (GRP_DATA) are never touched.
+* Only **Group Text (GRP_TXT)** and **Group Data (GRP_DATA)** packets are
+  affected. Direct messages, adverts, ACKs, paths, requests and trace are never
+  touched. A group datagram too short to hold a channel hash and a MAC is left
+  alone.
 * **Public and watched channels are not special.** Public is relayed only when
   it is on the list, and a channel on the watch list (`filter watch`) is only
   read by the content rules, not let through. List them explicitly.
@@ -1293,7 +1297,7 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 | `> Filter: syntax error 'filter dryrun <on \| off>'` | Wrong argument |
 | `> Filter: syntax error 'filter hops <type> <max_hops>'` | Wrong number of arguments |
 | `> Filter: syntax error 'filter rate <type> <limit> <secs> [soft]'` | Wrong number of arguments, or a window that is not a number |
-| `> Filter: error whitelist is #name, Public or a hash byte` | `filter whitelist add` with a name that is not a `#name`, `Public` or two hex digits (also `add hash` without a name) |
+| `> Filter: error whitelist is #name, Public or a hash byte` | `filter whitelist add` with a name that is not a `#name`, `Public` or two hex digits with an optional `0x` (also `add hash` without a name) |
 | `> Filter: error channel is #name or Public` | `filter channel add` with a name that does not start with `#` and is not `Public` (also `filter channel add hash` without a name) |
 | `> Filter: error watch is #name, or <name> <hex key>` | `filter watch add` without a key and with a name that does not start with `#` |
 | `> Filter: syntax error 'filter channel [list \| add [hash] \| remove] <#name \| Public>'` | Wrong number of arguments |

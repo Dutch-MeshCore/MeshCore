@@ -3,11 +3,12 @@
 #include <stddef.h>
 
 // The channel whitelist of the repeater Filter (`filter whitelist`): when it is
-// on and holds at least one entry, only group texts on a listed channel are
-// relayed. It matches like the block list (`filter channel`): a named entry
+// on and holds at least one entry, only group texts and group data on a listed
+// channel are relayed. It matches like the block list (`filter channel`): a named entry
 // needs the MAC to check out under the channel's key, a hash entry matches the
 // channel hash byte alone. The block list is checked first, dry-run is
-// honoured, and every other payload type is left alone.
+// honoured, and every other payload type is left alone. Group data gets the
+// channel lists (block list too) but none of the group-text content checks.
 #include "../../examples/simple_repeater/Filter.h"
 
 // src/Identity.cpp needs the ed25519 library, which the native env does not
@@ -35,6 +36,13 @@ mesh::Packet groupText(uint8_t hash, const uint8_t* secret) {
   p.payload[0] = hash;
   int len = mesh::Utils::encryptThenMAC(secret, &p.payload[PATH_HASH_SIZE], plain, sizeof(plain));
   p.payload_len = PATH_HASH_SIZE + len;
+  return p;
+}
+
+// The same, as group data.
+mesh::Packet groupData(uint8_t hash, const uint8_t* secret) {
+  mesh::Packet p = groupText(hash, secret);
+  p.header = ROUTE_TYPE_FLOOD | (PAYLOAD_TYPE_GRP_DATA << PH_TYPE_SHIFT);
   return p;
 }
 
@@ -202,7 +210,7 @@ TEST_F(WhitelistTest, AddingAgainSwitchesTheModeInPlace) {
 TEST_F(WhitelistTest, ListAndRemove) {
   command(filter, fs, "filter whitelist add Public", reply);
   command(filter, fs, "filter whitelist add hash #listed", reply);
-  command(filter, fs, "filter whitelist add 5a", reply);
+  command(filter, fs, "filter whitelist add 0x5a", reply);
   command(filter, fs, "filter whitelist list", reply);
   char want[96];
   snprintf(want, sizeof(want), "Public (%02X),#listed (%02X hash),5A (5A hash)", (unsigned)pub.hash[0],
@@ -254,15 +262,68 @@ TEST_F(WhitelistTest, DryRunCountsButForwards) {
 TEST_F(WhitelistTest, OtherPayloadTypesAreUntouched) {
   command(filter, fs, "filter whitelist add #listed", reply);
   command(filter, fs, "filter whitelist on", reply);
-  const uint8_t types[] = { PAYLOAD_TYPE_TXT_MSG, PAYLOAD_TYPE_ADVERT, PAYLOAD_TYPE_ACK,
-                            PAYLOAD_TYPE_PATH, PAYLOAD_TYPE_GRP_DATA, PAYLOAD_TYPE_ANON_REQ };
+  const uint8_t types[] = { PAYLOAD_TYPE_REQ, PAYLOAD_TYPE_RESPONSE, PAYLOAD_TYPE_TXT_MSG, PAYLOAD_TYPE_ADVERT,
+                            PAYLOAD_TYPE_ACK, PAYLOAD_TYPE_PATH, PAYLOAD_TYPE_ANON_REQ, PAYLOAD_TYPE_TRACE };
   for (uint8_t t : types) {
     mesh::Packet p = flood(t);
     EXPECT_TRUE(filter.allowPacketForward(&p)) << "payload type " << (int)t;
   }
-  // a GRP_DATA on an unlisted channel's hash byte is still relayed
-  mesh::Packet gd = groupText(other.hash[0], other.secret);
-  gd.header = ROUTE_TYPE_FLOOD | (PAYLOAD_TYPE_GRP_DATA << PH_TYPE_SHIFT);
+}
+
+// ---- group data -------------------------------------------------------------
+
+TEST_F(WhitelistTest, GroupDataOnlyOnListedChannels) {
+  command(filter, fs, "filter whitelist add #listed", reply);
+  command(filter, fs, "filter whitelist on", reply);
+  mesh::Packet ok = groupData(listed.hash[0], listed.secret);
+  mesh::Packet no = groupData(other.hash[0], other.secret);
+  mesh::Packet collide = groupData(listed.hash[0], collide_secret);
+  EXPECT_TRUE(filter.allowPacketForward(&ok));
+  EXPECT_FALSE(filter.allowPacketForward(&no));
+  EXPECT_FALSE(filter.allowPacketForward(&collide)) << "named entry keeps its MAC check";
+  command(filter, fs, "filter stats whitelist", reply);
+  EXPECT_STREQ("> Whitelist: on, 1 channel, dropped 2", reply);
+}
+
+TEST_F(WhitelistTest, GroupDataHonoursTheBlockList) {
+  command(filter, fs, "filter channel add #listed", reply);
+  mesh::Packet gd = groupData(listed.hash[0], listed.secret);
+  EXPECT_FALSE(filter.allowPacketForward(&gd));
+  command(filter, fs, "filter stats channel", reply);
+  EXPECT_NE(nullptr, strstr(reply, ": 1")) << reply;
+}
+
+TEST_F(WhitelistTest, GroupDataEmptyListAndDryRun) {
+  command(filter, fs, "filter whitelist on", reply);
+  mesh::Packet gd = groupData(other.hash[0], other.secret);
+  EXPECT_TRUE(filter.allowPacketForward(&gd)) << "empty list: no effect";
+  command(filter, fs, "filter whitelist add #listed", reply);
+  command(filter, fs, "filter dryrun on", reply);
+  EXPECT_TRUE(filter.allowPacketForward(&gd));
+  command(filter, fs, "filter stats whitelist", reply);
+  EXPECT_NE(nullptr, strstr(reply, "dropped 1")) << reply;
+}
+
+// Too short to hold a hash and a MAC: not a group datagram the lists can
+// judge, and unlike group text it is not counted as malformed either.
+TEST_F(WhitelistTest, ShortGroupDataIsLeftAlone) {
+  command(filter, fs, "filter whitelist add #listed", reply);
+  command(filter, fs, "filter whitelist on", reply);
+  mesh::Packet gd = flood(PAYLOAD_TYPE_GRP_DATA);
+  gd.payload_len = PATH_HASH_SIZE + CIPHER_MAC_SIZE;
+  EXPECT_TRUE(filter.allowPacketForward(&gd));
+}
+
+// Group data is not text: the sender/text rules never read it. (A watched
+// channel, as the native SHA256 mock does not give Public its real 0x11 byte.)
+TEST_F(WhitelistTest, GroupDataSkipsTheContentRules) {
+  command(filter, fs, "filter whitelist add #listed", reply);
+  command(filter, fs, "filter whitelist on", reply);
+  command(filter, fs, "filter watch add #listed", reply);
+  command(filter, fs, "filter text add hi", reply);
+  mesh::Packet txt = groupText(listed.hash[0], listed.secret);
+  mesh::Packet gd = groupData(listed.hash[0], listed.secret);
+  EXPECT_FALSE(filter.allowPacketForward(&txt)) << "the text rule applies to group text";
   EXPECT_TRUE(filter.allowPacketForward(&gd));
 }
 

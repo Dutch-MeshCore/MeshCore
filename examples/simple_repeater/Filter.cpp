@@ -119,6 +119,13 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
     if (advert_window) _advert.record(packet->payload);
   }
 
+  // group data: the channel lists only. It is not text, so the content checks
+  // and the late group-text rate limit below do not apply. One too short to
+  // hold a hash and a MAC is left alone, as before.
+  if (type == PAYLOAD_TYPE_GRP_DATA && packet->payload_len > PATH_HASH_SIZE + CIPHER_MAC_SIZE) {
+    if (channelListsDrop(packet, packet->payload[0])) return drop(packet);
+  }
+
   // channels
   if (type == PAYLOAD_TYPE_GRP_TXT) {
     // too short to hold a channel hash plus a MAC, so it cannot be a group text
@@ -130,23 +137,7 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
 
     uint8_t channel_hash = packet->payload[0];
 
-    // blocked; about one channel in 256 shares a hash byte, so an entry drops
-    // only when the MAC also checks out under its key, unless it was added as
-    // hash only. The MAC is computed only on a hash match.
-    for (int i=0; i<FILTER_CHANNEL_COUNT; i++) {
-      FilterChannel &ch = _prefs.filter_channels[i];
-      if (ch.name[0] == '\0') continue;
-      if (channel_hash != ch.channel.hash[0]) continue;
-      if (!_prefs.channel_hash_only[i] && !channelKeyMatch(packet, ch.channel.secret)) continue;
-      FilterStat::recordChannel(_cnt, i);
-      return drop(packet);
-    }
-
-    // whitelist: after the block list, so a channel on both is dropped as blocked
-    if (whitelistActive() && !onWhitelist(packet, channel_hash)) {
-      FilterStat::recordWhitelist(_cnt);
-      return drop(packet);
-    }
+    if (channelListsDrop(packet, channel_hash)) return drop(packet);
 
     // Content checks need the plaintext: the malformed scan (Public only), and
     // the age limit and sender/text rules (Public plus the watch list).
@@ -223,6 +214,30 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
 
   // allowed
   return true;
+}
+
+// The channel block list, then the whitelist, for a group packet (GRP_TXT or
+// GRP_DATA) long enough to hold a hash byte and a MAC. Records the drop reason;
+// the caller still has to go through drop() for dry-run.
+bool Filter::channelListsDrop(const mesh::Packet* packet, uint8_t channel_hash) {
+  // blocked; about one channel in 256 shares a hash byte, so an entry drops
+  // only when the MAC also checks out under its key, unless it was added as
+  // hash only. The MAC is computed only on a hash match.
+  for (int i=0; i<FILTER_CHANNEL_COUNT; i++) {
+    FilterChannel &ch = _prefs.filter_channels[i];
+    if (ch.name[0] == '\0') continue;
+    if (channel_hash != ch.channel.hash[0]) continue;
+    if (!_prefs.channel_hash_only[i] && !channelKeyMatch(packet, ch.channel.secret)) continue;
+    FilterStat::recordChannel(_cnt, i);
+    return true;
+  }
+
+  // whitelist: after the block list, so a channel on both is dropped as blocked
+  if (whitelistActive() && !onWhitelist(packet, channel_hash)) {
+    FilterStat::recordWhitelist(_cnt);
+    return true;
+  }
+  return false;
 }
 
 // True if the MAC of a group packet checks out under `secret`, i.e. the packet
@@ -1059,9 +1074,12 @@ void Filter::listChannelNames(char *out_buf, size_t out_size, bool with_counts) 
 
 // ---- channel whitelist ---------------------------------------------------------
 
-// Exactly two hex digits, either case: a channel listed by its hash byte alone.
+// Two hex digits, either case, with or without a 0x prefix: a channel listed
+// by its hash byte alone.
 bool Filter::parseHashByte(const char* text, uint8_t* hash) {
-  if (text == nullptr || strlen(text) != 2) return false;
+  if (text == nullptr) return false;
+  if (text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) text += 2;
+  if (strlen(text) != 2) return false;
   uint8_t v = 0;
   for (int i = 0; i < 2; i++) {
     char c = text[i];
