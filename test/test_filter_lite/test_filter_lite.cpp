@@ -201,9 +201,13 @@ TEST_F(LiteTest, HelpListsOnlyWhatIsBuilt) {
   EXPECT_EQ(!NO_AGE, inHelp("> filter [", "age"));
   EXPECT_EQ(!NO_AGE, inHelp("> filter stats [", "age"));
   // the core rules stay on every board
-  for (const char* n : { "hops", "rate", "snr", "advert", "channel", "hash", "path", "loop", "sender", "text",
+  for (const char* n : { "hops", "rate", "snr", "age", "advert", "channel", "hash", "path", "loop", "sender", "text",
                          "malformed" }) {
     EXPECT_TRUE(inHelp("> filter [", n)) << n;
+  }
+  for (const char* t : { "hops", "rate", "snr", "age", "advert", "channel", "hash", "path", "loop", "sender", "text",
+                         "malformed" }) {
+    EXPECT_TRUE(inHelp("> filter stats [", t)) << t;
   }
 }
 
