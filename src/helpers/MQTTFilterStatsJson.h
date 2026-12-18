@@ -12,6 +12,10 @@
 // not fit is dropped whole, which is why the worst-case payload test exists.
 namespace MQTTFilterStatsJson {
 
+  inline uint32_t satAdd(uint32_t a, uint32_t b) {   // counters saturate, so sums do too
+    return a > 0xFFFFFFFFu - b ? 0xFFFFFFFFu : a + b;
+  }
+
   inline void addRules(JsonArray arr, const MQTTFilterStatsView::Rule* rules, int count) {
     for (int i = 0; i < count; i++) {
       JsonObject e = arr.add<JsonObject>();
@@ -21,6 +25,77 @@ namespace MQTTFilterStatsJson {
       e["drops"] = rules[i].drops;
       e["pass"] = rules[i].pass;
     }
+  }
+
+  // {"NN": n, ...} for the non-zero entries of a per-payload-type array.
+  inline void addTypeCounts(JsonObject obj, const uint32_t* per_type) {
+    char key[4];
+    for (int i = 0; i < MQTTFilterStatsView::TYPE_COUNT; i++) {
+      if (per_type[i] == 0) continue;
+      snprintf(key, sizeof(key), "%02d", i);
+      obj[key] = per_type[i];
+    }
+  }
+
+  // --- repeater filter rules added after the first release: one function each,
+  // called from fill(). Their drop totals are in `totals`, like every other rule.
+
+  inline void addLoop(JsonObject root, const MQTTFilterStatsView& v) {
+    JsonObject o = root["loop"].to<JsonObject>();
+    o["enabled"] = v.loop_enabled;
+    addTypeCounts(o["types"].to<JsonObject>(), v.loop_type);   // drops by payload type
+  }
+
+  inline void addWhitelist(JsonObject root, const MQTTFilterStatsView& v) {
+    JsonObject o = root["whitelist"].to<JsonObject>();
+    o["enabled"] = v.whitelist_enabled;
+    o["channels"] = v.whitelist_channels;                     // 0 = on but inactive
+  }
+
+  inline void addUnscoped(JsonObject root, const MQTTFilterStatsView& v) {
+    JsonObject o = root["unscoped"].to<JsonObject>();
+    JsonObject mx = o["hops_max"].to<JsonObject>();           // only the types with a limit
+    char key[4];
+    for (int i = 0; i < MQTTFilterStatsView::TYPE_COUNT; i++) {
+      if (v.unscoped_max[i] == MQTTFilterStatsView::UNSCOPED_OFF) continue;
+      snprintf(key, sizeof(key), "%02d", i);
+      mx[key] = v.unscoped_max[i];
+    }
+    addTypeCounts(o["drops"].to<JsonObject>(), v.unscoped_drops);
+  }
+
+  inline void addMultipart(JsonObject root, const MQTTFilterStatsView& v) {
+    root["multipart"].to<JsonObject>()["enabled"] = v.multipart_enabled;
+  }
+
+  // advert time lives with the per-origin advert window.
+  inline void addAdvertTime(JsonObject advert, const MQTTFilterStatsView& v) {
+    JsonObject o = advert["time"].to<JsonObject>();
+    o["enabled"] = v.advert_time_enabled;
+    o["skew_mins"] = v.advert_skew_mins;
+    o["replay"] = v.advert_replay;
+    o["future"] = v.advert_future;
+  }
+
+  inline void addFlow(JsonObject root, const MQTTFilterStatsView& v) {
+    static const char* const names[MQTTFilterStatsView::FLOW_CLASSES] = { "req", "conv", "group", "anon" };
+    JsonObject o = root["flow"].to<JsonObject>();
+    o["enabled"] = v.flow_enabled;
+    o["direct"] = v.flow_direct;
+    o["acl_mult"] = v.flow_acl_mult;
+    JsonObject cls = o["classes"].to<JsonObject>();
+    for (int i = 0; i < MQTTFilterStatsView::FLOW_CLASSES; i++) {
+      JsonObject c = cls[names[i]].to<JsonObject>();          // static literal keys
+      c["burst"] = v.flow_class[i].burst;                     // 0 = class not limited
+      c["secs"] = v.flow_class[i].secs;
+      c["drops"] = v.flow_class[i].drops;
+    }
+    o["direct_drops"] = v.flow_direct_drops;
+    o["evicted"] = v.flow_evicted;
+    JsonObject tbl = o["table"].to<JsonObject>();
+    tbl["tracked"] = v.flow_tracked;
+    tbl["slots"] = v.flow_slots;
+    tbl["machine"] = v.flow_machine;
   }
 
   inline void fill(JsonObject root, const MQTTFilterStatsView& v) {
@@ -50,6 +125,14 @@ namespace MQTTFilterStatsJson {
     totals["age"] = v.age_total;
     totals["snr"] = v.snr_total;
     totals["allow"] = v.allow_total;
+    totals["loop"] = v.loop_total;
+    totals["whitelist"] = v.whitelist_total;
+    totals["unscoped"] = v.unscoped_total;
+    totals["multipart"] = v.multipart_total;
+    totals["advert_time"] = satAdd(v.advert_replay, v.advert_future);
+    uint32_t flow_total = 0;
+    for (int i = 0; i < MQTTFilterStatsView::FLOW_CLASSES; i++) flow_total = satAdd(flow_total, v.flow_class[i].drops);
+    totals["flow"] = flow_total;
     root["air_ms"] = v.air_ms;
 
     char key[4];  // two-digit type id, mutable so ArduinoJson copies it
@@ -115,6 +198,7 @@ namespace MQTTFilterStatsJson {
     adv["window_h"] = v.advert_window_h;
     adv["cache"] = v.advert_cache;
     adv["cache_size"] = v.advert_cache_size;
+    addAdvertTime(adv, v);
 
     // Message age limit; clock_set false means it is inactive until the clock is set.
     JsonObject age = root["age"].to<JsonObject>();
@@ -170,6 +254,12 @@ namespace MQTTFilterStatsJson {
     JsonObject snr = root["snr"].to<JsonObject>();
     if (v.snr_min_q == -128) snr["min_db"] = nullptr;
     else snr["min_db"] = v.snr_min_q / 4.0f;
+
+    addLoop(root, v);
+    addWhitelist(root, v);
+    addUnscoped(root, v);
+    addMultipart(root, v);
+    addFlow(root, v);
 
     JsonObject cfg = root["config"].to<JsonObject>();
     for (int i = 0; i < MQTTFilterStatsView::TYPE_COUNT; i++) {

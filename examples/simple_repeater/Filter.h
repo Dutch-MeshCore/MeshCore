@@ -188,6 +188,8 @@ public:
   // Read-only access for the MQTT filter-stats publisher.
   const Counters& getCounters(void) const { return _cnt; }
   const FilterPrefs& getPrefs(void) const { return _prefs; }
+  const FilterChecks::CheckCounters& getCheckCounters(void) const { return _chk; }
+  const FlowLimiter& getFlow(void) const { return _flow; }
   bool isEnabled(void) const { return _prefs.filter_enabled; }
   int getAdvertCacheCount(void) const { return _advert.getCount(); }
   int getAdvertCacheCapacity(void) const { return _advert.getCapacity(); }

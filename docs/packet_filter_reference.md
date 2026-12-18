@@ -1449,7 +1449,7 @@ counter set plus the per-type configuration is sent uncut.
 
 The message carries: an identity envelope (`origin`, `origin_id`, `timestamp`,
 `uptime_secs`, `boot_id`, `enabled`, `dryrun`); `totals` per reason (`hops`,
-`rate`, `channel`, `hash`, `malformed`, `advert`, `path`, `sender`, `text`, `age`, `snr`, `allow`); `air_ms`, the
+`rate`, `channel`, `hash`, `malformed`, `advert`, `path`, `sender`, `text`, `age`, `snr`, `allow`, `loop`, `whitelist`, `unscoped`, `multipart`, `advert_time`, `flow`); `air_ms`, the
 estimated time-on-air the drops saved; per-type `hops` and `rate` drops
 (non-zero types only); the `hash` size split and top blocked types;
 `malformed` reasons; per-channel `channels`; the worst `top_sources`; the
@@ -1458,8 +1458,12 @@ estimated time-on-air the drops saved; per-type `hops` and `rate` drops
 `watch_private`), the `allow` exceptions and the `snr` minimum; a `config`
 block with each type's `limit`/`secs`/`soft`/`hops_max`; a `region_gate`
 block with the live duty-cycle region-gating state; a `battery_gate` block
-with the live battery-gate state; and `clock_mesh`, `radio2` and `fleet`
-blocks with the state of those repeater features.
+with the live battery-gate state; `clock_mesh`, `radio2` and `fleet`
+blocks with the state of those repeater features; and the state of the
+[loop check](#loop-check), [channel whitelist](#channel-whitelist),
+[un-scoped hop limits](#un-scoped-hop-limits), [multipart check](#multipart-check),
+[advert timestamp check](#advert-timestamp-check) and [per-flow limits](#per-flow-limits)
+(`loop`, `whitelist`, `unscoped`, `multipart`, `advert.time`, `flow`).
 
 ### dryrun, advert, age, paths, air_ms
 
@@ -1557,6 +1561,53 @@ The current state of the [battery gate](cli_commands.md#battery-gate-repeater-on
 | `suspends` | Times relaying was suspended. Cumulative; reset by `clear stats` and on reboot. |
 | `held` | Packets not relayed while suspended. Cumulative, saturating; reset by `clear stats` and on reboot. |
 
+### loop, whitelist, unscoped, multipart, advert.time, flow
+
+State and drops of the rules added after the first release of the topic. Every
+block is always present (read `enabled` first; `unscoped` has none and its lists
+are empty until a limit is set), and each rule's drop total is in `totals` next
+to the older rules. Settings are in these blocks too, not in the `config` topic.
+
+```json
+"totals": { "loop": 30, "whitelist": 44, "unscoped": 9, "multipart": 0, "advert_time": 15, "flow": 307 },
+"loop": { "enabled": true, "types": { "02": 20, "05": 10 } },
+"whitelist": { "enabled": true, "channels": 3 },
+"unscoped": { "hops_max": { "04": 2, "05": 0 }, "drops": { "04": 9 } },
+"multipart": { "enabled": false },
+"advert": { "window_h": 48, "cache": 87, "cache_size": 256,
+            "time": { "enabled": true, "skew_mins": 60, "replay": 11, "future": 4 } },
+"flow": { "enabled": true, "direct": false, "acl_mult": 4,
+          "classes": { "req": { "burst": 3, "secs": 60, "drops": 100 },
+                       "conv": { "burst": 6, "secs": 20, "drops": 200 },
+                       "group": { "burst": 10, "secs": 12, "drops": 0 },
+                       "anon": { "burst": 4, "secs": 150, "drops": 7 } },
+          "direct_drops": 25, "evicted": 2,
+          "table": { "tracked": 18, "slots": 32, "machine": 5 } }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `totals.loop` / `loop.types` | Floods dropped by the [loop check](#loop-check), in total and by payload type (two-digit key, non-zero types only). |
+| `loop.enabled` | `filter loop on`. |
+| `totals.whitelist` | Group texts and group data dropped because their channel is not on the [whitelist](#channel-whitelist). |
+| `whitelist.enabled` / `channels` | `filter whitelist on`, and the entries on the list. `enabled` with `channels` `0` is inactive: nothing is dropped. |
+| `totals.unscoped` / `unscoped.drops` | Un-scoped floods dropped by [`filter hops unscoped`](#un-scoped-hop-limits), in total and by payload type (non-zero types only). |
+| `unscoped.hops_max` | The limit per payload type, only for the types that have one. `0` is a limit (drop every un-scoped flood of that type), not "off". |
+| `totals.multipart` / `multipart.enabled` | Drops by the [multipart check](#multipart-check), and whether it is on. |
+| `totals.advert_time` | `advert.time.replay` + `advert.time.future`, saturating. Separate from `totals.advert` (the per-origin window). |
+| `advert.time.enabled` / `skew_mins` | `filter advert time on`, and how many minutes ahead of the repeater's clock an advert may be. |
+| `advert.time.replay` / `future` | Adverts not newer than the last relayed one of that origin, and adverts stamped too far ahead. |
+| `totals.flow` | Packets dropped by the [per-flow limits](#per-flow-limits), the sum of the four `flow.classes[*].drops`. |
+| `flow.enabled` / `direct` / `acl_mult` | `filter flow on`, whether direct-routed packets are limited too, and the bucket multiplier for access-list flows. |
+| `flow.classes.<req\|conv\|group\|anon>` | Per flow class: `burst` (packets back to back, `0` = class not limited), `secs` (to refill an empty bucket) and `drops`. |
+| `flow.direct_drops` | Of the class drops, those on direct-routed packets (only non-zero with `direct` on). |
+| `flow.table` | `tracked`: flows in the table that still hold state; `slots`: the table size; `machine`: tracked flows judged machine-made. `tracked` close to `slots` means busy flows can push each other out. |
+| `flow.evicted` | Live flows pushed out of a full table. |
+
+The message is at most about 8.7 KB with every counter at its maximum and every
+list full (the bridge buffer is 10 KB; a test asserts a 1 KB margin), so it is
+always sent whole.
+
 ### clock_mesh, radio2, fleet
 
 State of [mesh clock sync](cli_commands.md) (`clock mesh`), the second LoRa
@@ -1608,6 +1659,49 @@ set mqtt.filter.interval <seconds>
 Publishes every `<seconds>` (clamped to the 60–600 s band); `0` disables the
 topic. Default **60 s**. Read it with `get mqtt.filter.interval`. The value is
 stored in `/mqtt.json`.
+
+---
+
+# Publishing statistics over SNMP (observer builds)
+
+Observer builds with SNMP on (`set snmp on`, UDP 161, read-only SNMPv2c) expose the
+filter counters of a repeater under `.1.3.6.1.4.1.99999.7.x.0`. The group is
+registered on repeaters only. Numbers are never reused: new values are appended.
+Counter32 values saturate at 4294967295 and reset on `clear stats` and on reboot,
+like the CLI counters. Integer 0/1 values are flags. Values are refreshed every 2 s.
+
+| OID (`.7.x.0`) | Type | Value |
+| --- | --- | --- |
+| `.1` | Integer | filter on (0/1) |
+| `.2` | Integer | dry-run on (0/1) |
+| `.3` / `.4` | Counter32 | hop-limit drops / rate-limit drops, all payload types |
+| `.5` / `.6` / `.7` | Counter32 | channel / hash / malformed drops |
+| `.8` / `.9` | Counter32 | advert window / blocked path drops |
+| `.10` / `.11` / `.12` | Counter32 | sender rule / text rule / message age drops |
+| `.13` | Counter32 | estimated TX airtime saved (ms) |
+| `.14` | Integer | loop check on |
+| `.15` | Counter32 | loop check drops |
+| `.16` | Integer | channel whitelist on |
+| `.17` | Integer | channels on the whitelist |
+| `.18` | Counter32 | whitelist drops |
+| `.19` | Counter32 | un-scoped hop limit drops, all payload types |
+| `.20` | Integer | multipart check on |
+| `.21` | Counter32 | multipart check drops |
+| `.22` | Integer | advert timestamp check on |
+| `.23` | Integer | advert skew allowed (minutes) |
+| `.24` / `.25` | Counter32 | advert replay drops / advert future drops |
+| `.26` | Integer | per-flow limiter on |
+| `.27` | Integer | limiter also covers direct packets |
+| `.28` | Integer | access-list multiplier |
+| `.29` / `.30` / `.31` / `.32` | Counter32 | flow drops: req / conv / group / anon |
+| `.33` | Counter32 | flow drops on direct packets |
+| `.34` | Integer | flows tracked now |
+| `.35` | Integer | flow table size |
+| `.36` | Integer | tracked flows judged machine-made |
+| `.37` | Counter32 | flows evicted from a full table |
+
+The battery gate has its own group, `.11.x.0` (see
+[Battery gate](cli_commands.md#battery-gate-repeater-only)).
 
 ---
 

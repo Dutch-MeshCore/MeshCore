@@ -87,6 +87,51 @@ struct MQTTFilterStatsView {
   // minimum SNR for relaying flood packets, quarter dB; -128 = off
   int8_t snr_min_q = -128;
 
+  // --- repeater filter rules added after the first release ---
+  // Each block is filled by FilterExport::fill() (examples/simple_repeater/FilterExport.h)
+  // and shaped by one add*() function in MQTTFilterStatsJson.h. A new rule adds its
+  // block here, one fill step and one add*() step; nothing else changes.
+
+  // loop check (`filter loop`): floods whose 2-/3-byte path repeats a hash
+  bool     loop_enabled = false;
+  uint32_t loop_total = 0;
+  uint32_t loop_type[TYPE_COUNT] = {};           // drops by payload type
+
+  // channel whitelist (`filter whitelist`); inactive while empty
+  bool     whitelist_enabled = false;
+  uint8_t  whitelist_channels = 0;               // entries on the list
+  uint32_t whitelist_total = 0;                  // group texts on a channel not listed
+
+  // hop limit for un-scoped floods (`filter hops unscoped`); 0xFF = no limit
+  static constexpr uint8_t UNSCOPED_OFF = 0xFF;
+  static_assert(TYPE_COUNT == 12, "unscoped_max below lists one UNSCOPED_OFF per payload type");
+  uint8_t  unscoped_max[TYPE_COUNT] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+  uint32_t unscoped_drops[TYPE_COUNT] = {};
+  uint32_t unscoped_total = 0;
+
+  // MULTIPART carrying a type that is over its own hop limits (`filter multipart`)
+  bool     multipart_enabled = false;
+  uint32_t multipart_total = 0;
+
+  // advert time check (`filter advert time`): replayed / future-stamped adverts
+  bool     advert_time_enabled = false;
+  uint16_t advert_skew_mins = 0;
+  uint32_t advert_replay = 0;
+  uint32_t advert_future = 0;
+
+  // per-flow limiter (`filter flow`)
+  static constexpr int FLOW_CLASSES = 4;             // req, conv, group, anon (FlowLimiter.h)
+  bool     flow_enabled = false;
+  bool     flow_direct = false;                  // direct-routed packets are limited too
+  uint8_t  flow_acl_mult = 0;                    // bucket multiplier for access-list flows
+  struct FlowClass { uint8_t burst; uint16_t secs; uint32_t drops; };   // burst 0 = class not limited
+  FlowClass flow_class[FLOW_CLASSES] = {};
+  uint32_t flow_direct_drops = 0;                // of the class drops, those on direct packets
+  uint32_t flow_evicted = 0;                     // live flows pushed out by a full table
+  uint8_t  flow_tracked = 0;                     // flows in the table that still hold state
+  uint8_t  flow_slots = 0;                       // table capacity
+  uint8_t  flow_machine = 0;                     // tracked flows judged machine-made
+
   // --- duty-cycle region gating (transient runtime state; see RegionMap::applyDutyGate) ---
   bool    dc_gate_enabled = false;   // feature opt-in flag
   uint8_t dc_gate_duty = 0;          // live TX duty cycle, 0..100 %

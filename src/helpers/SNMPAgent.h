@@ -5,6 +5,8 @@
 #include <WiFiUdp.h>
 #include <SNMP_Agent.h>
 
+#include "SNMPFilterTotals.h"
+
 // Temporary private enterprise OID base — replace with registered PEN when available.
 // All MeshCore OIDs live under this subtree.
 #define MESHCORE_OID_BASE ".1.3.6.1.4.1.99999"
@@ -16,7 +18,8 @@
 //   .4.x.0  = memory      (free heap, max alloc, internal free, PSRAM free, min free heap)
 //   .5.x.0  = network     (RSSI, or -127 when disconnected or the medium has no RSSI)
 //   .6.x.0  = duty gate   (region gating state; repeater only)
-//   .7.x.0  = filter      (packet filter drop totals; repeater only)
+//   .7.x.0  = filter      (packet filter drop totals and rule state; repeater only)
+//                         .1-.13 first release, .14-.37 loop/whitelist/unscoped/multipart/advert time/flow
 //   .8.x.0  = neighbours  (neighbour count)
 //
 // Levels are INTEGER. Running totals added after the first release are Counter32, so
@@ -25,7 +28,6 @@
 // MCU temperature value when the board has no sensor (or returned NaN).
 #define SNMP_TEMP_UNAVAILABLE -127
 
-// Packet filter drop totals, as pushed from the repeater's Filter counters.
 // Battery gate state (repeater only, .11 group).
 struct SNMPBatteryGate {
   bool enabled = false;
@@ -35,22 +37,6 @@ struct SNMPBatteryGate {
   uint16_t resume_mv = 0;
   uint32_t suspends = 0;     // times relaying was suspended
   uint32_t held = 0;         // packets not relayed while suspended
-};
-
-struct SNMPFilterTotals {
-  bool enabled = false;
-  bool dryrun = false;
-  uint32_t hops = 0;       // hop-limit drops, all payload types
-  uint32_t rate = 0;       // rate-limit drops, all payload types
-  uint32_t channel = 0;
-  uint32_t hash = 0;
-  uint32_t malformed = 0;
-  uint32_t advert = 0;
-  uint32_t path = 0;
-  uint32_t sender = 0;
-  uint32_t text = 0;
-  uint32_t age = 0;
-  uint32_t air_ms = 0;     // estimated TX airtime the drops saved
 };
 
 class MeshSNMPAgent {
@@ -166,6 +152,28 @@ private:
   uint32_t _filter_text;
   uint32_t _filter_age;
   uint32_t _filter_air_ms;
+  // .14 - .37, appended after the first release
+  int _filter_loop_enabled;
+  uint32_t _filter_loop;
+  int _filter_whitelist_enabled;
+  int _filter_whitelist_channels;
+  uint32_t _filter_whitelist;
+  uint32_t _filter_unscoped;
+  int _filter_multipart_enabled;
+  uint32_t _filter_multipart;
+  int _filter_advert_time_enabled;
+  int _filter_advert_skew_mins;
+  uint32_t _filter_advert_replay;
+  uint32_t _filter_advert_future;
+  int _filter_flow_enabled;
+  int _filter_flow_direct;
+  int _filter_flow_acl_mult;
+  uint32_t _filter_flow_drops[4];
+  uint32_t _filter_flow_direct_drops;
+  int _filter_flow_tracked;
+  int _filter_flow_slots;
+  int _filter_flow_machine;
+  uint32_t _filter_flow_evicted;
 
   // Battery gate OIDs (repeater only)
   int _bat_gate_enabled;
