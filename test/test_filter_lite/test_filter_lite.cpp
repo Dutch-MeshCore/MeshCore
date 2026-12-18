@@ -58,6 +58,11 @@ const bool NO_AGE = true;
 #else
 const bool NO_AGE = false;
 #endif
+#ifdef DMC_NO_FILTER_PATH_FIRST
+const bool NO_PATH_FIRST = true;
+#else
+const bool NO_PATH_FIRST = false;
+#endif
 
 class FixedClock : public mesh::RTCClock {
   uint32_t _now = 1700000000;
@@ -160,6 +165,8 @@ TEST_F(LiteTest, CompiledOutCommandsSaySo) {
     { NO_ALLOW, "filter allow add Bob", "allow" },
     { NO_AGE, "filter age", "age" },
     { NO_AGE, "filter age 60", "age" },
+    { NO_PATH_FIRST, "filter path first", "path first" },
+    { NO_PATH_FIRST, "filter path first 1", "path first" },
   };
   for (const auto& c : cases) {
     if (c.off) {

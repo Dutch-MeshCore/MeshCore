@@ -278,7 +278,7 @@ Find more information in [packet_filter_reference.md](packet_filter_reference.md
 
 Configuration and statistics are kept apart: `filter <setting>` shows and changes a setting, `filter stats <topic>` reports what that setting dropped.
 
-**STM32 repeaters** (wio-e5, wio-e5-mini, RAK3x72, Tiny Relay, Nucleo WL55JC) leave out `filter flow`, `filter whitelist`, `filter advert time`, `filter hops unscoped`, `filter multipart`, `filter watch` and `filter allow` for lack of flash; those reply `> Filter: <name> not supported on this board`. See [STM32 repeaters](packet_filter_reference.md#stm32-repeaters-256-kb-flash).
+**STM32 repeaters** (wio-e5, wio-e5-mini, RAK3x72, Tiny Relay, Nucleo WL55JC) leave out `filter flow`, `filter whitelist`, `filter advert time`, `filter hops unscoped`, `filter multipart`, `filter watch`, `filter allow` and `filter path first` for lack of flash; those reply `> Filter: <name> not supported on this board`. See [STM32 repeaters](packet_filter_reference.md#stm32-repeaters-256-kb-flash).
 
 ---
 
@@ -537,11 +537,14 @@ filter whitelist on
 - `filter path list`
 - `filter path add <hex>`
 - `filter path remove <hex>`
+- `filter path first` — show which hops are matched
+- `filter path first <1-3>` / `filter path first off`
 
 **Parameters:**
-- `hex`: Repeater ID prefix, 2–8 hex digits (whole bytes). Up to 8 prefixes.
+- `hex`: Repeater ID prefix, 2–8 hex digits (whole bytes). Up to 16 prefixes.
+- `first`: Match only the first 1–3 hops of the path (where the packet entered the mesh), or `off` (default) for any hop.
 
-**Note:** Drops flood packets whose path contains a repeater ID starting with the prefix. See [packet_filter_reference.md](packet_filter_reference.md#blocked-path-prefixes) for how a prefix is matched against the packet's path hash size. Drops per prefix are reported by `filter stats path`.
+**Note:** Drops flood packets whose path contains a repeater ID starting with the prefix; with `first <n>`, only when one of the first `n` path entries does, so traffic that merely passes through a blocked repeater later on is still relayed. See [packet_filter_reference.md](packet_filter_reference.md#blocked-path-prefixes) for how a prefix is matched against the packet's path hash size (unchanged by `first`, including the 1-byte rule). The sender writes the start of a path and can forge it, so `first` reduces a nuisance rather than guaranteeing where traffic came from. Drops per prefix are reported by `filter stats path`, which adds a line with how many packets `first` let through.
 
 ---
 

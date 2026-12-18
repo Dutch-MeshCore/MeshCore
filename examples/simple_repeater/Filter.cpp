@@ -87,8 +87,13 @@ static const FilterHelpGroup FILTER_HELP_GROUPS[] = {
   { "channels", FILTER_HELP_CHANNELS },
   { "content", FILTER_HELP_CONTENT },
 };
+#ifndef DMC_NO_FILTER_PATH_FIRST
+  #define FH_PATH_FIRST " | first [1-3 | off]"
+#else
+  #define FH_PATH_FIRST ""
+#endif
 static const char FILTER_PATH_HELP[] =
-    "> filter path [ list | add | remove ] <hex prefix, 2-8 digits>";
+    "> filter path [ list | add | remove ] <hex prefix, 2-8 digits>" FH_PATH_FIRST;
 static const char FILTER_RULE_HELP[] =
     "> filter sender|text [ list | add <pattern> [secs] [prob] | remove <pattern> ]";
 static const char FILTER_WATCH_HELP[] =
@@ -131,6 +136,9 @@ static const char* const FILTER_ABSENT_COMMANDS[] = {
 #endif
 #ifdef DMC_NO_FILTER_ADVERT_TIME
   "advert time",
+#endif
+#ifdef DMC_NO_FILTER_PATH_FIRST
+  "path first",
 #endif
 #ifdef DMC_NO_FILTER_AGE
   "age",
@@ -279,13 +287,24 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
     return drop(packet);
   }
 
-  // blocked path prefixes (a rogue upstream repeater)
-  int path_slot = FilterPath::findMatch(packet->path, packet->getPathHashSize(), packet->getPathHashCount(),
-                                        _prefs.path_block, FILTER_PATH_COUNT);
+  // blocked path prefixes (a rogue upstream repeater), anywhere in the path or
+  // with `filter path first` only where the packet entered the mesh
+#ifndef DMC_NO_FILTER_PATH_FIRST
+  const uint8_t path_first = _prefs.path_first;
+#else
+  const uint8_t path_first = 0;   // any hop
+#endif
+  int path_slot = FilterPath::findMatchFirst(packet->path, packet->getPathHashSize(), packet->getPathHashCount(),
+                                             path_first, _paths, FILTER_PATH_REPEATER);
   if (path_slot >= 0) {
     FilterStat::recordPath(_cnt, path_slot);
     if (have_src) FilterStat::recordSrc(_cnt, src);
     return drop(packet);
+  }
+  if (path_first > 0 && FilterPath::matchesLater(packet->path, packet->getPathHashSize(),
+                                                        packet->getPathHashCount(), path_first, _paths,
+                                                        FILTER_PATH_REPEATER)) {
+    FilterStat::bump(_cnt.path_later);   // relayed: the blocked repeater only passed it on
   }
 
   if (type < PAYLOAD_TYPE_COUNT) {
@@ -784,7 +803,15 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
                  (unsigned long)_chk.adv_replay, (unsigned long)_chk.adv_future);
 #endif
       } else if (strcmp(parts[2], "path") == 0) {
-        FilterStat::formatPathList(reply, FILTER_REPLY_SIZE, _prefs.path_block, &_cnt);
+        FilterStat::formatPathList(reply, FILTER_REPLY_SIZE, _paths, &_cnt, FILTER_PATH_REPEATER);
+#ifndef DMC_NO_FILTER_PATH_FIRST
+        if (_prefs.path_first > 0) {
+          // a second line, so the first reads as before
+          size_t len = strlen(reply);
+          snprintf(reply + len, FILTER_REPLY_SIZE - len, "\n  First %u hop%s: relayed %lu with a match further on",
+                   (unsigned)_prefs.path_first, _prefs.path_first == 1 ? "" : "s", (unsigned long)_cnt.path_later);
+        }
+#endif
       } else if (strcmp(parts[2], "air") == 0) {
         FilterStat::formatStatsAir(reply, FILTER_REPLY_SIZE, _cnt);
       } else if (strcmp(parts[2], "sender") == 0) {
@@ -1121,7 +1148,20 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
     } else if (strcmp(parts[1], "path") == 0) {
       char hex[2 * FILTER_PATH_MAX_LEN + 1];
       if (strcmp(parts[2], "list") == 0) {
-        FilterStat::formatPathList(reply, FILTER_REPLY_SIZE, _prefs.path_block, nullptr);
+        FilterStat::formatPathList(reply, FILTER_REPLY_SIZE, _paths, nullptr, FILTER_PATH_REPEATER);
+#ifndef DMC_NO_FILTER_PATH_FIRST
+      } else if (strcmp(parts[2], "first") == 0) {
+        long first = n < 4 ? _prefs.path_first : strcmp(parts[3], "off") == 0 ? 0 : cliNumber(parts[3]);
+        if (first < 0 || first > FILTER_PATH_FIRST_MAX) {
+          strcpy(reply, "> Filter: error path first is 1-3 or off");
+        } else {
+          if (n >= 4) {
+            _prefs.path_first = (uint8_t)first;
+            save(fs);
+          }
+          formatPathFirst(reply);
+        }
+#endif
       } else if (n >= 4 && strcmp(parts[2], "add") == 0) {
         if (addPath(parts[3], hex)) {
           sprintf(reply, "> Filter: path %s added", hex);
@@ -1514,13 +1554,24 @@ bool Filter::removeChannel(const char* name) {
 
 // `formatted` receives the canonical upper-case prefix, or "" when `hex` did
 // not parse, so the caller can tell a bad prefix from a full or missing slot.
+void Filter::formatPathFirst(char* reply) const {
+  if (_prefs.path_first == 0) {
+    strcpy(reply, "> Filter: path match any hop");
+  } else {
+    sprintf(reply, "> Filter: path match first %u hop%s", (unsigned)_prefs.path_first, _prefs.path_first == 1 ? "" : "s");
+  }
+}
+
 bool Filter::addPath(const char* hex, char* formatted) {
-  return FilterPath::add(_prefs.path_block, FILTER_PATH_COUNT, hex, formatted);
+  if (!FilterPath::add(_paths, FILTER_PATH_REPEATER, hex, formatted)) return false;
+  storePaths();
+  return true;
 }
 
 bool Filter::removePath(const char* hex, char* formatted) {
-  if (!FilterPath::remove(_prefs.path_block, FILTER_PATH_COUNT, hex, formatted)) return false;
-  FilterStat::forgetEmptyPaths(_cnt, _prefs.path_block);
+  if (!FilterPath::remove(_paths, FILTER_PATH_REPEATER, hex, formatted)) return false;
+  storePaths();
+  FilterStat::forgetEmptyPaths(_cnt, _paths, FILTER_PATH_REPEATER);
   return true;
 }
 
@@ -1864,6 +1915,12 @@ bool Filter::load(FILESYSTEM* fs) {
   if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, whitelist_limit_hour), sizeof(_prefs.whitelist_limit_hour))) {
     _prefs.whitelist_limit_hour = 0;
   }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, path_more), sizeof(_prefs.path_more))) {
+    memset(_prefs.path_more, 0, sizeof(_prefs.path_more));
+  }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, path_first), sizeof(_prefs.path_first))) {
+    _prefs.path_first = 0;
+  }
 
   _prefs.filter_enabled = constrain(_prefs.filter_enabled, 0, 1);
 
@@ -1883,6 +1940,11 @@ bool Filter::load(FILESYSTEM* fs) {
   for (int i = 0; i < FILTER_PATH_COUNT; i++) {
     if (_prefs.path_block[i].len > FILTER_PATH_MAX_LEN) memset(&_prefs.path_block[i], 0, sizeof(PathPrefix));
   }
+  for (int i = 0; i < FILTER_PATH_MORE; i++) {
+    if (_prefs.path_more[i].len > FILTER_PATH_MAX_LEN) memset(&_prefs.path_more[i], 0, sizeof(PathPrefix));
+  }
+  if (_prefs.path_first > FILTER_PATH_FIRST_MAX) _prefs.path_first = 0;
+  loadPaths();
   for (int i = 0; i < FILTER_RULE_COUNT; i++) {
     SenderRule& sr = _prefs.sender_rules[i];
     sr.name[FILTER_SENDER_LEN - 1] = '\0';
