@@ -10,8 +10,10 @@
 // isolate one upstream repeater that keeps injecting junk without needing the
 // key to any channel. Header-only and dependency-free so it runs on `native`.
 
-#define FILTER_PATH_COUNT   8   // configurable prefixes
+#define FILTER_PATH_COUNT   8   // configurable prefixes (the companion's list, and the first part of the repeater's)
+#define FILTER_PATH_SLOTS   16  // the longest list: the repeater's; per-slot stats are sized for it
 #define FILTER_PATH_MAX_LEN 4   // bytes per prefix (2-8 hex digits)
+#define FILTER_PATH_FIRST_MAX 3 // `filter path first <n>`: at most this many hops
 
 struct PathPrefix {
   uint8_t len;                        // 0 = empty slot
@@ -119,5 +121,29 @@ namespace FilterPath {
       }
     }
     return -1;
+  }
+
+  // How many path entries `filter path first <first>` looks at: the first
+  // `first` hops (the repeaters where the packet entered the mesh), or all of
+  // them with first == 0. Entry 0 is the first repeater that relayed it.
+  inline uint8_t entriesChecked(uint8_t hash_count, uint8_t first) {
+    return (first == 0 || first > hash_count) ? hash_count : first;
+  }
+
+  // findMatch() over the first `first` entries only (all with first == 0). The
+  // matching itself is unchanged, the 1-byte rule included.
+  inline int findMatchFirst(const uint8_t* path, uint8_t hash_size, uint8_t hash_count, uint8_t first,
+                            const PathPrefix* list, int count) {
+    return findMatch(path, hash_size, entriesChecked(hash_count, first), list, count);
+  }
+
+  // True when a prefix matches only beyond the first `first` entries: a packet
+  // `filter path first` relays that the whole-path rule would have dropped.
+  inline bool matchesLater(const uint8_t* path, uint8_t hash_size, uint8_t hash_count, uint8_t first,
+                           const PathPrefix* list, int count) {
+    if (path == nullptr) return false;
+    uint8_t checked = entriesChecked(hash_count, first);
+    if (checked >= hash_count) return false;
+    return findMatch(path + (size_t)checked * hash_size, hash_size, hash_count - checked, list, count) >= 0;
   }
 }

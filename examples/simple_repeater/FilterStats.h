@@ -59,7 +59,7 @@ struct Counters {
 
   uint32_t advert = 0;                                   // adverts dropped by the per-origin window
   uint32_t path = 0;                                     // drops by the path-prefix block list
-  uint32_t path_slot[FILTER_PATH_COUNT] = {};            // drops per blocked prefix
+  uint32_t path_slot[FILTER_PATH_SLOTS] = {};            // drops per blocked prefix
   uint32_t air_ms = 0;                                   // estimated TX airtime not spent relaying drops
 
   uint32_t sender = 0;                                   // drops by sender rules
@@ -78,6 +78,7 @@ struct Counters {
   uint32_t loop = 0;                                     // floods dropped by `filter loop`
   uint32_t loop_type[PAYLOAD_TYPE_COUNT] = {};           // payload type of looped floods
   uint32_t whitelist = 0;                                // group texts on a channel not on the whitelist
+  uint32_t path_later = 0;                               // relayed by `filter path first`: a blocked prefix only further on
 
   void reset() { *this = Counters(); }
 };
@@ -131,7 +132,7 @@ namespace FilterStat {
 
   inline void recordPath(Counters& c, int slot) {
     bump(c.path);
-    if (slot >= 0 && slot < FILTER_PATH_COUNT) bump(c.path_slot[slot]);
+    if (slot >= 0 && slot < FILTER_PATH_SLOTS) bump(c.path_slot[slot]);
   }
 
   inline void recordSender(Counters& c, int slot) {
@@ -173,8 +174,8 @@ namespace FilterStat {
   // Per-slot counters belong to whatever sits in the slot. After a remove, the
   // counters of every empty slot are zeroed so the next entry added there does
   // not show the drops of the one it replaced. Totals are kept.
-  inline void forgetEmptyPaths(Counters& c, const PathPrefix* list) {
-    for (int i = 0; i < FILTER_PATH_COUNT; i++) {
+  inline void forgetEmptyPaths(Counters& c, const PathPrefix* list, int count = FILTER_PATH_COUNT) {
+    for (int i = 0; i < count && i < FILTER_PATH_SLOTS; i++) {
       if (list[i].len == 0) c.path_slot[i] = 0;
     }
   }
@@ -524,12 +525,13 @@ namespace FilterStat {
   }
 
   // `filter path list` (counts == nullptr) and `filter stats path` (with drops).
-  inline void formatPathList(char* out, size_t cap, const PathPrefix* list, const Counters* counts) {
+  inline void formatPathList(char* out, size_t cap, const PathPrefix* list, const Counters* counts,
+                             int count = FILTER_PATH_COUNT) {
     Buf b(out, cap);
     char hex[2 * FILTER_PATH_MAX_LEN + 1];
     int listed = 0;
 
-    for (int i = 0; i < FILTER_PATH_COUNT; i++) {
+    for (int i = 0; i < count && i < FILTER_PATH_SLOTS; i++) {
       if (list[i].len == 0) continue;
       FilterPath::format(hex, sizeof(hex), list[i]);
       if (counts != nullptr) {

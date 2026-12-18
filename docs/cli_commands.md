@@ -278,6 +278,8 @@ Find more information in [packet_filter_reference.md](packet_filter_reference.md
 
 Configuration and statistics are kept apart: `filter <setting>` shows and changes a setting, `filter stats <topic>` reports what that setting dropped.
 
+**STM32 repeaters** (wio-e5, wio-e5-mini, RAK3x72, Tiny Relay, Nucleo WL55JC) leave out `filter flow`, `filter whitelist`, `filter advert time`, `filter hops unscoped`, `filter multipart`, `filter watch`, `filter allow`, `filter path first` and `filter key` for lack of flash; those reply `> Filter: <name> not supported on this board`. See [STM32 repeaters](packet_filter_reference.md#stm32-repeaters-256-kb-flash).
+
 ---
 
 ### Enabling and resetting
@@ -414,9 +416,15 @@ filter stats hops
 - `filter whitelist add <#name | Public | hex byte>`
 - `filter whitelist add hash <#name | Public>`
 - `filter whitelist remove <name>`
+- `filter whitelist limit` — show the daily limit for unlisted channels
+- `filter whitelist limit <1-9999>` / `filter whitelist limit off`
+- `filter whitelist limit hour <0-23>`
+- `filter whitelist limit list` / `filter whitelist limit reset`
 
 **Parameters:**
 - `name`: A channel name starting with `#`, `Public`, or a private channel's hash byte as two hex digits (for example `5A` or `0x5a`).
+- `limit`: Group packets an unlisted channel may send per day (default `off`: none).
+- `hour`: UTC hour of the daily check (default `0`).
 
 **Example:**
 ```text
@@ -427,6 +435,8 @@ filter whitelist on
 ```
 
 **Note:** When on and not empty, only group texts and group data on a listed channel are relayed; an empty list has no effect. Matching is the same as `filter channel`: a plain `add` also checks the MAC under the channel's key, `add hash` and a hex byte match the hash byte alone. Public and watched channels (`filter watch`) are relayed only when listed. The block list is checked first, dry-run is honoured, and all other packet types (direct messages, adverts, ACKs, paths, requests, trace) are never affected. Not to be confused with `filter allow`, which lets a sender past the sender/text rules. Up to 16 channels. Drops are reported by `filter stats whitelist`.
+
+**Daily limit:** With `filter whitelist limit <n>`, an unlisted channel may still send `n` group packets a day before it is blocked. Channels are counted by hash byte, so channels sharing a hash byte share one budget. A channel that went over stays blocked until the daily check and then one more day; one that keeps going over stays blocked. The check runs at `hour` UTC but never less than 20 hours of uptime after the previous one (no early release when the clock is corrected), at the latest after 26 hours, and every 24 hours of uptime while the clock is unset. Counts and blocks live in RAM and start afresh at a reboot; the limit and hour are saved. `list` shows the blocked (`over`, `held`) and counted hash bytes, `reset` releases them all. Dry-run is honoured; `filter stats whitelist` adds a line with the limit's counts.
 
 ---
 
@@ -486,16 +496,21 @@ filter whitelist on
 - `filter flow direct on|off`
 - `filter flow acl <multiplier>`
 - `filter flow clear` — forget every tracked flow
+- `filter flow sweep <targets> <minutes>|off`
+- `filter flow dead <requests> <minutes>|off`
 - `filter stats flow` — tracked flows, machine-made flows, evictions and drops per class
+- `filter stats sweep` / `filter stats dead`
 
 **Parameters:**
 - `burst`: `0`–`255` packets a flow may send back to back; `0` turns the class off.
 - `secs`: `1`–`3600`, seconds for an empty bucket to refill completely.
 - `multiplier`: `1`–`16` (default `4`), bucket and refill multiplier for flows to or from saved, non-guest access-list contacts.
+- `targets`: `1`–`8`, different nodes one login key may log in to per window; `minutes`: `1`–`1440`, the window.
+- `requests`: `1`–`50`, unanswered requests before a flow is held; `minutes`: `1`–`1440`, one request per this period passes while held.
 
-**Default:** off; `req 3/60s`, `conv 6/20s`, `group 10/12s`, `anon 4/150s`; direct off.
+**Default:** off; `req 3/60s`, `conv 6/20s`, `group 10/12s`, `anon 4/150s`; direct off; sweep off; dead off.
 
-**Note:** Each conversation gets its own token bucket, checked before the shared per-type rate limit: `req` = REQ/RESPONSE and `conv` = TXT_MSG/PATH keyed on destination + source hash, `group` = group text keyed on channel hash + first relay hop, `anon` = logins keyed on destination + sender key prefix. With `direct on` direct-routed packets are limited too (the rest of the filter still ignores them). Flows with machine-like timing refill at half the rate. Up to 32 flows are tracked in RAM (512 bytes). Follows `filter on/off` and `filter dryrun`. See [packet_filter_reference.md](packet_filter_reference.md#per-flow-limits).
+**Note:** Each conversation gets its own token bucket, checked before the shared per-type rate limit: `req` = REQ/RESPONSE and `conv` = TXT_MSG/PATH keyed on destination + source hash, `group` = group text keyed on channel hash + first relay hop, `anon` = logins keyed on destination + sender key prefix. With `direct on` direct-routed packets are limited too (the rest of the filter still ignores them). Flows with machine-like timing refill at half the rate. Up to 32 flows are tracked in RAM (512 bytes). `sweep` caps how many different nodes one login key reaches through this repeater (repeats to a used node pass; access-list keys exempt). `dead` holds a flooded REQ/login flow A→B whose last `requests` relayed requests saw no reply from B to A; any RESPONSE, PATH or TXT_MSG from B to A clears it, and a flow quiet for 24 h starts over. Both work with `flow` on or off and keep their own tables (320 + 384 bytes). Follows `filter on/off` and `filter dryrun`. See [packet_filter_reference.md](packet_filter_reference.md#per-flow-limits).
 
 ---
 
@@ -527,11 +542,31 @@ filter whitelist on
 - `filter path list`
 - `filter path add <hex>`
 - `filter path remove <hex>`
+- `filter path first` — show which hops are matched
+- `filter path first <1-3>` / `filter path first off`
 
 **Parameters:**
-- `hex`: Repeater ID prefix, 2–8 hex digits (whole bytes). Up to 8 prefixes.
+- `hex`: Repeater ID prefix, 2–8 hex digits (whole bytes). Up to 16 prefixes.
+- `first`: Match only the first 1–3 hops of the path (where the packet entered the mesh), or `off` (default) for any hop.
 
-**Note:** Drops flood packets whose path contains a repeater ID starting with the prefix. See [packet_filter_reference.md](packet_filter_reference.md#blocked-path-prefixes) for how a prefix is matched against the packet's path hash size. Drops per prefix are reported by `filter stats path`.
+**Note:** Drops flood packets whose path contains a repeater ID starting with the prefix; with `first <n>`, only when one of the first `n` path entries does, so traffic that merely passes through a blocked repeater later on is still relayed. See [packet_filter_reference.md](packet_filter_reference.md#blocked-path-prefixes) for how a prefix is matched against the packet's path hash size (unchanged by `first`, including the 1-byte rule). The sender writes the start of a path and can forge it, so `first` reduces a nuisance rather than guaranteeing where traffic came from. Drops per prefix are reported by `filter stats path`, which adds a line with how many packets `first` let through.
+
+---
+
+### Full-key rules (ADVERT, ANON_REQ)
+**Usage:**
+- `filter key list [from]`
+- `filter key add <hex> [secs]`
+- `filter key remove <hex>`
+- `filter key clear`
+- `filter stats key [from]` — drops per rule
+
+**Parameters:**
+- `hex`: Public key prefix, 8–16 hex digits (4–8 bytes). Up to 16 rules.
+- `secs`: `0`–`65535`. `0` (the default) blocks; otherwise one matching packet is relayed per `secs` seconds.
+- `from`: the rule to start the list at; a reply that cannot hold every rule ends with `more: <n>`.
+
+**Note:** Matches the full public key carried by adverts (the origin) and logins (the ANON_REQ sender). The longest matching prefix decides. Checked before every other filter rule, for flood and direct packets, and also for access-list contacts. Follows `filter on/off` and `filter dryrun`. See [packet_filter_reference.md](packet_filter_reference.md#full-key-rules).
 
 ---
 
