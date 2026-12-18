@@ -10,21 +10,59 @@
 // group's settings and their `filter stats` topics. A new rule adds its name
 // to one group, so only that group's line grows; when a group's static_assert
 // fails, split the group and add the new name to FILTER_HELP's group list.
+//
+// A rule a small-flash build leaves out (FilterFeatures.h) is not listed: its
+// name comes from one of the FH_ pieces below, which are empty then.
+#ifndef DMC_NO_FILTER_FLOW
+  #define FH_FLOW "|flow"
+#else
+  #define FH_FLOW ""
+#endif
+#ifndef DMC_NO_FILTER_MULTIPART
+  #define FH_MULTIPART "|multipart"
+#else
+  #define FH_MULTIPART ""
+#endif
+#ifndef DMC_NO_FILTER_UNSCOPED
+  #define FH_UNSCOPED "|unscoped"
+#else
+  #define FH_UNSCOPED ""
+#endif
+#ifndef DMC_NO_FILTER_WHITELIST
+  #define FH_WHITELIST "|whitelist"
+#else
+  #define FH_WHITELIST ""
+#endif
+#ifndef DMC_NO_FILTER_AGE
+  #define FH_AGE "|age"
+#else
+  #define FH_AGE ""
+#endif
+#ifndef DMC_NO_FILTER_WATCH
+  #define FH_WATCH "|watch"
+#else
+  #define FH_WATCH ""
+#endif
+#ifndef DMC_NO_FILTER_ALLOW
+  #define FH_ALLOW "|allow"
+#else
+  #define FH_ALLOW ""
+#endif
 static const char FILTER_HELP[] =
     "> filter [help|on|off|reset|dryrun|types|count|stats]\n"
     "> filter help [limits|route|channels|content]";
 static const char FILTER_HELP_LIMITS[] =
-    "> filter [hops|rate|snr|age|advert|multipart|flow]\n"
-    "> filter stats [hops|rate|snr|age|advert|unscoped|multipart|flow]";
+    "> filter [hops|rate|snr" FH_AGE "|advert" FH_MULTIPART FH_FLOW "]\n"
+    "> filter stats [hops|rate|snr" FH_AGE "|advert" FH_UNSCOPED FH_MULTIPART FH_FLOW "]";
 static const char FILTER_HELP_ROUTE[] =
     "> filter [path|loop|hash]\n"
     "> filter stats [path|loop|hash]";
 static const char FILTER_HELP_CHANNELS[] =
-    "> filter [channel|whitelist|watch]\n"
-    "> filter stats [channel|whitelist]";
+    "> filter [channel" FH_WHITELIST FH_WATCH "]\n"
+    "> filter stats [channel" FH_WHITELIST "]";
 static const char FILTER_HELP_CONTENT[] =
-    "> filter [sender|text|allow|malformed]\n"
-    "> filter stats [sender|text|allow|malformed]";
+    "> filter [sender|text" FH_ALLOW "|malformed]\n"
+    "> filter stats [sender|text" FH_ALLOW "|malformed]";
 // `filter stats` alone, or an unknown topic: the topics that belong to no
 // group, and where to find the rest. Fixed size; it does not grow per rule.
 static const char FILTER_STATS_HELP[] =
@@ -35,6 +73,14 @@ struct FilterHelpGroup {
   const char* name;
   const char* text;
 };
+// Contract with the Toolbox, which reads `filter help <group>` to find out which
+// filter features a radio has. Do not rename the groups (limits, route,
+// channels, content) or the command and stats topic names in them, and keep
+// the two-line format: `> filter [...]`, then `> filter stats [...]`. Every
+// stats topic appears in exactly one group. Splitting a group only adds a new
+// group name; the existing names keep answering. test_filter_help pins this.
+// A rule a board does not build (FilterFeatures.h) is the one name a group
+// leaves out; its command then replies FILTER_ABSENT_REPLY.
 static const FilterHelpGroup FILTER_HELP_GROUPS[] = {
   { "limits", FILTER_HELP_LIMITS },
   { "route", FILTER_HELP_ROUTE },
@@ -67,6 +113,77 @@ static const char FILTER_FLOW_HELP[] =
     "> filter flow [ on | off | clear | direct on|off | acl <1-16> | req|conv|group|anon <burst 0-255> <secs 1-3600> ]";
 static const char FILTER_WATCH_NAME_ERR[] =
     "> Filter: error watch is #name, or <name> <hex key>";
+
+// Commands ("name" or "name sub") and stats topics this build left out
+// (FilterFeatures.h). They answer FILTER_ABSENT_REPLY instead of a command error.
+static const char* const FILTER_ABSENT_COMMANDS[] = {
+#ifdef DMC_NO_FILTER_FLOW
+  "flow",
+#endif
+#ifdef DMC_NO_FILTER_WHITELIST
+  "whitelist",
+#endif
+#ifdef DMC_NO_FILTER_MULTIPART
+  "multipart",
+#endif
+#ifdef DMC_NO_FILTER_UNSCOPED
+  "hops unscoped",
+#endif
+#ifdef DMC_NO_FILTER_ADVERT_TIME
+  "advert time",
+#endif
+#ifdef DMC_NO_FILTER_AGE
+  "age",
+#endif
+#ifdef DMC_NO_FILTER_WATCH
+  "watch",
+#endif
+#ifdef DMC_NO_FILTER_ALLOW
+  "allow",
+#endif
+  nullptr
+};
+static const char* const FILTER_ABSENT_TOPICS[] = {
+#ifdef DMC_NO_FILTER_FLOW
+  "flow",
+#endif
+#ifdef DMC_NO_FILTER_WHITELIST
+  "whitelist",
+#endif
+#ifdef DMC_NO_FILTER_MULTIPART
+  "multipart",
+#endif
+#ifdef DMC_NO_FILTER_UNSCOPED
+  "unscoped",
+#endif
+#ifdef DMC_NO_FILTER_AGE
+  "age",
+#endif
+#ifdef DMC_NO_FILTER_ALLOW
+  "allow",
+#endif
+  nullptr
+};
+
+static const bool FILTER_ANY_ABSENT = sizeof(FILTER_ABSENT_COMMANDS) > sizeof(FILTER_ABSENT_COMMANDS[0]);
+
+// True (and the reply written) when the command or stats topic is one this
+// build left out.
+static bool filterAbsent(const char** parts, int n, char* reply) {
+  if (n < 2) return false;
+  bool stats = strcmp(parts[1], "stats") == 0;
+  if (stats && n < 3) return false;
+  for (const char* const* a = stats ? FILTER_ABSENT_TOPICS : FILTER_ABSENT_COMMANDS; *a != nullptr; a++) {
+    const char* word = stats ? parts[2] : parts[1];
+    const char* sub = strchr(*a, ' ');
+    size_t len = sub != nullptr ? (size_t)(sub - *a) : strlen(*a);
+    if (strncmp(word, *a, len) != 0 || word[len] != '\0') continue;
+    if (sub != nullptr && (n < 3 || strcmp(parts[2], sub + 1) != 0)) continue;
+    snprintf(reply, FILTER_REPLY_SIZE, FILTER_ABSENT_REPLY, *a);
+    return true;
+  }
+  return false;
+}
 
 // A number argument; anything that is not one reads as `bad`, which every
 // caller's range check refuses.
@@ -109,21 +226,25 @@ bool Filter::drop(const mesh::Packet* packet) {
 bool Filter::allowPacketForward(const mesh::Packet* packet) {
   if (!_prefs.filter_enabled) return true;
 
+#ifndef DMC_NO_FILTER_WHITELIST
   // the whitelist limit's daily check, on every packet so it never waits long
   if (_prefs.whitelist_limit > 0) {
     _budget.tick(millis(), _rtc->getCurrentTime(), _prefs.whitelist_limit_hour, _prefs.whitelist_limit);
   }
+#endif
 
   // Per-flow limiter, first: ahead of the access-list free pass below (ACL
   // flows get a wider bucket here, not a bypass) and ahead of the shared
   // per-type limit (a noisy flow runs dry before it eats everyone's budget).
   // Direct-routed packets only when `filter flow direct on`.
   bool direct = packet->isRouteDirect();
+#ifndef DMC_NO_FILTER_FLOW
   if (_prefs.flow.enabled && (!direct || _prefs.flow.direct) && !flowAllow(packet)) {
     uint8_t src;
     if (srcHash(packet, &src)) FilterStat::recordSrc(_cnt, src);
     return drop(packet);
   }
+#endif
 
   // do not filter direct
   if (direct) return true;
@@ -174,12 +295,15 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
       if (have_src) FilterStat::recordSrc(_cnt, src);
       return drop(packet);
     }
+#ifndef DMC_NO_FILTER_UNSCOPED
     // un-scoped floods of this type: a second, usually lower, hop limit
     if (FilterChecks::overUnscopedHops(packet, _prefs.unscoped_hops[type])) {
       FilterChecks::recordUnscoped(_chk, type);
       if (have_src) FilterStat::recordSrc(_cnt, src);
       return drop(packet);
     }
+#endif
+#ifndef DMC_NO_FILTER_MULTIPART
     // a MULTIPART packet also meets the hop limits of the type it carries
     int inner = _prefs.multipart_check ? FilterChecks::multipartInner(packet) : -1;
     if (inner >= 0 && FilterChecks::hopCheck(packet, (uint8_t)inner, _prefs.payload_prefs, _prefs.unscoped_hops) !=
@@ -187,6 +311,8 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
       FilterChecks::recordMultipart(_chk, (uint8_t)inner);
       return drop(packet);
     }
+#endif
+#ifndef DMC_NO_FILTER_ADVERT_TIME
     // advert timestamp: a replay of an older advert, or one stamped too far
     // ahead; ahead of the advert window so a replay never starts or uses one
     bool advert_time = _prefs.advert_time && type == PAYLOAD_TYPE_ADVERT && packet->payload_len >= ADVTIME_KEY_LEN + 4;
@@ -200,6 +326,7 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
         return drop(packet);
       }
     }
+#endif
     // per-origin advert window, ahead of the per-type limiter so a repeat
     // advert never eats the budget of a legitimate one
     bool advert_window = type == PAYLOAD_TYPE_ADVERT && packet->payload_len >= ADVERT_KEY_LEN;
@@ -219,7 +346,9 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
     // only an advert that is really relayed starts its origin's window; one
     // the rate limit dropped must not be held back for hours on top of that
     if (advert_window) _advert.record(packet->payload);
+#ifndef DMC_NO_FILTER_ADVERT_TIME
     if (advert_time) _advtime.record(packet->payload, advert_ts, _rtc->getCurrentTime(), _prefs.advert_skew_mins);
+#endif
   }
 
   // group data: the channel lists only. It is not text, so the content checks
@@ -246,7 +375,12 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
     // the age limit and sender/text rules (Public plus the watch list).
     bool want_malformed = _prefs.filter_malformed && channel_hash == PUBLIC_CHANNEL_HASH;
     bool want_rules = hasContentRules();
-    bool want_content = want_rules || _prefs.age_mins > 0;
+#ifndef DMC_NO_FILTER_AGE
+    bool want_age = _prefs.age_mins > 0;
+#else
+    const bool want_age = false;
+#endif
+    bool want_content = want_rules || want_age;
     if (want_malformed || want_content) {
       uint8_t data[MAX_PACKET_PAYLOAD + 1];
       // The hash byte is shared by about one channel in 256, so every key that
@@ -259,7 +393,9 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
                                           packet->payload_len - PATH_HASH_SIZE);
         is_public = len > 0;
       }
+#ifndef DMC_NO_FILTER_WATCH
       if (len <= 0 && want_content) len = decryptWatched(packet, channel_hash, data);
+#endif
       bool readable = want_content && len > 0;
 
       // malformed: Public only, so not a private channel sharing Public's hash byte
@@ -272,7 +408,7 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
       }
 
       // message age; only a readable message has a timestamp to read
-      if (readable && _prefs.age_mins > 0 && len >= 4) {
+      if (readable && want_age && len >= 4) {
         uint32_t ts;
         memcpy(&ts, &data[0], 4);
         if (MessageAge::outsideLimit(ts, _rtc->getCurrentTime(), _prefs.age_mins)) {
@@ -286,10 +422,12 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
         FilterRules::GroupText gt;
         int allow_slot = -1;
         bool parsed = FilterRules::parseGroupText(data, len, &gt);
+#ifndef DMC_NO_FILTER_ALLOW
         if (parsed) {
           allow_slot = FilterRules::findAllow(_prefs.allow_rules, FILTER_ALLOW_COUNT, channel_hash, gt.sender, gt.sender_len);
           if (allow_slot >= 0) FilterStat::recordAllow(_cnt, allow_slot);
         }
+#endif
         if (parsed && allow_slot < 0) {
           uint32_t now = millis();
           uint8_t roll = nextRandom() % 100;
@@ -339,7 +477,9 @@ bool Filter::channelListsDrop(const mesh::Packet* packet, uint8_t channel_hash) 
   // With a limit, an unlisted channel's hash byte may still send its daily
   // budget; over it, the drop counts as a whitelist drop like any other.
   if (whitelistActive() && !onWhitelist(packet, channel_hash)) {
+#ifndef DMC_NO_FILTER_WHITELIST
     if (_prefs.whitelist_limit > 0 && _budget.allow(channel_hash, _prefs.whitelist_limit)) return false;
+#endif
     FilterStat::recordWhitelist(_cnt);
     return true;
   }
@@ -354,6 +494,7 @@ bool Filter::channelKeyMatch(const mesh::Packet* packet, const uint8_t* secret) 
                                      packet->payload_len - PATH_HASH_SIZE) > 0;
 }
 
+#ifndef DMC_NO_FILTER_FLOW
 bool Filter::flowAllow(const mesh::Packet* packet) {
   // the first relay hop of a flood; a direct packet's path is the route ahead
   const uint8_t* hop = nullptr;
@@ -471,6 +612,7 @@ void Filter::handleFlowCommand(FILESYSTEM* fs, const char** parts, int n, char* 
     }
   }
 }
+#endif  // DMC_NO_FILTER_FLOW
 
 bool Filter::overRateLimit(uint8_t type) {
   return !_limiters[type].allow(_rtc->getCurrentTime(), nextRandom());
@@ -525,6 +667,8 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
   const char* parts[6];
   int n = mesh::Utils::parseTextParts(command, parts, 6, ' ');
 
+  if (FILTER_ANY_ABSENT && filterAbsent(parts, n, reply)) return;
+
   if (n <= 1) {
     FilterStat::formatSummary(reply, FILTER_REPLY_SIZE, _cnt, _prefs.filter_enabled, _prefs.dryrun);
   }
@@ -567,25 +711,37 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
     } else if (strcmp(parts[1], "advert") == 0) {
       sprintf(reply, "> Filter: advert origin window %uh (cache %d/%d)", (unsigned)_prefs.advert_hours,
               _advert.getCount(), _advert.getCapacity());
+#ifndef DMC_NO_FILTER_MULTIPART
     } else if (strcmp(parts[1], "multipart") == 0) {
       sprintf(reply, "> Filter: multipart check %s", _prefs.multipart_check ? "on" : "off");
+#endif
     } else if (strcmp(parts[1], "path") == 0) {
       strcpy(reply, FILTER_PATH_HELP);
     } else if (strcmp(parts[1], "sender") == 0 || strcmp(parts[1], "text") == 0) {
       strcpy(reply, FILTER_RULE_HELP);
+#ifndef DMC_NO_FILTER_WATCH
     } else if (strcmp(parts[1], "watch") == 0) {
       strcpy(reply, FILTER_WATCH_HELP);
+#endif
+#ifndef DMC_NO_FILTER_ALLOW
     } else if (strcmp(parts[1], "allow") == 0) {
       strcpy(reply, FILTER_ALLOW_HELP);
+#endif
+#ifndef DMC_NO_FILTER_WHITELIST
     } else if (strcmp(parts[1], "whitelist") == 0) {
       strcpy(reply, FILTER_WHITELIST_HELP);
+#endif
     } else if (strcmp(parts[1], "snr") == 0) {
       FilterStat::formatStatsSnr(reply, FILTER_REPLY_SIZE, _cnt, _prefs.snr_min);
+#ifndef DMC_NO_FILTER_FLOW
     } else if (strcmp(parts[1], "flow") == 0) {
       formatFlow(reply);
+#endif
+#ifndef DMC_NO_FILTER_AGE
     } else if (strcmp(parts[1], "age") == 0) {
       FilterStat::formatStatsAge(reply, FILTER_REPLY_SIZE, _cnt, _prefs.age_mins,
                                  MessageAge::clockSet(_rtc->getCurrentTime()));
+#endif
     } else {
       strcpy(reply, "> Filter: command error");
     }
@@ -620,11 +776,13 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
       } else if (strcmp(parts[2], "advert") == 0) {
         FilterStat::formatStatsAdvert(reply, FILTER_REPLY_SIZE, _cnt, _prefs.advert_hours,
                                       _advert.getCount(), _advert.getCapacity());
+#ifndef DMC_NO_FILTER_ADVERT_TIME
         // the timestamp check on its own line; the line above stays as it was for parsers
         size_t used = strlen(reply);
         snprintf(reply + used, FILTER_REPLY_SIZE - used, "\n> Advert time: %s, skew %um, replay %lu, future %lu",
                  _prefs.advert_time ? "on" : "off", (unsigned)_prefs.advert_skew_mins,
                  (unsigned long)_chk.adv_replay, (unsigned long)_chk.adv_future);
+#endif
       } else if (strcmp(parts[2], "path") == 0) {
         FilterStat::formatPathList(reply, FILTER_REPLY_SIZE, _prefs.path_block, &_cnt);
       } else if (strcmp(parts[2], "air") == 0) {
@@ -633,15 +791,20 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         FilterStat::formatRuleList(reply, FILTER_REPLY_SIZE, _prefs.sender_rules, FILTER_RULE_COUNT, _cnt.sender_slot, _cnt.sender_pass);
       } else if (strcmp(parts[2], "text") == 0) {
         FilterStat::formatRuleList(reply, FILTER_REPLY_SIZE, _prefs.text_rules, FILTER_RULE_COUNT, _cnt.text_slot, _cnt.text_pass);
+#ifndef DMC_NO_FILTER_AGE
       } else if (strcmp(parts[2], "age") == 0) {
         FilterStat::formatStatsAge(reply, FILTER_REPLY_SIZE, _cnt, _prefs.age_mins,
                                    MessageAge::clockSet(_rtc->getCurrentTime()));
+#endif
+#ifndef DMC_NO_FILTER_ALLOW
       } else if (strcmp(parts[2], "allow") == 0) {
         listAllow(reply, FILTER_REPLY_SIZE, true);
+#endif
       } else if (strcmp(parts[2], "snr") == 0) {
         FilterStat::formatStatsSnr(reply, FILTER_REPLY_SIZE, _cnt, _prefs.snr_min);
       } else if (strcmp(parts[2], "loop") == 0) {
         FilterStat::formatStatsLoop(reply, FILTER_REPLY_SIZE, _cnt, _prefs.loop_check);
+#ifndef DMC_NO_FILTER_WHITELIST
       } else if (strcmp(parts[2], "whitelist") == 0) {
         FilterStat::formatStatsWhitelist(reply, FILTER_REPLY_SIZE, _cnt, _prefs.whitelist_enabled, whitelistCount());
         if (_prefs.whitelist_enabled && _prefs.whitelist_limit > 0) {
@@ -652,23 +815,33 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
                    (unsigned)_prefs.whitelist_limit, (unsigned long)st.passed, (unsigned long)st.over,
                    _budget.blockedCount(_prefs.whitelist_limit));
         }
+#endif
+#ifndef DMC_NO_FILTER_UNSCOPED
       } else if (strcmp(parts[2], "unscoped") == 0) {
         FilterChecks::formatStatsUnscoped(reply, FILTER_REPLY_SIZE, _chk, _prefs.unscoped_hops);
+#endif
+#ifndef DMC_NO_FILTER_MULTIPART
       } else if (strcmp(parts[2], "multipart") == 0) {
         FilterChecks::formatStatsMultipart(reply, FILTER_REPLY_SIZE, _chk, _prefs.multipart_check);
+#endif
+#ifndef DMC_NO_FILTER_FLOW
       } else if (strcmp(parts[2], "flow") == 0) {
         formatFlowStats(reply);
+#endif
       } else {
         strcpy(reply, FILTER_STATS_HELP);
       }
 
+#ifndef DMC_NO_FILTER_FLOW
     // per-flow limiter
     } else if (strcmp(parts[1], "flow") == 0) {
       handleFlowCommand(fs, parts, n, reply);
+#endif
 
     // hops
     } else if (strcmp(parts[1], "hops") == 0) {
 
+#ifndef DMC_NO_FILTER_UNSCOPED
       if (strcmp(parts[2], "unscoped") == 0) {
         if (n == 3) {
           FilterChecks::formatUnscopedList(reply, FILTER_REPLY_SIZE, _prefs.unscoped_hops);
@@ -687,7 +860,9 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         } else {
           strcpy(reply, FILTER_HOPS_UNSCOPED_ERR);
         }
-      } else if (n == 4) {
+      } else
+#endif
+      if (n == 4) {
         long type = cliNumber(parts[2]);
         long count = cliNumber(parts[3]);
 
@@ -769,6 +944,7 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         strcpy(reply, "> Filter: syntax error 'filter channel [list | add [hash] | remove] <#name | Public>'");
       }
 
+#ifndef DMC_NO_FILTER_WHITELIST
     // whitelist
     } else if (strcmp(parts[1], "whitelist") == 0) {
       if (strcmp(parts[2], "on") == 0) {
@@ -815,6 +991,7 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
       } else {
         strcpy(reply, FILTER_WHITELIST_HELP);
       }
+#endif
 
     // hash
     } else if (strcmp(parts[1], "hash") == 0) {
@@ -865,6 +1042,7 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         strcpy(reply, "> Filter: syntax error 'filter loop <on | off>'");
       }
 
+#ifndef DMC_NO_FILTER_MULTIPART
     // multipart
     } else if (strcmp(parts[1], "multipart") == 0) {
       if (strcmp(parts[2], "on") == 0 || strcmp(parts[2], "off") == 0) {
@@ -874,13 +1052,17 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
       } else {
         strcpy(reply, "> Filter: syntax error 'filter multipart <on | off>'");
       }
+#endif
 
     // advert
     } else if (strcmp(parts[1], "advert") == 0) {
       if (strcmp(parts[2], "clear") == 0) {
         _advert.clear();
+#ifndef DMC_NO_FILTER_ADVERT_TIME
         _advtime.clear();
+#endif
         strcpy(reply, "> Filter: advert cache cleared");
+#ifndef DMC_NO_FILTER_ADVERT_TIME
       } else if (strcmp(parts[2], "time") == 0) {
         uint16_t skew;
         if (n == 3) {
@@ -897,6 +1079,7 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         } else {
           strcpy(reply, "> Filter: error 'filter advert time <on | off | skew minutes 1-10080>'");
         }
+#endif
       } else {
         // "off" like `filter age` and `filter snr`; atol() happened to read it as 0
         long hours = strcmp(parts[2], "off") == 0 ? 0 : cliNumber(parts[2]);
@@ -921,6 +1104,7 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         strcpy(reply, "> Filter: OK");
       }
 
+#ifndef DMC_NO_FILTER_AGE
     // message age
     } else if (strcmp(parts[1], "age") == 0) {
       uint16_t mins;
@@ -931,6 +1115,7 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         save(fs);
         strcpy(reply, "> Filter: OK");
       }
+#endif
 
     // path
     } else if (strcmp(parts[1], "path") == 0) {
@@ -995,6 +1180,7 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
         strcpy(reply, FILTER_RULE_HELP);
       }
 
+#ifndef DMC_NO_FILTER_WATCH
     // watch list: channels decrypted for the sender/text rules
     } else if (strcmp(parts[1], "watch") == 0) {
       if (strcmp(parts[2], "list") == 0) {
@@ -1031,7 +1217,9 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
       } else {
         strcpy(reply, FILTER_WATCH_HELP);
       }
+#endif
 
+#ifndef DMC_NO_FILTER_ALLOW
     // allow exceptions: senders the sender/text rules let through
     } else if (strcmp(parts[1], "allow") == 0) {
       const char* chan = n >= 5 ? parts[4] : nullptr;
@@ -1058,6 +1246,7 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
       } else {
         strcpy(reply, FILTER_ALLOW_HELP);
       }
+#endif
     } else {
       strcpy(reply, "> Filter: command error");
     }
@@ -1488,6 +1677,7 @@ int Filter::whitelistCount(void) const {
   return n;
 }
 
+#ifndef DMC_NO_FILTER_WHITELIST
 // `filter whitelist limit [<n> | off | hour <h> | list | reset]`.
 void Filter::whitelistLimitCommand(FILESYSTEM* fs, const char* const* parts, int n, char* reply) {
   const char* arg = n >= 4 ? parts[3] : nullptr;
@@ -1551,6 +1741,7 @@ void Filter::formatWhitelistLimit(char* reply) {
            when, (unsigned long)(secs / 3600UL), (unsigned long)((secs / 60UL) % 60UL), _budget.blockedCount(limit),
            whitelistActive() ? "" : " (whitelist inactive)");
 }
+#endif  // DMC_NO_FILTER_WHITELIST
 
 // Same matching as the block list: the hash byte, then the MAC under the
 // entry's key unless it matches on the byte alone. The MAC is computed only on
@@ -1577,11 +1768,17 @@ bool Filter::load(FILESYSTEM* fs) {
   _rng_state ^= (_rtc->getCurrentTime() << 1) | 1u;
   // per-boot salt for the advert limiter's probes (it forgets every origin)
   _advert.setSalt(_rng_state ^ ((uint32_t)nextRandom() << 24) ^ ((uint32_t)nextRandom() << 8));
+#ifndef DMC_NO_FILTER_ADVERT_TIME
   _advtime.setSalt(_rng_state ^ ((uint32_t)nextRandom() << 16) ^ nextRandom());
+#endif
+#ifndef DMC_NO_FILTER_FLOW
   // and for the flow keys, so nobody can aim one flow's key at another's
   _flow.setSalt(_rng_state ^ ((uint32_t)nextRandom() << 16) ^ nextRandom());
+#endif
+#ifndef DMC_NO_FILTER_WHITELIST
   // whitelist limit: counts and blocks are not persisted, a boot starts afresh
   _budget.start(millis(), _rtc->getCurrentTime());
+#endif
 
   if (fs == nullptr || !fs->exists(FILTER_PREFS_FILE)) return true;
 
@@ -1700,6 +1897,7 @@ bool Filter::load(FILESYSTEM* fs) {
     if (ch.name[0] != '\0') getChannelHash(ch.name, &ch.channel);   // the MAC check needs the right key
     _prefs.channel_hash_only[i] = constrain(_prefs.channel_hash_only[i], 0, 1);
   }
+#ifndef DMC_NO_FILTER_WATCH
   for (int i = 0; i < FILTER_WATCH_COUNT; i++) {
     FilterChannel& ch = _prefs.watch_channels[i];
     ch.name[sizeof(ch.name) - 1] = '\0';
@@ -1716,12 +1914,14 @@ bool Filter::load(FILESYSTEM* fs) {
       getChannelHash(ch.name, &ch.channel);   // #name: never trust a stored key
     }
   }
+#endif
   for (int i = 0; i < FILTER_ALLOW_COUNT; i++) {
     AllowRule& r = _prefs.allow_rules[i];
     r.name[FILTER_SENDER_LEN - 1] = '\0';
     r.any = constrain(r.any, 0, 1);
   }
   if (_prefs.snr_min != FILTER_SNR_OFF) _prefs.snr_min = constrain(_prefs.snr_min, FILTER_SNR_MIN, FILTER_SNR_MAX);
+#ifndef DMC_NO_FILTER_WHITELIST
   _prefs.whitelist_enabled = constrain(_prefs.whitelist_enabled, 0, 1);
   for (int i = 0; i < FILTER_WHITELIST_COUNT; i++) {
     FilterChannel& ch = _prefs.whitelist_channels[i];
@@ -1734,6 +1934,7 @@ bool Filter::load(FILESYSTEM* fs) {
       mode = 0;
     }
   }
+#endif
   _prefs.multipart_check = constrain(_prefs.multipart_check, 0, 1);
   for (uint8_t i = 0; i < PAYLOAD_TYPE_COUNT; ++i) {
     if (_prefs.unscoped_hops[i] != FILTER_HOPS_OFF && _prefs.unscoped_hops[i] > FILTER_HOPS_MAX) {
@@ -1742,6 +1943,7 @@ bool Filter::load(FILESYSTEM* fs) {
   }
   _prefs.advert_time = constrain(_prefs.advert_time, 0, 1);
   if (_prefs.advert_skew_mins < 1 || _prefs.advert_skew_mins > ADVTIME_SKEW_MAX) _prefs.advert_skew_mins = ADVTIME_SKEW_DEFAULT;
+#ifndef DMC_NO_FILTER_FLOW
   _prefs.flow.enabled = constrain(_prefs.flow.enabled, 0, 1);
   _prefs.flow.direct = constrain(_prefs.flow.direct, 0, 1);
   _prefs.flow.acl_mult = constrain(_prefs.flow.acl_mult, 1, FLOW_ACL_MAX);
@@ -1749,8 +1951,11 @@ bool Filter::load(FILESYSTEM* fs) {
     _prefs.flow.rules[i].secs = constrain(_prefs.flow.rules[i].secs, 1, FLOW_SECS_MAX);
   }
   _flow.configure(_prefs.flow.rules);
+#endif
+#ifndef DMC_NO_FILTER_WHITELIST
   if (_prefs.whitelist_limit > BUDGET_LIMIT_MAX) _prefs.whitelist_limit = 0;
   if (_prefs.whitelist_limit_hour > 23) _prefs.whitelist_limit_hour = 0;
+#endif
 
   file.close();
   return true;
