@@ -287,6 +287,13 @@ class MQTTPrefsSerializer : public ConfigSerializer {
           _filter(prefs->mqtt_slot_packet_filter[index]),
           _extras(prefs->mqtt_slot_extras[index]),
           _neighbors(prefs->mqtt_slot_neighbors[index]) {}
+    // After reading a file only, never before a save: a config written before
+    // this key existed has no opinion, so derive from the slot's preset. That is
+    // what stops an already-deployed node carrying on publishing DMC topics at a
+    // community broker after the upgrade.
+    void fillMissing() {
+      if (!_seen_extras) _extras = mqttUpgradeExtrasForPreset(_prefs->mqtt_slot_preset[_index]);
+    }
     void apply(bool* repaired) {
       if (_port < 0 || _port > 65535) { _port = 0; *repaired = true; }
       // Missing (older file) keeps the auto default; corrupt fails safe to off.
@@ -296,15 +303,10 @@ class MQTTPrefsSerializer : public ConfigSerializer {
       }
       _prefs->mqtt_slot_neighbors[_index] = static_cast<uint8_t>(_neighbors);
       if (_filter < 0 || _filter > 65535) { _filter = 0xffff; *repaired = true; }
-      // A config written before this key existed has no opinion, so derive from
-      // the slot's preset: that is what stops an already-deployed node carrying
-      // on publishing DMC topics at a community broker after the upgrade.
-      if (!_seen_extras) {
-        _extras = mqttDefaultExtrasForPreset(_prefs->mqtt_slot_preset[_index]);
-      } else if (_extras < 0 || _extras > MQTT_SLOT_EXTRAS_ALL) {
+      if (_extras < 0 || _extras > MQTT_SLOT_EXTRAS_ALL) {
         // Corrupt stored value: fall back to the preset default rather than to
         // all-on, so a damaged file cannot re-open the leak.
-        _extras = mqttDefaultExtrasForPreset(_prefs->mqtt_slot_preset[_index]);
+        _extras = mqttUpgradeExtrasForPreset(_prefs->mqtt_slot_preset[_index]);
         *repaired = true;
       }
       const char* preset = _prefs->mqtt_slot_preset[_index];
@@ -338,7 +340,7 @@ class MQTTPrefsSerializer : public ConfigSerializer {
   class MqttPrefs : public ConfigSerializer {
     MQTTPrefs* _prefs;
     int32_t _packets_enabled, _raw_enabled, _tx_enabled, _rx_enabled, _advert_verify;
-    int32_t _config_enabled;   // DMC opt-in `config` topic (set mqtt.config)
+    int32_t _config_enabled;   // DMC `config` topic (set mqtt.config)
     int32_t _breaker_min;
     int32_t _selfheal;
     char _default_iata[sizeof(MQTTPrefs::mqtt_iata)];
@@ -395,6 +397,13 @@ class MQTTPrefsSerializer : public ConfigSerializer {
       for (char* p = _default_iata; *p; ++p) {
         if (*p >= 'a' && *p <= 'z') *p = static_cast<char>(*p - ('a' - 'A'));
       }
+    }
+    // After reading a file only: what a key missing from an older file means.
+    void fillMissing() {
+      // `config` is on for new installs; an upgrade does not switch it on
+      if (!_seen_config) _config_enabled = 0;
+      _slot1.fillMissing(); _slot2.fillMissing(); _slot3.fillMissing();
+      _slot4.fillMissing(); _slot5.fillMissing(); _slot6.fillMissing();
     }
     void apply(bool* repaired) {
       if (_packets_enabled < 0 || _packets_enabled > 1) { _packets_enabled = 1; *repaired = true; }
@@ -594,7 +603,9 @@ public:
   }
 
   bool apply(bool* repaired) {
-    return hasSupportedVersion() && normalize(repaired);
+    if (!hasSupportedVersion()) return false;
+    _mqtt.fillMissing();
+    return normalize(repaired);
   }
 };
 

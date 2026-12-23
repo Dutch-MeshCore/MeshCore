@@ -22,7 +22,7 @@
  */
 #include "MQTTFilterStatsView.h"
 
-// Plain snapshot of the node's non-sensitive configuration for the opt-in
+// Plain snapshot of the node's non-sensitive configuration for the
 // `config` topic. Strings may be nullptr/empty (the builder omits those). All
 // values are in the units the JSON publishes (the repeater converts pref
 // encodings before filling this, e.g. advert_interval is already in minutes).
@@ -125,7 +125,7 @@ public:
   static int buildFilterStatsMessage(JsonDocument& doc, const MQTTFilterStatsView& v,
                                      char* buffer, size_t buffer_size);
 
-  // Build the opt-in node-config JSON (see MSG_CONFIG topic).
+  // Build the node-config JSON (see MSG_CONFIG topic).
   static int buildConfigMessage(JsonDocument& doc, const MQTTNodeConfigView& v,
                                 char* buffer, size_t buffer_size);
 

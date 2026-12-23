@@ -314,9 +314,9 @@ it has no effect there. An empty or invalid override falls back to `mqtt.iata`.
 
 ### Per-Slot Extension Topics
 
-`filter` and `config` are **DMC extensions**. No community broker consumes them,
-so publishing them to one is wasted airtime and wasted broker budget, and
-`config` additionally discloses the node's settings to an operator who never
+`filter` and `config` are **DMC extensions**. Most community brokers do not
+consume them, so publishing them there is wasted airtime and wasted broker
+budget, and `config` additionally discloses the node's settings to an operator who never
 asked for them.
 
 Each slot therefore carries a mask over just those two topics:
@@ -333,13 +333,15 @@ The standard topics (`status`, `packets`, `raw`, `neighbors`) are not maskable
 here; they have their own global toggles and every broker expects them.
 
 **Defaults are derived from the slot's preset**, not stored blindly: DMC
-collectors (`dutchmeshcore-*`) and `custom` get both topics, every other preset
-gets neither. That derivation runs in three places, so every route to a
-configured node lands on the same answer:
+collectors (`dutchmeshcore-*`), `meshcore-analyzer-eu` and `custom` get both
+topics, every other preset gets neither. That derivation runs on a fresh
+install, from the compile-time default presets, and whenever a preset is
+assigned.
 
-- fresh install, from the compile-time default presets;
-- migration off the old binary `/mqtt_prefs`, from the presets it carried;
-- any `/mqtt.json` written before this key existed, from the stored preset.
+Settings saved before this key existed (the old binary `/mqtt_prefs`, or an older
+`/mqtt.json`) are derived from the stored preset too, except that
+`meshcore-analyzer-eu` gets neither topic: an upgrade does not start sending it
+this node's settings. Use `set mqttN.extras all` to do so.
 
 **On upgrade this takes effect immediately.** A node already feeding a community
 broker stops sending it `filter` and `config` on the first boot of this
@@ -373,7 +375,7 @@ set mqtt2.extras all
 | `get/set mqtt.interval <1-60>` | Status interval, minutes | 5 |
 | `get/set mqtt.neighbors auto\|on\|off` | Periodic neighbors publish (neighbors builds); `auto` only for presets that ask for it | auto |
 | `get/set mqtt.neighbors.interval <12-336>` | Neighbors interval, hours | 24 |
-| `get/set mqtt.config on\|off` | Publish the node config to the `config` topic | off |
+| `get/set mqtt.config on\|off` | Publish the node config to the `config` topic | on (new installs) |
 | `get/set mqtt.breaker.interval <10-30>` | Minutes between retries once a slot stops reconnecting | 30 |
 | `get/set mqtt.selfheal on\|off` | Reboot when MQTT is stuck in a state only a reboot clears; `get` shows the last cause and count | off |
 | `get/set mqtt.ntp <host\|none>` | Primary NTP server; `set` syncs once to test it | `pool.ntp.org` |
@@ -550,7 +552,7 @@ restart. See [MQTT_SNMP.md](MQTT_SNMP.md).
 | `meshcore/{IATA}/{PUBLIC_KEY}/packets` | Decoded packet with RF data |
 | `meshcore/{IATA}/{PUBLIC_KEY}/raw` | Raw packet hex |
 | `meshcore/{IATA}/{PUBLIC_KEY}/neighbors` | Zero-hop repeater neighbors with SNR, age, and scopes. QoS 0 |
-| `meshcore/{IATA}/{PUBLIC_KEY}/config` | Non-sensitive node configuration. Opt-in, off by default |
+| `meshcore/{IATA}/{PUBLIC_KEY}/config` | Non-sensitive node configuration. On by default on new installs |
 
 `{PUBLIC_KEY}` is 64 hex characters. MeshRank uses `meshrank/uplink/{token}/{PUBLIC_KEY}/<type>`.
 
@@ -577,7 +579,8 @@ The periodic cycle runs only while at least one slot would receive it. A manual
 **Config** carries the node's full non-sensitive configuration: identity and advert intervals, the
 radio block (frequency, bandwidth, SF, CR, TX power, CAD, gains, delays, AGC,
 path-hash mode, multi-acks, extra SFs), repeat limits, region-gate state, and the
-region/scope table. Opt-in and off by default: enable with `set mqtt.config on`.
+region/scope table. On by default on new installs; an upgraded node keeps its saved
+setting. Turn it off with `set mqtt.config off`.
 
 No credentials, keys, or WiFi settings are included. `owner_key` is a public key.
 

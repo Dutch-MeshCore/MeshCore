@@ -19,6 +19,13 @@ TEST(MqttSlotExtras, CustomBrokerGetsThemBecauseTheOperatorOwnsIt) {
   EXPECT_EQ(mqttDefaultExtrasForPreset("custom"), MQTT_SLOT_EXTRAS_ALL);
 }
 
+TEST(MqttSlotExtras, MeshcoreAnalyzerEuGetsThem) {
+  // It shows other nodes' settings on its observer pages (issue 154). The
+  // similarly named analyzer-eu is another broker and still gets neither.
+  EXPECT_EQ(mqttDefaultExtrasForPreset("meshcore-analyzer-eu"), MQTT_SLOT_EXTRAS_ALL);
+  EXPECT_EQ(mqttDefaultExtrasForPreset("analyzer-eu"), MQTT_SLOT_EXTRAS_NONE);
+}
+
 TEST(MqttSlotExtras, CommunityBrokersDoNot) {
   // The regression this exists to prevent: a DMC node feeding a public analyzer
   // must not push DMC-only topics at it.
@@ -58,11 +65,12 @@ TEST(MqttSlotExtras, UpgradeDerivationStopsTheLeakWithoutOperatorAction) {
   const char* slots[] = { "dutchmeshcore-1", "dutchmeshcore-2",
                           "meshcore-analyzer-eu", "none", "none", "none" };
   uint8_t derived[6];
-  for (int i = 0; i < 6; i++) derived[i] = mqttDefaultExtrasForPreset(slots[i]);
+  for (int i = 0; i < 6; i++) derived[i] = mqttUpgradeExtrasForPreset(slots[i]);
 
   EXPECT_EQ(derived[0], MQTT_SLOT_EXTRAS_ALL);
   EXPECT_EQ(derived[1], MQTT_SLOT_EXTRAS_ALL);
-  // The one that matters: the community slot must not inherit DMC topics.
+  // The one that matters: a node that never stored a choice for this slot must
+  // not start sending it DMC topics because of an upgrade.
   EXPECT_EQ(derived[2], MQTT_SLOT_EXTRAS_NONE);
   EXPECT_EQ(derived[3], MQTT_SLOT_EXTRAS_NONE);
 }
