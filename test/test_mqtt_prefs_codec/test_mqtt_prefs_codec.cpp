@@ -637,6 +637,54 @@ TEST(MQTTPrefsCodec, LegacyPlausibilityRejectsHighEntropyBytesAtEveryWhitelisted
   }
 }
 
+// New installs publish `config`, also to meshcore-analyzer-eu (issue 154).
+// Migrating an older binary file starts from those defaults and must not switch
+// either on.
+TEST(MQTTPrefsCodec, MigrationDoesNotStartPublishingConfig) {
+  auto fresh = [] {
+    MQTTPrefs prefs = defaults();
+    prefs.mqtt_config_enabled = 1;
+    for (int i = 0; i < MQTT_PREFS_SLOT_COUNT; ++i) prefs.mqtt_slot_extras[i] = MQTT_SLOT_EXTRAS_ALL;
+    return prefs;
+  };
+  const char* eu = "meshcore-analyzer-eu";
+
+  LegacyV1MQTTPrefs v1 = {};
+  strcpy(v1.mqtt_slot_preset[0], "dutchmeshcore-1");
+  strcpy(v1.mqtt_slot_preset[2], eu);
+  v1.mqtt_config_enabled = 1;
+  MQTTPrefs prefs = fresh();
+  Codec::migrateV1(v1, Codec::kV1PreConfigPayloadSize, &prefs);   // file has no flag
+  EXPECT_EQ(0, prefs.mqtt_config_enabled);
+  EXPECT_EQ(MQTT_SLOT_EXTRAS_ALL, prefs.mqtt_slot_extras[0]);
+  EXPECT_EQ(MQTT_SLOT_EXTRAS_NONE, prefs.mqtt_slot_extras[2]);
+  prefs = fresh();
+  Codec::migrateV1(v1, Codec::kV1BaselinePayloadSize, &prefs);    // flag stored as on
+  EXPECT_EQ(1, prefs.mqtt_config_enabled);
+  EXPECT_EQ(MQTT_SLOT_EXTRAS_NONE, prefs.mqtt_slot_extras[2]);
+
+  Legacy6SlotMQTTPrefs six = {};
+  strcpy(six.mqtt_slot_preset[2], eu);
+  prefs = fresh();
+  Codec::migrateLegacySixSlot(six, Codec::Source::LegacySixSlot, &prefs);
+  EXPECT_EQ(0, prefs.mqtt_config_enabled);
+  EXPECT_EQ(MQTT_SLOT_EXTRAS_NONE, prefs.mqtt_slot_extras[2]);
+
+  ThreeSlotMQTTPrefs three = {};
+  strcpy(three.mqtt_slot_preset[2], eu);
+  prefs = fresh();
+  Codec::migrateThreeSlot(three, &prefs);
+  EXPECT_EQ(0, prefs.mqtt_config_enabled);
+  EXPECT_EQ(MQTT_SLOT_EXTRAS_NONE, prefs.mqtt_slot_extras[2]);
+
+  OldMQTTPrefs old_prefs = {};
+  old_prefs.mqtt_analyzer_us_enabled = 1;
+  prefs = fresh();
+  Codec::migratePreSlot(old_prefs, &prefs);
+  EXPECT_EQ(0, prefs.mqtt_config_enabled);
+  EXPECT_EQ(MQTT_SLOT_EXTRAS_NONE, prefs.mqtt_slot_extras[0]);
+}
+
 TEST(MQTTPrefsCodec, UnsupportedHeaderlessSizesArePreserved) {
   // 3024 was produced briefly before versioning, but repository history says
   // that raw observer-tail form was not shipped. Preserve it rather than guess.

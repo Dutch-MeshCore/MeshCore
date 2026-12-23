@@ -204,7 +204,7 @@ inline DecodePlan classify(const uint8_t* prefix, size_t prefix_read, size_t fil
       if (header.payload_len == kV1PreConfigPayloadSize) {
         // Written before the mqtt.config flag tail. Every earlier field (incl. the
         // filter-stats interval) is present; only the flag is missing, so it keeps
-        // its default (off).
+        // loads as off (setUpgradeTopics).
         return {Source::Current, false, false, true, kV1PreConfigPayloadSize};
       }
       if (header.payload_len == kV1PreFilterStatsPayloadSize) {
@@ -480,6 +480,17 @@ inline bool isPlausibleV1(const LegacyV1MQTTPrefs& prefs, size_t payload_len) {
   return true;
 }
 
+// The binary formats predate per-slot extension topics, and most of them the
+// mqtt.config flag too. Call after the presets are copied: without this a
+// migrating node would push `filter` and `config` at every configured broker,
+// or start publishing `config` because it is on for new installs.
+inline void setUpgradeTopics(MQTTPrefs* prefs, uint8_t config_enabled) {
+  prefs->mqtt_config_enabled = config_enabled;
+  for (int i = 0; i < MQTT_PREFS_SLOT_COUNT; i++) {
+    prefs->mqtt_slot_extras[i] = mqttUpgradeExtrasForPreset(prefs->mqtt_slot_preset[i]);
+  }
+}
+
 inline void migrateV1(const LegacyV1MQTTPrefs& old_prefs, size_t payload_len,
                       MQTTPrefs* prefs) {
   if (prefs == nullptr || payload_len < kV1PreObserverPayloadSize) return;
@@ -535,15 +546,7 @@ inline void migrateV1(const LegacyV1MQTTPrefs& old_prefs, size_t payload_len,
   if (payload_len >= kV1PreConfigPayloadSize) {
     prefs->mqtt_filter_interval = old_prefs.mqtt_filter_interval;
   }
-  if (payload_len >= kV1BaselinePayloadSize) {
-    prefs->mqtt_config_enabled = old_prefs.mqtt_config_enabled;
-  }
-  // The binary format predates per-slot extension topics, so derive them from
-  // the presets just copied. Without this a node migrating off /mqtt_prefs
-  // would keep pushing `filter` and `config` at every configured broker.
-  for (int i = 0; i < MQTT_PREFS_SLOT_COUNT; i++) {
-    prefs->mqtt_slot_extras[i] = mqttDefaultExtrasForPreset(prefs->mqtt_slot_preset[i]);
-  }
+  setUpgradeTopics(prefs, payload_len >= kV1BaselinePayloadSize ? old_prefs.mqtt_config_enabled : 0);
 }
 
 inline void migratePreSlot(const OldMQTTPrefs& old_prefs, MQTTPrefs* prefs) {
@@ -578,6 +581,7 @@ inline void migratePreSlot(const OldMQTTPrefs& old_prefs, MQTTPrefs* prefs) {
   } else {
     strncpy(prefs->mqtt_slot_preset[2], "none", sizeof(prefs->mqtt_slot_preset[2]) - 1);
   }
+  setUpgradeTopics(prefs, 0);
 }
 
 inline void migratePreWifiPower(const PreWifiPowerOldMQTTPrefs& old_prefs, MQTTPrefs* prefs) {
@@ -629,6 +633,7 @@ inline void migrateThreeSlotCommon(const T& old_prefs, MQTTPrefs* prefs) {
   }
   memcpy(prefs->mqtt_owner_public_key, old_prefs.mqtt_owner_public_key, sizeof(prefs->mqtt_owner_public_key));
   memcpy(prefs->mqtt_email, old_prefs.mqtt_email, sizeof(prefs->mqtt_email));
+  setUpgradeTopics(prefs, 0);
 }
 
 inline void migrateThreeSlot(const ThreeSlotBaseMQTTPrefs& old_prefs, MQTTPrefs* prefs) {
@@ -665,6 +670,7 @@ inline void migrateLegacySixSlotCommon(const Legacy6SlotMQTTPrefs& old_prefs, MQ
   memcpy(prefs->mqtt_email, old_prefs.mqtt_email, sizeof(prefs->mqtt_email));
   memcpy(prefs->mqtt_slot_token, old_prefs.mqtt_slot_token, sizeof(prefs->mqtt_slot_token));
   memcpy(prefs->mqtt_slot_topic, old_prefs.mqtt_slot_topic, sizeof(prefs->mqtt_slot_topic));
+  setUpgradeTopics(prefs, 0);
 }
 
 inline void migrateLegacySixSlot(const Legacy6SlotMQTTPrefs& old_prefs, Source source,

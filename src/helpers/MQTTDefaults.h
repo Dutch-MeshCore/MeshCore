@@ -71,6 +71,7 @@ static inline void applyMQTTDefaults(MQTTPrefs* prefs) {
   prefs->mqtt_tx_enabled = 2;
   prefs->mqtt_rx_enabled = 1;
   prefs->mqtt_advert_verify = 0;
+  prefs->mqtt_config_enabled = 1;    // which slots get it: mqtt_slot_extras below
   prefs->mqtt_status_interval = 300000;
   prefs->mqtt_breaker_probe_min = MQTTConnectionPolicy::kBreakerProbeDefaultMinutes;
   prefs->mqtt_selfheal_enabled = 0;  // opt-in
@@ -122,7 +123,7 @@ static inline void applyMQTTDefaults(MQTTPrefs* prefs) {
   prefs->mqtt_filter_interval = MQTT_FILTER_STATS_DEFAULT_INTERVAL_MS;
   // Derived from each slot's preset rather than blanket-on: `filter` and
   // `config` are DMC topics, so a slot pointed at a community broker must not
-  // receive them. Runs after the slot presets above are set.
+  // receive them (meshcore-analyzer-eu does use them). Runs after the slot presets above are set.
   for (int i = 0; i < MQTT_PREFS_SLOT_COUNT; i++) {
     prefs->mqtt_slot_extras[i] = mqttDefaultExtrasForPreset(prefs->mqtt_slot_preset[i]);
   }
