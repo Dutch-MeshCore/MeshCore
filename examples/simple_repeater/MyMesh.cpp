@@ -2653,14 +2653,14 @@ void MyMesh::publishFilterStatsIfDue(uint32_t now) {
 }
 
 // publishConfigIfDue publishes the node's non-sensitive config to the `config`
-// topic when the operator has enabled it (set mqtt.config 1). It reuses the
+// topic unless switched off (set mqtt.config off). It reuses the
 // filter-stats interval (config changes rarely). Only public, non-sensitive
 // settings are included; GPS lat/lon ride along only when the node already
 // broadcasts its location via adverts.
 void MyMesh::publishConfigIfDue(uint32_t now) {
   if (!bridge) return;
   MQTTPrefs* op = _cli.getObserverPrefs();
-  if (op->mqtt_config_enabled == 0) { next_config_publish = 0; return; }  // opt-in off
+  if (op->mqtt_config_enabled == 0) { next_config_publish = 0; return; }  // switched off
   uint32_t interval = op->mqtt_filter_interval;
   if (interval == 0) { next_config_publish = 0; return; }  // publishing disabled
   if (next_config_publish != 0 && !millisHasNowPassed(next_config_publish)) return;
