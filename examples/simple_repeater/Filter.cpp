@@ -432,10 +432,11 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
       if (have_src) FilterStat::recordSrc(_cnt, src);
       return drop(packet);
     }
-    // rate limiter (with optional probabilistic soft cutoff). Group text is
-    // limited last instead, after the channel block and the content rules, so
-    // traffic those already drop never uses up the shared group-text budget.
-    if (type != PAYLOAD_TYPE_GRP_TXT && overRateLimit(type)) {
+    // rate limiter (with optional probabilistic soft cutoff). Group text and
+    // group data are limited last instead, after the channel lists (and for
+    // text the content rules), so traffic those already drop never uses up the
+    // budget every channel shares.
+    if (type != PAYLOAD_TYPE_GRP_TXT && type != PAYLOAD_TYPE_GRP_DATA && overRateLimit(type)) {
       FilterStat::recordRate(_cnt, type);
       if (have_src) FilterStat::recordSrc(_cnt, src);
       return drop(packet);
@@ -448,11 +449,17 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
 #endif
   }
 
-  // group data: the channel lists only. It is not text, so the content checks
-  // and the late group-text rate limit below do not apply. One too short to
-  // hold a hash and a MAC is left alone, as before.
-  if (type == PAYLOAD_TYPE_GRP_DATA && packet->payload_len > PATH_HASH_SIZE + CIPHER_MAC_SIZE) {
-    if (channelListsDrop(packet, packet->payload[0])) return drop(packet);
+  // group data: the channel lists, then its rate limit. It is not text, so the
+  // content checks below do not apply. One too short to hold a hash and a MAC
+  // skips the lists but is still rate limited.
+  if (type == PAYLOAD_TYPE_GRP_DATA) {
+    if (packet->payload_len > PATH_HASH_SIZE + CIPHER_MAC_SIZE && channelListsDrop(packet, packet->payload[0])) {
+      return drop(packet);
+    }
+    if (overRateLimit(type)) {
+      FilterStat::recordRate(_cnt, type);
+      return drop(packet);
+    }
   }
 
   // channels
