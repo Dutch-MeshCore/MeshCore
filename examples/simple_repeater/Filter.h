@@ -6,6 +6,9 @@
 #include <helpers/ClientACL.h>
 #include <helpers/TxtDataHelpers.h>
 
+#include <new>
+#include <type_traits>
+
 #include "AdvertLimiter.h"
 #include "AdvertTime.h"
 #include "ChannelBudget.h"
@@ -233,7 +236,10 @@ public:
   }
   void setRadio(mesh::Radio *radio) { _radio = radio; }
   void resetPrefs(void) {
-    _prefs = FilterPrefs();
+    // Rebuilt in place: `_prefs = FilterPrefs()` puts a 3 KB temporary on the
+    // stack, and the nRF52 loop task has only 4 KB (issue 155).
+    static_assert(std::is_trivially_destructible<FilterPrefs>::value, "resetPrefs() skips the destructor");
+    new (&_prefs) FilterPrefs();
     _advert.setWindowHours(0);
     _advert.clear();
 #ifndef DMC_NO_FILTER_ADVERT_TIME
