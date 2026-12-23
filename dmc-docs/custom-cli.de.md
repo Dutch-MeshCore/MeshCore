@@ -140,7 +140,7 @@ Nur auf ESP32-Observer-Builds.
   `set mqtt<N>.iata <code>` (Regionscode für diesen Slot; leer = `mqtt.iata`),
   `set mqtt.rx|tx <on|off|advert>`, `get mqtt.status`
 - **MQTT-Extras**: `set mqtt.config <on|off>` (veröffentlicht nicht sensible Node-Konfig ins
-  `config`-Topic, gespeichert in `/mqtt.json`), `set mqtt.filter.interval <60-600>`,
+  `config`-Topic, Standard `on` bei Neuinstallation, gespeichert in `/mqtt.json`), `set mqtt.filter.interval <60-600>`,
   `set mqtt.neighbors <auto|on|off>` (Standard `auto`: nur an Slots, deren Preset sie
   anfordert), `set mqtt<N>.neighbors <auto|on|off>` (pro Slot) und
   `set mqtt.neighbors.interval <Stunden>` (nur mit PSRAM)

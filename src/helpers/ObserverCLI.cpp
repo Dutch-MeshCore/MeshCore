@@ -366,7 +366,7 @@ bool ObserverConfig::handleSetCmd(uint32_t sender_timestamp, const char* config,
     if (!persistObserverPrefs(reply)) return true;
     strcpy(reply, "OK");
   } else if (memcmp(config, "mqtt.config ", 12) == 0) {
-    // Opt-in publish of the node config to the `config` topic. Accepts 1/on.
+    // Publish the node config to the `config` topic. Accepts 1/on.
     _mqtt_prefs.mqtt_config_enabled =
         (config[12] == '1' || memcmp(&config[12], "on", 2) == 0) ? 1 : 0;
     if (!persistObserverPrefs(reply)) return true;

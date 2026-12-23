@@ -292,7 +292,7 @@ class MQTTPrefsSerializer : public ConfigSerializer {
     // what stops an already-deployed node carrying on publishing DMC topics at a
     // community broker after the upgrade.
     void fillMissing() {
-      if (!_seen_extras) _extras = mqttDefaultExtrasForPreset(_prefs->mqtt_slot_preset[_index]);
+      if (!_seen_extras) _extras = mqttUpgradeExtrasForPreset(_prefs->mqtt_slot_preset[_index]);
     }
     void apply(bool* repaired) {
       if (_port < 0 || _port > 65535) { _port = 0; *repaired = true; }
@@ -306,7 +306,7 @@ class MQTTPrefsSerializer : public ConfigSerializer {
       if (_extras < 0 || _extras > MQTT_SLOT_EXTRAS_ALL) {
         // Corrupt stored value: fall back to the preset default rather than to
         // all-on, so a damaged file cannot re-open the leak.
-        _extras = mqttDefaultExtrasForPreset(_prefs->mqtt_slot_preset[_index]);
+        _extras = mqttUpgradeExtrasForPreset(_prefs->mqtt_slot_preset[_index]);
         *repaired = true;
       }
       const char* preset = _prefs->mqtt_slot_preset[_index];
@@ -340,7 +340,7 @@ class MQTTPrefsSerializer : public ConfigSerializer {
   class MqttPrefs : public ConfigSerializer {
     MQTTPrefs* _prefs;
     int32_t _packets_enabled, _raw_enabled, _tx_enabled, _rx_enabled, _advert_verify;
-    int32_t _config_enabled;   // DMC opt-in `config` topic (set mqtt.config)
+    int32_t _config_enabled;   // DMC `config` topic (set mqtt.config)
     int32_t _breaker_min;
     int32_t _selfheal;
     char _default_iata[sizeof(MQTTPrefs::mqtt_iata)];
@@ -400,6 +400,8 @@ class MQTTPrefsSerializer : public ConfigSerializer {
     }
     // After reading a file only: what a key missing from an older file means.
     void fillMissing() {
+      // `config` is on for new installs; an upgrade does not switch it on
+      if (!_seen_config) _config_enabled = 0;
       _slot1.fillMissing(); _slot2.fillMissing(); _slot3.fillMissing();
       _slot4.fillMissing(); _slot5.fillMissing(); _slot6.fillMissing();
     }

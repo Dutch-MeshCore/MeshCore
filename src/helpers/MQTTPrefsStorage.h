@@ -130,8 +130,9 @@ struct MQTTPrefs {
   // /mqtt_prefs payloads carrying it, so migration must still read it back.
   uint32_t mqtt_filter_interval;
 
-  // Opt-in publish of the node's non-sensitive config to the `config` topic.
-  // 1 = publish. Also in LegacyV1MQTTPrefs, for the same migration reason.
+  // Publish the node's non-sensitive config to the `config` topic. 1 = publish,
+  // the default on a new install; settings saved before this flag existed load
+  // as 0. Also in LegacyV1MQTTPrefs, for the same migration reason.
   uint8_t mqtt_config_enabled;
 
   // Per-slot mask over the DMC EXTENSION topics, so a node feeding several
@@ -140,10 +141,9 @@ struct MQTTPrefs {
   // (status/packets/raw/neighbors) are not maskable here: they have their own
   // global toggles and every broker expects them.
   //
-  // Defaults to MQTT_SLOT_EXTRAS_ALL so an upgrading node keeps publishing
-  // exactly what it published before. Assigning a preset re-derives it (see
-  // mqttDefaultExtrasForPreset), so any slot configured from then on gets the
-  // right answer without operator action. Runtime only; the frozen binary
+  // Assigning a preset derives it (mqttDefaultExtrasForPreset). Settings saved
+  // before this field existed use mqttUpgradeExtrasForPreset instead.
+  // Runtime only; the frozen binary
   // layout is unchanged.
   uint8_t mqtt_slot_extras[MQTT_PREFS_SLOT_COUNT];
 
@@ -211,18 +211,29 @@ static const uint8_t MQTT_SLOT_EXTRA_CONFIG = 0x02;
 static const uint8_t MQTT_SLOT_EXTRAS_ALL   = MQTT_SLOT_EXTRA_FILTER | MQTT_SLOT_EXTRA_CONFIG;
 static const uint8_t MQTT_SLOT_EXTRAS_NONE  = 0x00;
 
-// `filter` and `config` are DMC extensions: no community broker consumes them,
-// and publishing them there is wasted airtime, wasted broker budget, and (for
-// `config`) an unintended disclosure of the node's settings. A slot pointed at a
-// DMC collector or at the operator's own broker gets them; anything else does
-// not. Kept as a pure function of the preset name so it can be host-tested.
+// `filter` and `config` are DMC extensions: most community brokers do not
+// consume them, and publishing them there is wasted airtime, wasted broker
+// budget, and (for `config`) an unintended disclosure of the node's settings. A
+// slot pointed at a DMC collector, at meshcore-analyzer-eu (which shows them on
+// its observer pages, issue 154) or at the operator's own broker gets them;
+// anything else does not. Kept as a pure function of the preset name so it can
+// be host-tested.
 static inline uint8_t mqttDefaultExtrasForPreset(const char* preset_name) {
   if (preset_name == nullptr || preset_name[0] == '\0') return MQTT_SLOT_EXTRAS_NONE;
   // The operator's own broker: they decide what it consumes, so default to on.
   if (strcmp(preset_name, "custom") == 0) return MQTT_SLOT_EXTRAS_ALL;
   // DMC collectors: dutchmeshcore-1, dutchmeshcore-2, ...
   if (strncmp(preset_name, "dutchmeshcore", 13) == 0) return MQTT_SLOT_EXTRAS_ALL;
+  if (strcmp(preset_name, "meshcore-analyzer-eu") == 0) return MQTT_SLOT_EXTRAS_ALL;
   return MQTT_SLOT_EXTRAS_NONE;
+}
+
+// For a slot whose saved settings hold no (usable) mask. As above, but without
+// meshcore-analyzer-eu, which got neither topic before it became a default: an
+// upgrade or a damaged file must not start sending it this node's settings.
+static inline uint8_t mqttUpgradeExtrasForPreset(const char* preset_name) {
+  if (preset_name != nullptr && strcmp(preset_name, "meshcore-analyzer-eu") == 0) return MQTT_SLOT_EXTRAS_NONE;
+  return mqttDefaultExtrasForPreset(preset_name);
 }
 
 static inline bool mqttNetworkSetupComplete(const MQTTPrefs* prefs) {
@@ -307,7 +318,7 @@ struct LegacyV1MQTTPrefs {
   // disables the filter-stats topic.
   uint32_t mqtt_filter_interval;
 
-  // Opt-in publish of the node's non-sensitive config to the `config` topic.
+  // Publish the node's non-sensitive config to the `config` topic.
   // Appended after the filter-stats interval so a pre-config v1 payload loads
   // with this defaulting to 0 (off). 1 = publish the config topic.
   uint8_t mqtt_config_enabled;
@@ -344,7 +355,7 @@ static const uint32_t MQTT_FILTER_STATS_DEFAULT_INTERVAL_MS = 60000;  // 60s
 //   - PRE_FILTER     (2864): neighbors tail, no per-slot packet filters.
 //   - PRE_FILTERSTATS(2876): six uint16_t filter masks, no filter-stats interval.
 //   - PRE_CONFIG     (2880): filter-stats interval present, no mqtt.config flag.
-//   - FULL           (2884): current baseline, with the mqtt.config opt-in flag
+//   - FULL           (2884): current baseline, with the mqtt.config flag
 //                            (2880 flag byte + 3 alignment-pad bytes).
 //
 // FULL is the maximum written, not the default: MQTTPrefsCodec::payloadLenFor()

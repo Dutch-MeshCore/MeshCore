@@ -979,6 +979,34 @@ TEST(MQTTPrefsSerializer, SavingKeepsExplicitSlotExtrasAndConfig) {
   EXPECT_EQ(1, prefs.mqtt_config_enabled);
 }
 
+TEST(MQTTPrefsSerializer, FileWithoutConfigOrExtrasKeysDoesNotStartPublishing) {
+  // New installs publish `config`, also to meshcore-analyzer-eu (issue 154). A
+  // file from before these keys existed must not switch that on by itself.
+  MQTTPrefs prefs = defaults();
+  prefs.mqtt_config_enabled = 1;   // the new-install default load() starts from
+  InputStream input("{version:1,mqtt:{slot3:{preset:\"meshcore-analyzer-eu\"}}}");
+  MQTTPrefsSerializer serializer(&prefs);
+  ASSERT_TRUE(serializer.loadSerial(input));
+  bool repaired = true;
+  ASSERT_TRUE(serializer.apply(&repaired));
+  EXPECT_FALSE(repaired);
+  EXPECT_EQ(0, prefs.mqtt_config_enabled);
+  EXPECT_EQ(MQTT_SLOT_EXTRAS_NONE, prefs.mqtt_slot_extras[2]);
+}
+
+TEST(MQTTPrefsSerializer, StoredConfigFlagIsKept) {
+  for (int stored = 0; stored <= 1; stored++) {
+    MQTTPrefs prefs = defaults();
+    prefs.mqtt_config_enabled = 1;
+    InputStream input("{version:1,mqtt:{config_enabled:" + std::to_string(stored) + "}}");
+    MQTTPrefsSerializer serializer(&prefs);
+    ASSERT_TRUE(serializer.loadSerial(input));
+    bool repaired = true;
+    ASSERT_TRUE(serializer.apply(&repaired));
+    EXPECT_EQ(stored, prefs.mqtt_config_enabled);
+  }
+}
+
 TEST(MQTTPrefsSerializer, RepairsCorruptSlotExtrasToThePresetDefault) {
   MQTTPrefs prefs = defaults();
   InputStream input(
