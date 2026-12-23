@@ -1248,6 +1248,8 @@ Rules:
 * Dry-run is honoured: the drop is counted, and the packet still relayed.
 * Group text that the whitelist lets through still faces the malformed scan,
   the age limit, the sender and text rules and the rate limit.
+* Group data that it lets through still faces the rate limit. Packets the
+  channel lists drop, text or data, do not use up the rate limit's budget.
 
 The whitelist is not the same as `filter allow`: an allow exception lets a
 *sender* past the sender and text rules, while the whitelist decides which
