@@ -958,6 +958,27 @@ TEST(MQTTPrefsSerializer, PrefsWrittenBeforeSlotExtrasDeriveFromThePreset) {
   EXPECT_EQ(MQTT_SLOT_EXTRAS_NONE, prefs.mqtt_slot_extras[1]);
 }
 
+TEST(MQTTPrefsSerializer, SavingKeepsExplicitSlotExtrasAndConfig) {
+  // saveMQTTPrefs() normalizes the live settings before writing them. Nothing
+  // was read from a file there, so it must not re-derive what the operator set.
+  MQTTPrefs prefs = defaults();
+  strcpy(prefs.mqtt_slot_preset[0], "dutchmeshcore-1");
+  prefs.mqtt_slot_extras[0] = MQTT_SLOT_EXTRAS_NONE;
+  strcpy(prefs.mqtt_slot_preset[1], "analyzer-eu");
+  prefs.mqtt_slot_extras[1] = MQTT_SLOT_EXTRAS_ALL;
+  strcpy(prefs.mqtt_slot_preset[2], "meshcore-analyzer-eu");
+  prefs.mqtt_slot_extras[2] = MQTT_SLOT_EXTRAS_NONE;
+  prefs.mqtt_config_enabled = 1;
+  MQTTPrefsSerializer serializer(&prefs);
+  bool repaired = true;
+  ASSERT_TRUE(serializer.normalize(&repaired));
+  EXPECT_FALSE(repaired);
+  EXPECT_EQ(MQTT_SLOT_EXTRAS_NONE, prefs.mqtt_slot_extras[0]);
+  EXPECT_EQ(MQTT_SLOT_EXTRAS_ALL, prefs.mqtt_slot_extras[1]);
+  EXPECT_EQ(MQTT_SLOT_EXTRAS_NONE, prefs.mqtt_slot_extras[2]);
+  EXPECT_EQ(1, prefs.mqtt_config_enabled);
+}
+
 TEST(MQTTPrefsSerializer, RepairsCorruptSlotExtrasToThePresetDefault) {
   MQTTPrefs prefs = defaults();
   InputStream input(
