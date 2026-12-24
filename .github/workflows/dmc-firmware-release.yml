@@ -26,6 +26,20 @@ name: DMC Firmware Release
 # vX.Y.Z[-dev]-dutchmeshcore.nl-comp-obs-<hash>. It has no pull OTA, so its rolling
 # dmc-companion-observer-dev release only feeds the Toolbox flasher, never the OTA server.
 #
+# Not every board is built every time. Most builds are never downloaded (246 of 396 up to
+# 2026-12-24), so .github/firmware-tiers.json sorts them in three tiers:
+#   core         dev and release builds
+#   (unlisted)   release builds only; a new board starts here
+#   on_request   only when named in the "boards" field
+# boards=...       builds just those boards, whatever their tier, and adds them to the
+#                  release that is already there: the rolling dev release (branch head), or
+#                  the published dmc-<firmware>-<version> (from its tagged commit). Files of
+#                  other boards are left alone. The next dev build removes the board from
+#                  the dev release again; add it to core to keep it there.
+# all_boards       builds every tier.
+# channel=check    compiles every board and publishes nothing. Run it after an upstream
+#                  sync, so a board that is built on request does not turn out broken.
+#
 # channel=dev      refreshes the rolling prerelease (dmc-<firmware>-dev; observer-mqtt-dev
 #                  for observer-mqtt) in place: built with DMC_CHANNEL=dev, assets replaced,
 #                  tag never moved, hand-written notes kept except the "**Current build:**"
@@ -81,13 +95,14 @@ on:
           - companion-observer
           - observer-mqtt-poll
       channel:
-        description: "dev = refresh the rolling prerelease (MQTT: observer-mqtt only; observer-mqtt-poll is dev only); release = new versioned draft"
+        description: "dev = refresh the rolling prerelease (MQTT: observer-mqtt only; observer-mqtt-poll is dev only); release = new versioned draft; check = compile every board, publish nothing"
         type: choice
         required: true
         default: dev
         options:
           - dev
           - release
+          - check
       version:
         description: "Firmware version, e.g. v1.18.0 (no '-')"
         type: string
@@ -96,6 +111,14 @@ on:
         description: Branch, tag or commit to build instead of the firmware's default branch
         type: string
         required: false
+      boards:
+        description: "Only these boards, added to the existing release, e.g. ThinkNode_M3, RAK_4631 (empty = by tier)"
+        type: string
+        required: false
+      all_boards:
+        description: Build every board, also the ones that are normally built on request
+        type: boolean
+        default: false
 
 concurrency:
   # One group for every firmware set. queue: max keeps all waiting runs; the default
@@ -122,6 +145,7 @@ jobs:
       dmc_channel: ${{ steps.cfg.outputs.dmc_channel }}
       variant_tag: ${{ steps.cfg.outputs.variant_tag }}
       verify_channel: ${{ steps.cfg.outputs.verify_channel }}
+      left_out: ${{ steps.envs.outputs.left_out }}
     steps:
       - name: Resolve firmware set
         id: cfg
@@ -130,6 +154,8 @@ jobs:
           CHANNEL: ${{ inputs.channel }}
           VERSION: ${{ inputs.version }}
           REF_OVERRIDE: ${{ inputs.ref }}
+          BOARDS: ${{ inputs.boards }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # OTA and the flasher parse the version as the text before the first '-'.
@@ -181,10 +207,25 @@ jobs:
             DMC_CHANNEL=dev
             if [ "$FIRMWARE" = observer-mqtt ]; then TAG=observer-mqtt-dev; else TAG="dmc-${FIRMWARE}-dev"; fi
             TITLE="${TITLE}s (dev)"
+          elif [ "$CHANNEL" = check ]; then
+            # Built like a dev build; TAG is never used, the publish job is skipped.
+            DMC_CHANNEL=dev
+            TAG=none
+            TITLE="${TITLE} (compile check)"
           else
             DMC_CHANNEL=""
             TAG="dmc-${FIRMWARE}-${VERSION}"
             TITLE="${TITLE} ${VERSION}"
+            # Named boards join a published release, so they are built from its commit.
+            if [ -n "$BOARDS" ]; then
+              if [ -n "$REF_OVERRIDE" ]; then
+                echo "::error::boards on the release channel are built from the release's own commit; leave ref empty"; exit 1
+              fi
+              if ! gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --silent; then
+                echo "::error::no published release '$TAG' to add boards to"; exit 1
+              fi
+              REF="refs/tags/$TAG"
+            fi
           fi
           {
             echo "ref=$REF"; echo "pattern=$PATTERN"; echo "tag=$TAG"; echo "title=$TITLE"
@@ -196,6 +237,15 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ steps.cfg.outputs.ref }}
+
+      # The tiers belong to this workflow, not to the branch that is built.
+      - name: Get the board tiers
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .dmc-release
+          sparse-checkout: .github
+          persist-credentials: false
 
       - name: Install Python
         uses: actions/setup-python@v6
@@ -216,6 +266,10 @@ jobs:
         env:
           PATTERN: ${{ steps.cfg.outputs.pattern }}
           ENV_LIST: ${{ steps.cfg.outputs.env_list }}
+          FIRMWARE: ${{ inputs.firmware }}
+          CHANNEL: ${{ inputs.channel }}
+          BOARDS: ${{ inputs.boards }}
+          ALL_BOARDS: ${{ inputs.all_boards }}
         run: |
           set -euo pipefail
           # Same shallow clone + command as build.sh, so the hash matches the filenames.
@@ -225,6 +279,8 @@ jobs:
           pio project config --json-output > "$RUNNER_TEMP/pio-config.json"
           python3 - "$RUNNER_TEMP/pio-config.json" <<'PY'
           import hashlib, json, os, re, sys
+          sys.path.insert(0, ".dmc-release/.github/scripts")
+          import firmware_tiers
           pattern = re.compile(os.environ["PATTERN"], re.I)
           # Boards DMC does not ship, whatever the firmware set. Kept here rather than
           # in the variant files so upstream syncs stay conflict-free.
@@ -276,6 +332,17 @@ jobs:
                            f"{os.environ['PATTERN']}: {' '.join(unknown)}")
           if not rows:
               sys.exit("no envs match " + os.environ["PATTERN"])
+          try:
+              chosen = firmware_tiers.select(
+                  [r["env"] for r in rows], os.environ["FIRMWARE"], os.environ["CHANNEL"],
+                  firmware_tiers.load(".dmc-release/.github/firmware-tiers.json"),
+                  boards=os.environ["BOARDS"], all_boards=os.environ["ALL_BOARDS"] == "true")
+          except firmware_tiers.TierError as e:
+              sys.exit(f"::error::{e}")
+          left_out = [] if os.environ["BOARDS"] else [r["env"] for r in rows if r["env"] not in chosen]
+          rows = [r for r in rows if r["env"] in chosen]
+          if not rows:
+              sys.exit("::error::the board tiers leave nothing to build")
           groups = {}
           for r in rows:
               groups.setdefault(r["platform"], []).append(r["env"])
@@ -315,7 +382,8 @@ jobs:
               out.write("matrix=" + json.dumps(batches, separators=(",", ":")) + "\n")
               out.write("envs=" + json.dumps([r["env"] for r in rows], separators=(",", ":")) + "\n")
               out.write("toolchains=" + json.dumps(toolchains, separators=(",", ":")) + "\n")
-          print(f"{len(rows)} envs in {len(batches)} batches:")
+              out.write("left_out=" + json.dumps(left_out, separators=(",", ":")) + "\n")
+          print(f"{len(rows)} envs in {len(batches)} batches, {len(left_out)} left out:")
           print("\n".join(r["env"] for r in rows))
           PY
 
@@ -327,12 +395,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Nothing to check on the dev channel
-        if: inputs.channel != 'release'
-        run: echo "rolling release, replaced in place"
+      - name: Nothing to check
+        if: inputs.channel != 'release' || inputs.boards != ''
+        run: echo "no new release tag in this run"
 
       - name: Refuse an existing release tag
-        if: inputs.channel == 'release'
+        if: inputs.channel == 'release' && inputs.boards == ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.plan.outputs.tag }}
@@ -529,7 +597,7 @@ jobs:
           key: pio-dl-v2-${{ runner.os }}-${{ matrix.libs }}-${{ needs.plan.outputs.week }}
 
       - name: Upload firmware
-        if: always()
+        if: always() && inputs.channel != 'check'
         uses: actions/upload-artifact@v7
         with:
           name: fw-batch-${{ matrix.batch }}
@@ -550,7 +618,7 @@ jobs:
     needs: [plan, guard, build]
     # Publish whatever built; a single failing board must not block the release. A run
     # that was cancelled by hand publishes nothing.
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.guard.result == 'success' }}
+    if: ${{ !cancelled() && inputs.channel != 'check' && needs.plan.result == 'success' && needs.guard.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -567,7 +635,17 @@ jobs:
       FW_VERSION: ${{ needs.plan.outputs.fw_version }}
       DMC_CHANNEL: ${{ needs.plan.outputs.dmc_channel }}
       VARIANT_TAG: ${{ needs.plan.outputs.variant_tag }}
+      BOARDS: ${{ inputs.boards }}
     steps:
+      # Scripts of this workflow, from the default branch; nothing from the built branch.
+      - name: Get the release scripts
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .dmc-release
+          sparse-checkout: .github
+          persist-credentials: false
+
       - name: Download firmware
         uses: actions/download-artifact@v8
         with:
@@ -601,9 +679,28 @@ jobs:
         run: |
           echo "::error::no board built successfully; nothing published"; exit 1
 
-      - name: Publish rolling dev release
-        id: rolling
+      # GitHub drops the count of an asset that is replaced, so this is the only record of
+      # which boards the dev channel is used for. Input for the next review of the tiers.
+      - name: Read the download counts of the current dev build
         if: env.CHANNEL == 'dev'
+        run: |
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets \
+            -q '[.assets[] | {name, downloadCount, createdAt}]' > dev-downloads.json || rm -f dev-downloads.json
+
+      - name: Keep the download counts
+        if: env.CHANNEL == 'dev'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: dev-downloads
+          path: dev-downloads.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 90
+
+      - name: Publish into the rolling dev or existing release
+        id: rolling
+        if: env.CHANNEL == 'dev' || env.BOARDS != ''
         run: |
           set -euo pipefail
           reported="${FW_VERSION}-${DMC_CHANNEL}-dutchmeshcore.nl${VARIANT_TAG}-${SHORT}"
@@ -618,7 +715,7 @@ jobs:
               "$banner" "$current" > notes.md
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --prerelease --target "$SHA" \
               --title "$TITLE" --notes-file notes.md
-          else
+          elif [ -z "$BOARDS" ]; then
             # Keep the hand-written notes; only swap the "Current build" line.
             gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json body -q .body > notes.md
             CURRENT="$current" python3 - <<'PY'
@@ -657,12 +754,23 @@ jobs:
             retry gh release upload "$TAG" -R "$GITHUB_REPOSITORY" "$f" --clobber
           done
 
-          # Prune assets from older builds (the new set is already up, so no gap).
-          keep=$(ls out)
+          # Prune assets from older builds (the new set is already up, so no gap). A build
+          # of named boards only prunes the older files of the boards it built.
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' > existing.txt
+          python3 - <<'PY'
+          import json, os, sys
+          sys.path.insert(0, ".dmc-release/.github/scripts")
+          import firmware_tiers
+          lines = lambda name: open(name, encoding="utf-8").read().splitlines()
+          envs = None
+          if os.environ["BOARDS"]:
+              envs = [e for e in json.loads(os.environ["ENVS"]) if e not in lines("missing.txt")]
+          old = firmware_tiers.stale(lines("existing.txt"), os.listdir("out"), envs)
+          open("stale.txt", "w", encoding="utf-8").write("".join(n + "\n" for n in old))
+          PY
           while read -r asset; do
-            grep -qxF "$asset" <<<"$keep" || retry gh release delete-asset "$TAG" "$asset" -R "$GITHUB_REPOSITORY" --yes
-          done < existing.txt
+            retry gh release delete-asset "$TAG" "$asset" -R "$GITHUB_REPOSITORY" --yes
+          done < stale.txt
 
       # Runs after a failed upload or prune too. The token is in this step only.
       - name: Tell the Toolbox to refresh its firmware lists
@@ -685,9 +793,10 @@ jobs:
           echo "$msg" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Create versioned draft release
-        if: env.CHANNEL == 'release'
+        if: env.CHANNEL == 'release' && env.BOARDS == ''
         env:
           BUILT: ${{ steps.collect.outputs.built }}
+          LEFT_OUT: ${{ needs.plan.outputs.left_out }}
         run: |
           set -euo pipefail
           {
@@ -705,6 +814,16 @@ jobs:
             elif [ "$FIRMWARE" = companion-observer ]; then
               echo
               echo "Wi-Fi companion radio and MQTT observer in one image: the MeshCore app connects over Wi-Fi (TCP port 5000) and heard packets go to the configured MQTT brokers. Set up over USB (\`set wifi.ssid\`, \`set wifi.pwd\`, \`set mqtt.iata\`, \`set mqtt1.preset ...\`), then reboot. Shares \`/mqtt.json\` with the repeater observer. The DMC receive filter is included (\`filter on\`). No pull OTA, SNMP, web config portal, fault alerts or self-heal; update over USB. Heltec V3 (no PSRAM) is limited to 150 contacts and 2 MQTT slots."
+            fi
+            if [ "$LEFT_OUT" != "[]" ]; then
+              echo
+              echo "<details><summary>Boards built on request</summary>"
+              echo
+              echo "Nobody downloaded these so far. Open an issue if you need one, and it is added to this release."
+              echo
+              jq -r '.[] | "- `" + . + "`"' <<<"$LEFT_OUT"
+              echo
+              echo "</details>"
             fi
           } > notes.md
 
@@ -733,11 +852,12 @@ jobs:
           BUILT: ${{ steps.collect.outputs.built }}
           MISSING: ${{ steps.collect.outputs.missing }}
           ASSETS: ${{ steps.collect.outputs.assets }}
+          LEFT_OUT: ${{ needs.plan.outputs.left_out }}
         run: |
           {
             echo "### ${TITLE}"
             echo "- tag: \`${TAG}\`, ref \`${REF}\` @ \`${SHORT}\`"
-            echo "- boards built: ${BUILT}, assets: ${ASSETS}"
+            echo "- boards built: ${BUILT}, assets: ${ASSETS}, left out by tier: $(jq length <<<"$LEFT_OUT")"
             if [ -s missing.txt ]; then
               echo "- **failed to build (${MISSING}):**"
               sed 's/^/  - `/; s/$/`/' missing.txt
