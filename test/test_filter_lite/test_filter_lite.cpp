@@ -63,6 +63,11 @@ const bool NO_KEY = true;
 #else
 const bool NO_KEY = false;
 #endif
+#ifdef DMC_NO_FILTER_FORGED
+const bool NO_FORGED = true;
+#else
+const bool NO_FORGED = false;
+#endif
 #ifdef DMC_NO_FILTER_PATH_FIRST
 const bool NO_PATH_FIRST = true;
 #else
@@ -176,6 +181,8 @@ TEST_F(LiteTest, CompiledOutCommandsSaySo) {
     { NO_PATH_FIRST, "filter path first 1", "path first" },
     { NO_KEY, "filter key", "key" },
     { NO_KEY, "filter key add 0123456789ABCDEF", "key" },
+    { NO_FORGED, "filter forged", "forged" },
+    { NO_FORGED, "filter forged add 011e", "forged" },
   };
   for (const auto& c : cases) {
     if (c.off) {
@@ -189,7 +196,7 @@ TEST_F(LiteTest, CompiledOutCommandsSaySo) {
 TEST_F(LiteTest, CompiledOutStatsTopicsSaySo) {
   struct { bool off; const char* topic; } cases[] = {
     { NO_FLOW, "flow" }, { NO_WHITELIST, "whitelist" }, { NO_MULTIPART, "multipart" }, { NO_UNSCOPED, "unscoped" },
-    { NO_ALLOW, "allow" }, { NO_KEY, "key" },
+    { NO_ALLOW, "allow" }, { NO_KEY, "key" }, { NO_FORGED, "forged" },
     { NO_FLOW, "sweep" }, { NO_FLOW, "dead" }, { NO_AGE, "age" },
   };
   for (const auto& c : cases) {
@@ -222,6 +229,8 @@ TEST_F(LiteTest, HelpListsOnlyWhatIsBuilt) {
   EXPECT_EQ(!NO_AGE, inHelp("> filter stats [", "age"));
   EXPECT_EQ(!NO_KEY, inHelp("> filter [", "key"));
   EXPECT_EQ(!NO_KEY, inHelp("> filter stats [", "key"));
+  EXPECT_EQ(!NO_FORGED, inHelp("> filter [", "forged"));
+  EXPECT_EQ(!NO_FORGED, inHelp("> filter stats [", "forged"));
   // the core rules stay on every board
   for (const char* n : { "hops", "rate", "snr", "age", "advert", "channel", "hash", "path", "loop", "sender", "text",
                          "malformed" }) {
@@ -259,6 +268,10 @@ TEST_F(LiteTest, PrefsOfCompiledOutRulesSurviveLoadAndSave) {
   strcpy(p.allow_rules[0].name, "Bob");
   p.allow_rules[0].any = 1;
   p.age_mins = 60;
+  p.forged.run = 4;
+  p.forged.count2 = 1;
+  p.forged.hash[0][0] = 0xFB;
+  p.forged.hash[0][1] = 0x74;
   std::vector<uint8_t>& raw = fs.raw(FILTER_PREFS_FILE);
   raw.assign(reinterpret_cast<const uint8_t*>(&p), reinterpret_cast<const uint8_t*>(&p) + sizeof(p));
 
@@ -281,6 +294,7 @@ TEST_F(LiteTest, PrefsOfCompiledOutRulesSurviveLoadAndSave) {
   EXPECT_STREQ("Bob", q.allow_rules[0].name);
   EXPECT_EQ(1, q.allow_rules[0].any);
   EXPECT_EQ(60, q.age_mins);
+  EXPECT_EQ(0, memcmp(&p.forged, &q.forged, sizeof(p.forged)));
 }
 
 // A whitelist left on in the prefs drops nothing when the whitelist is not built.
