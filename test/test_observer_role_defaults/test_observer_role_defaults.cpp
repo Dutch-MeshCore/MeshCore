@@ -10,6 +10,10 @@
 #define PROGMEM
 #include <Arduino.h>
 
+// Our Arduino.h mock already has a (smaller) File and FILESYSTEM.
+#define File RoleTestFile
+#undef FILESYSTEM
+
 // In-memory stand-in for the Arduino FS API that ObserverConfig.cpp uses.
 class File : public Stream {
 public:
