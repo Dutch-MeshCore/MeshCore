@@ -363,12 +363,18 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
     stats.n_packets_recv = radio_driver.getPacketsRecv();
     stats.n_packets_sent = radio_driver.getPacketsSent();
     stats.total_air_time_secs = getTotalAirTime() / 1000;
-    stats.total_up_time_secs = uptime_millis / 1000;
+    stats.total_up_time_secs = uptime.getMillis() / 1000;
     stats.n_sent_flood = getNumSentFlood();
     stats.n_sent_direct = getNumSentDirect();
     stats.n_recv_flood = getNumRecvFlood();
     stats.n_recv_direct = getNumRecvDirect();
     stats.err_events = _err_flags;
+#ifdef NRF52_PLATFORM
+    // add error flag for watchdog reset on nrf52 boards
+    if(board.getResetReason() & POWER_RESETREAS_DOG_Msk){
+      stats.err_events |= ERR_EVENT_WATCHDOG_RESET;
+    }
+#endif
     stats.last_snr = (int16_t)(radio_driver.getLastSNR() * 4);
     stats.n_direct_dups = std::min<uint32_t>(((SimpleMeshTables *)getTables())->getNumDirectDups(), 0xFFFF);
     stats.n_flood_dups = std::min<uint32_t>(((SimpleMeshTables *)getTables())->getNumFloodDups(), 0xFFFF);
@@ -542,6 +548,7 @@ int MyMesh::handleRequest(ClientInfo *from, uint32_t sender_timestamp, uint8_t r
         && payload_len >= 8 + (size_t)min_deltas_len) {   // declared deltas must be present
       memcpy(&from->extra.sensor.push_tag, &payload[0], 4);
       if (timeout_secs > TELEM_SUBSCRIBE_MAX_SECS) timeout_secs = TELEM_SUBSCRIBE_MAX_SECS;  // impose max
+      memcpy(&from->extra.sensor.push_tag, &payload[0], 4);
       from->extra.sensor.scope_region_id = r->id;
       from->extra.sensor.expiry_timestamp = getRTCClock()->getCurrentTime() + timeout_secs;
       from->extra.sensor.min_deltas_len = min_deltas_len;
@@ -1145,7 +1152,7 @@ void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32
   // mesh clock sync: every verified advert (signature checked by Mesh) is a
   // time sample, except shared contacts, which may be stale re-sends
   if (_mesh_clock.isEnabled() && !isShare(packet)) {
-    if (_mesh_clock.addSample(id.pub_key, timestamp, (uint32_t)(uptime_millis / 1000))) {
+    if (_mesh_clock.addSample(id.pub_key, timestamp, (uint32_t)(uptime.getMillis() / 1000))) {
       checkMeshClock();
     }
   }
@@ -1397,8 +1404,6 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
       , bridge(nullptr)
 #endif
 {
-  last_millis = 0;
-  uptime_millis = 0;
   next_local_advert = next_flood_advert = 0;
   dirty_contacts_expiry = 0;
   last_read_time = (uint32_t)(0 - SENSOR_READ_INTERVAL_SECS * 1000UL);   // first read is due at once
@@ -2083,7 +2088,7 @@ void MyMesh::buildStatsJson(char* buf, size_t buf_size) {
       "\"sent_flood\":%lu,\"sent_direct\":%lu,\"recv_flood\":%lu,\"recv_direct\":%lu,"
       "\"tx_queue\":%d,\"wifi_rssi\":%s,\"network_medium\":\"%s\","
       "\"ip\":\"%s\",\"ip6\":\"%s\",\"mqtt_queue\":%d,\"slots\":[",
-      (unsigned long)(uptime_millis / 1000), (unsigned)board.getBattMilliVolts(),
+      (unsigned long)(uptime.getMillis() / 1000), (unsigned)board.getBattMilliVolts(),
       (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
       (unsigned long)ESP.getMaxAllocHeap(),
       (int)_radio->getNoiseFloor(), (int)radio_driver.getLastRSSI(),
@@ -2287,7 +2292,7 @@ void MyMesh::checkMeshClock() {
 #endif
   uint32_t new_time;
   uint32_t now = getRTCClock()->getCurrentTime();
-  if (_mesh_clock.poll(now, (uint32_t)(uptime_millis / 1000), &new_time)) {
+  if (_mesh_clock.poll(now, (uint32_t)(uptime.getMillis() / 1000), &new_time)) {
     getRTCClock()->setCurrentTime(new_time);
     MESH_DEBUG_PRINTLN("mesh clock: set to %lu (was %lu)", (unsigned long)new_time, (unsigned long)now);
   }
@@ -2587,7 +2592,7 @@ void MyMesh::publishFilterStatsIfDue(uint32_t now) {
   v.origin = origin;
   v.origin_id = self_pubkey_hex;
   v.timestamp = timestamp;
-  v.uptime_secs = (uint32_t)(uptime_millis / 1000);
+  v.uptime_secs = (uint32_t)(uptime.getMillis() / 1000);
 
   // Per-boot id so an analyzer can tell a counter reset (reboot / clear stats)
   // from a genuine drop in the rate. Seeded once from the boot-time wall clock.
@@ -2739,7 +2744,7 @@ void MyMesh::publishConfigIfDue(uint32_t now) {
   v.origin = origin;
   v.origin_id = self_pubkey_hex;
   v.timestamp = timestamp;
-  v.uptime_secs = (uint32_t)(uptime_millis / 1000);
+  v.uptime_secs = (uint32_t)(uptime.getMillis() / 1000);
   static uint16_t s_cfg_boot_id = 0;
   if (s_cfg_boot_id == 0) s_cfg_boot_id = (uint16_t)((getRTCClock()->getCurrentTime() & 0xFFFF) | 1);
   v.boot_id = s_cfg_boot_id;
@@ -2757,8 +2762,7 @@ void MyMesh::publishConfigIfDue(uint32_t now) {
 void MyMesh::loop() {
   // Update before dispatching requests, including across millis() wrap.
   uint32_t now = millis();
-  uptime_millis += uint32_t(now - last_millis);
-  last_millis = now;
+  uptime.update();
 
   // Check radio FIRST to ensure we don't miss incoming packets
   // MQTT processing runs in a separate FreeRTOS task on Core 0, so we don't call bridge.loop() here
@@ -3031,7 +3035,7 @@ void MyMesh::pushSNMPStats(uint32_t now) {
     (int16_t)(radio_driver.getLastSNR() * 4),
     getNumSentFlood(), getNumSentDirect(),
     getNumRecvFlood(), getNumRecvDirect(),
-    getTotalAirTime() / 1000, uptime_millis / 1000);
+    getTotalAirTime() / 1000, uptime.getMillis() / 1000);
 
   int neighbour_count = 0;
 #if MAX_NEIGHBOURS

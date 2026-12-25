@@ -8,18 +8,21 @@
 struct TxBudget {
   unsigned long budget_ms = 0;
   unsigned long last_update = 0;
+  float carry = 0;   // fraction of a ms earned but not yet added
 
   void reset(unsigned long now, unsigned long window_ms, float duty_cycle) {
     budget_ms = (unsigned long)(window_ms * duty_cycle);
     last_update = now;
+    carry = 0;
   }
 
   void refill(unsigned long now, unsigned long window_ms, float duty_cycle) {
     unsigned long elapsed = now - last_update;
     unsigned long max_budget = (unsigned long)(window_ms * duty_cycle);
-    unsigned long add = (unsigned long)(elapsed * duty_cycle);
-    if (add > 0) {
-      budget_ms += add;
+    float add = elapsed * duty_cycle + carry;   // truncating the fraction lost up to 1 ms per call
+    if (add >= 1.0f) {
+      budget_ms += (unsigned long)add;
+      carry = add - (unsigned long)add;
       if (budget_ms > max_budget) budget_ms = max_budget;
       last_update = now;
     }
