@@ -384,6 +384,12 @@ void setup() {
 #endif
   ui_task.begin(disp, &sensors, the_mesh.getNodePrefs(), &interface_manager, &the_mesh, the_mesh.getBLEPin(), FIRMWARE_VERSION, FIRMWARE_BUILD_DATE);
   the_mesh.setListener(&ui_task);
+#ifdef WITH_MQTT_BRIDGE
+  ui_task.setUplinkStatus([](int& connected, int& configured) {
+    connected = the_mesh.getObserver().connectedSlots();
+    configured = the_mesh.getObserver().configuredSlots();
+  });
+#endif
 #ifdef EINK_REFRESH_LOOP
   if (disp != NULL) disp->setBusyHook(loopDuringDisplayRefresh);
 #endif

@@ -26,6 +26,7 @@
 #include <helpers/DutyCycleLimits.h>
 #include <helpers/StatsFormatHelper.h>
 #include <helpers/ClientACL.h>
+#include <helpers/CliAwaitPolicy.h>
 #include <helpers/ReplyEchoGuard.h>
 #include <helpers/RegionMap.h>
 #include <helpers/RoutingPolicy.h>
@@ -133,6 +134,24 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
   RegionMap region_map, temp_map;
   ClientACL acl;
   ReplyEchoGuard _reply_echo;
+#if defined(WITH_MQTT_BRIDGE) && defined(ESP_PLATFORM)
+  // One remote CLI reply held until its background job (ping / ota check) ends.
+  struct PendingCliReply {
+    bool active = false;
+    const char* poll = nullptr;
+    mesh::Identity id;
+    uint8_t secret[PUB_KEY_SIZE];
+    uint8_t out_path[MAX_PATH_SIZE];
+    uint8_t out_path_len = 0;
+    uint8_t path_hash_size = 0;
+    uint32_t sender_timestamp = 0;
+    uint32_t started_ms = 0;
+    uint32_t last_poll_ms = 0;
+    char prefix[3];
+    uint8_t prefix_len = 0;
+  } _pending_cli;
+  void pollPendingCliReply();
+#endif
   CommonCLI _cli;
   unsigned long dirty_contacts_expiry;
   uint8_t reply_data[MAX_PACKET_PAYLOAD];
@@ -299,9 +318,7 @@ protected:
   void sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, uint8_t path_hash_size);
 
   // Build the DHCP hostname from the current node name and hand it to the
-  // link. Only automatic links carry one: a plain Wi-Fi observer keeps the
-  // framework default, and changing that for the existing fleet is a separate
-  // decision.
+  // link (Wi-Fi and Ethernet), so the router's lease list shows the node name.
   void applyNetworkHostname(const char* when);
 
 public:
@@ -458,7 +475,7 @@ public:
 
   bool runMqttNtpDiag(char* reply, size_t reply_size, bool verbose) override {
     if (!bridge || !bridge->isRunning()) return false;
-    return bridge->ntpDiag(reply, reply_size, verbose);
+    return bridge->ntpDiag(reply, reply_size, verbose, verbose);
   }
 #endif
 

@@ -313,6 +313,18 @@ TEST(MQTTPrefsSerializer, RepairsSemanticRanges) {
   EXPECT_EQ(60, prefs.alert_min_interval_min);
 }
 
+TEST(MQTTPrefsSerializer, RepairsTxModeToCallerDefault) {
+  MQTTPrefs prefs = defaults();
+  prefs.mqtt_tx_enabled = 1;  // companion default
+  InputStream input("{version:1,mqtt:{tx_enabled:7}}");
+  MQTTPrefsSerializer serializer(&prefs);
+  ASSERT_TRUE(serializer.loadSerial(input));
+  bool repaired = false;
+  ASSERT_TRUE(serializer.apply(&repaired));
+  EXPECT_TRUE(repaired);
+  EXPECT_EQ(1, prefs.mqtt_tx_enabled);
+}
+
 TEST(MQTTPrefsSerializer, RepairsTextValuesToSafeDefaults) {
   MQTTPrefs prefs = defaults();
   InputStream input(
@@ -1062,7 +1074,7 @@ TEST(MQTTPrefsSerializer, ObserverSettingsSavePreservesPollConfiguration) {
   EXPECT_EQ(1, saved.poll_requests);
   EXPECT_EQ(3, saved.poll_limit);
   char saved_target[65];
-  poll::formatTargetHex(saved.poll_targets[0], saved_target);
+  mesh_poll::formatTargetHex(saved.poll_targets[0], saved_target);
   EXPECT_EQ(target, saved_target);
   EXPECT_EQ(MQTT_POLL_PW_CUSTOM, saved.poll_pw_mode[0]);
   EXPECT_STREQ("guest-password", saved.poll_pw[0]);

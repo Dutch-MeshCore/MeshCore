@@ -10,6 +10,7 @@
 #ifdef WITH_MQTT_BRIDGE
 #include "CommonCLI.h"   // StrHelper and shared CLI helpers
 #include "OtaChannel.h"
+#include "ui/OtaDisplayStatus.h"
 #include "TxtDataHelpers.h"
 #include "AlertReporter.h"  // for alertReporterBannedChannelMatch[Hex]()
 #include "MQTTObserverValidation.h"  // pure input validators (host-testable)
@@ -20,11 +21,14 @@
 #include <climits>
 #include <new>
 #ifdef ESP_PLATFORM
+#include "LinkPing.h"
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#ifndef NETWORK_ETHERNET_ONLY
 #include <esp_wifi.h>
 #include <esp_arduino_version.h>
 #include "ESP32Ipv6Preference.h"
+#endif
 #endif
 #ifdef WITH_MQTT_BRIDGE
 #include "bridges/MQTTBridge.h"
@@ -551,7 +555,7 @@ bool ObserverConfig::handleSetCmd(uint32_t sender_timestamp, const char* config,
       _mqtt_prefs.wifi_power_save = ps_value;
       if (!persistObserverPrefs(reply)) return true;
       const char* ps_name = WifiPowerSavePolicy::nameFor(ps_value);
-#ifdef ESP_PLATFORM
+#if defined(ESP_PLATFORM) && !defined(NETWORK_ETHERNET_ONLY)
       if (strcmp(activeNetworkLink().mediumName(), "wifi") == 0 &&
           activeNetworkLink().isConnected()) {
         // Same mapping the link applies on every association, so this cannot
@@ -584,7 +588,7 @@ bool ObserverConfig::handleSetCmd(uint32_t sender_timestamp, const char* config,
       } else {
         sprintf(stored, "%u dBm", (unsigned)tx_value);
       }
-#ifdef ESP_PLATFORM
+#if defined(ESP_PLATFORM) && !defined(NETWORK_ETHERNET_ONLY)
       // The radio quantizes the request per chip, so report its readback.
       const int8_t applied = activeNetworkLink().setWifiTxPower(tx_value);
       if (applied >= 0) {
@@ -1281,6 +1285,10 @@ bool ObserverConfig::handleGetCmd(uint32_t sender_timestamp, const char* config,
     activeNetworkLink().formatDiagnostics(reply, 160);
   } else if (strcmp(config, "link.dns") == 0) {
     activeNetworkLink().formatDns(reply, 160);
+#ifdef ESP_PLATFORM
+  } else if (strcmp(config, "link.ping") == 0) {
+    LinkPing::formatStatus(reply, 160);
+#endif
   } else if (memcmp(config, "link.status", 11) == 0 ||
              memcmp(config, "wifi.status", 11) == 0) {
     NetworkLink& network = activeNetworkLink();
@@ -1381,7 +1389,7 @@ bool ObserverConfig::handleGetCmd(uint32_t sender_timestamp, const char* config,
     } else {
       sprintf(stored, "%u dBm", (unsigned)_mqtt_prefs.wifi_tx_power);
     }
-#ifdef ESP_PLATFORM
+#if defined(ESP_PLATFORM) && !defined(NETWORK_ETHERNET_ONLY)
     const int8_t applied = activeNetworkLink().appliedWifiTxPower();
     if (applied >= 0) {
       char applied_dbm[8];
@@ -1452,6 +1460,28 @@ bool ObserverConfig::handleGetCmd(uint32_t sender_timestamp, const char* config,
 
 bool ObserverConfig::handleCommand(uint32_t sender_timestamp, char* command, char* reply) {
 #ifdef WITH_MQTT_BRIDGE
+#ifdef ESP_PLATFORM
+  const int recovery = mqttRecoverySlot(command, MAX_MQTT_SLOTS);
+  if (recovery >= 0) {
+    if (_callbacks->isDeferredOtaUpdatePending()) {
+      strcpy(reply, "ERR: OTA update pending");
+    } else {
+      MQTTBridge::requestSlotRecovery(recovery, reply, 160);
+    }
+    return true;
+  }
+  if (strncmp(command, "ping", 4) == 0 && (command[4] == '\0' || command[4] == ' ')) {
+    LinkPing::start(command + 4, reply, 160, sender_timestamp == 0);
+    return true;
+  }
+#endif
+#if defined(ESP_PLATFORM) && defined(TEST_LINK_STALL)
+  if (sender_timestamp == 0 && strcmp(command, "test link.stall") == 0) {
+    strcpy(reply, activeNetworkLink().testLinkStall()
+                    ? "OK - DNS set to 192.0.2.1" : "ERR: Wi-Fi DNS test unavailable");
+    return true;
+  }
+#endif
   if (memcmp(command, "clear crash", 11) == 0) {
     strcpy(reply, CrashReport::clear() ? "OK - crash dump cleared" : "ERR: crash dump erase failed");
     return true;
@@ -1511,7 +1541,8 @@ bool ObserverConfig::handleCommand(uint32_t sender_timestamp, char* command, cha
       if (_callbacks->isDeferredOtaUpdatePending()) {
         strcpy(reply, "ERR: OTA update pending; retry check later");
       } else {
-        _board->otaCheck(*_ota_channel, _callbacks->getFirmwareVer(), reply);
+        _board->otaCheck(*_ota_channel, _callbacks->getFirmwareVer(), reply,
+                         sender_timestamp == 0);
       }
     } else {
       // `ota update`: cheap pre-check first (plain HTTP, bridge stays up). Only
@@ -1541,6 +1572,9 @@ bool ObserverConfig::handleCommand(uint32_t sender_timestamp, char* command, cha
         // Update is DEFERRED so this ack goes out over the mesh before the flash
         // blocks the loop and reboots (the app loop runs it shortly).
         if (_callbacks->beginDeferredOtaUpdate()) {
+#if OTA_DISPLAY_FEEDBACK
+          OtaDisplay::begin(OtaDisplay::Source::Manifest);
+#endif
           if (target[0]) {
             snprintf(reply, 160, "Updating to %s; reboots when done (~30s offline). Check 'ver' after.", target);
           } else {

@@ -69,6 +69,12 @@ class NetworkLink {
   virtual void lockSwitching() {}
   virtual void unlockSwitching() {}
 
+  virtual void noteResolveFailure(bool corroborates) { (void)corroborates; }
+  virtual void noteNetworkProof() {}
+#ifdef TEST_LINK_STALL
+  virtual bool testLinkStall() { return false; }
+#endif
+
   virtual bool isConnected() const = 0;
   virtual IPAddress localIP() const = 0;
   // First global (else unique-local) IPv6 address; writes "-" and returns
@@ -77,6 +83,7 @@ class NetworkLink {
     if (out && out_size) snprintf(out, out_size, "-");
     return false;
   }
+  virtual IPAddress gatewayIP() const = 0;
   virtual int rssi() const = 0;  // INT_MIN when the selected medium has no RSSI.
   virtual bool resolveHost(const char* hostname, IPAddress& address) const = 0;
   virtual void formatDiagnostics(char* reply, size_t reply_size) const = 0;

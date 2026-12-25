@@ -343,6 +343,7 @@ class MQTTPrefsSerializer : public ConfigSerializer {
     int32_t _config_enabled;   // DMC `config` topic (set mqtt.config)
     int32_t _breaker_min;
     int32_t _selfheal;
+    int32_t _default_tx;
     char _default_iata[sizeof(MQTTPrefs::mqtt_iata)];
     bool _seen_origin = false, _seen_iata = false, _seen_packets = false;
     bool _seen_raw = false, _seen_tx = false, _seen_rx = false, _seen_advert_verify = false;
@@ -386,6 +387,7 @@ class MQTTPrefsSerializer : public ConfigSerializer {
           _rx_enabled(prefs->mqtt_rx_enabled), _advert_verify(prefs->mqtt_advert_verify),
           _config_enabled(prefs->mqtt_config_enabled),
           _breaker_min(prefs->mqtt_breaker_probe_min), _selfheal(prefs->mqtt_selfheal_enabled),
+          _default_tx(defaults->mqtt_tx_enabled <= 2 ? defaults->mqtt_tx_enabled : 2),
           _status(prefs), _neighbors(prefs), _filter_stats(prefs),
           _owner(prefs), _slot1(prefs, 0), _slot2(prefs, 1),
           _slot3(prefs, 2), _slot4(prefs, 3),
@@ -408,7 +410,7 @@ class MQTTPrefsSerializer : public ConfigSerializer {
     void apply(bool* repaired) {
       if (_packets_enabled < 0 || _packets_enabled > 1) { _packets_enabled = 1; *repaired = true; }
       if (_raw_enabled < 0 || _raw_enabled > 1) { _raw_enabled = 0; *repaired = true; }
-      if (_tx_enabled < 0 || _tx_enabled > 2) { _tx_enabled = 2; *repaired = true; }
+      if (_tx_enabled < 0 || _tx_enabled > 2) { _tx_enabled = _default_tx; *repaired = true; }
       if (_rx_enabled < 0 || _rx_enabled > 1) { _rx_enabled = 1; *repaired = true; }
       if (_config_enabled < 0 || _config_enabled > 1) { _config_enabled = 0; *repaired = true; }
       if (_advert_verify < 0 || _advert_verify > 1) { _advert_verify = 0; *repaired = true; }

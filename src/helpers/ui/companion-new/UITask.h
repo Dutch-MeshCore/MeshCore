@@ -51,6 +51,8 @@ struct DiscoveredNode {
 #endif
 
 class UITask : public AbstractUITask {
+  void pollScreenInput();
+  void updateScreen();
   DisplayDriver* _display;
   SensorManager* _sensors;
   BaseChatMesh* the_mesh;
@@ -130,6 +132,20 @@ public:
   // The mesh is held as BaseChatMesh*, so the companion observer is handed in separately.
   void setObserver(const CompanionObserver* observer) { _observer = observer; }
   const CompanionObserver* getObserver() const { return _observer; }
+#endif
+
+#ifdef WITH_MQTT_BRIDGE
+  // MQTT observer uplink counts for the home screen, supplied by the firmware
+  typedef void (*UplinkStatusFn)(int& connected, int& configured);
+  void setUplinkStatus(UplinkStatusFn fn) { _uplink_status = fn; }
+  bool getUplinkStatus(int& connected, int& configured) const {
+    if (_uplink_status == NULL) return false;
+    _uplink_status(connected, configured);
+    return configured > 0;
+  }
+private:
+  UplinkStatusFn _uplink_status = NULL;
+public:
 #endif
 
   bool isBuzzerQuiet() { 

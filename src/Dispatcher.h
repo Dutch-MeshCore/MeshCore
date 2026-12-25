@@ -152,6 +152,7 @@ class Dispatcher {
   unsigned long next_floor_calib_time, next_agc_reset_time;
   bool  prev_isrecv_mode;
   bool  nf_restart_pending;  // see requestNoiseFloorRestart()
+  bool  loop_started;
   uint32_t n_sent_flood, n_sent_direct;
   uint32_t n_recv_flood, n_recv_direct;
   TxBudget _budget[2];     // airtime budget per radio preset (0 = home; 1 only used by radio2)
@@ -182,6 +183,7 @@ protected:
     radio_nonrx_start = 0;
     prev_isrecv_mode = true;
     nf_restart_pending = false;
+    loop_started = false;
     duty_cycle_window_ms = 3600000;
     last_radio_active_ms = 0;
     _active_preset = _ctx_preset = 0;
