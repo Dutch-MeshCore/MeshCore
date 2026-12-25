@@ -306,14 +306,14 @@ Find more information in [packet_filter_reference.md](packet_filter_reference.md
 
 Configuration and statistics are kept apart: `filter <setting>` shows and changes a setting, `filter stats <topic>` reports what that setting dropped.
 
-**STM32 repeaters** (wio-e5, wio-e5-mini, RAK3x72, Tiny Relay, Nucleo WL55JC) leave out `filter flow`, `filter whitelist`, `filter advert time`, `filter hops unscoped`, `filter multipart`, `filter watch`, `filter allow`, `filter path first` and `filter key` for lack of flash; those reply `> Filter: <name> not supported on this board`. See [STM32 repeaters](packet_filter_reference.md#stm32-repeaters-256-kb-flash).
+**STM32 repeaters** (wio-e5, wio-e5-mini, RAK3x72, Tiny Relay, Nucleo WL55JC) leave out `filter flow`, `filter whitelist`, `filter advert time`, `filter hops unscoped`, `filter multipart`, `filter watch`, `filter allow`, `filter path first`, `filter key` and `filter forged` for lack of flash; those reply `> Filter: <name> not supported on this board`. See [STM32 repeaters](packet_filter_reference.md#stm32-repeaters-256-kb-flash).
 
 ---
 
 ### Enabling and resetting
 **Usage:**
 - `filter help` — the core commands and the help groups
-- `filter help <group>` — one group's settings and their `filter stats` topics; groups: `limits` (hops, rate, snr, age, advert, multipart, flow), `route` (path, loop, hash), `channels` (channel, whitelist, watch), `content` (sender, text, allow, malformed)
+- `filter help <group>` — one group's settings and their `filter stats` topics; groups: `limits` (hops, rate, snr, age, advert, multipart, flow), `route` (path, loop, hash, key, forged), `channels` (channel, whitelist, watch), `content` (sender, text, allow, malformed)
 - `filter on`
 - `filter off`
 - `filter reset` — restore the default settings (counters are not affected)
@@ -595,6 +595,24 @@ filter whitelist on
 - `from`: the rule to start the list at; a reply that cannot hold every rule ends with `more: <n>`.
 
 **Note:** Matches the full public key carried by adverts (the origin) and logins (the ANON_REQ sender). The longest matching prefix decides. Checked before every other filter rule, for flood and direct packets, and also for access-list contacts. Follows `filter on/off` and `filter dryrun`. See [packet_filter_reference.md](packet_filter_reference.md#full-key-rules).
+
+---
+
+### Made-up hops (GRP_TXT, GRP_DATA)
+**Usage:**
+- `filter forged list [from]`
+- `filter forged add <hash,hash,...>`
+- `filter forged remove <hash,hash,...>`
+- `filter forged clear`
+- `filter forged run <2-8>`
+- `filter stats forged`: list size, run and drops
+
+**Parameters:**
+- `hash`: A path hash of 4 or 6 hex digits (2 or 3 bytes), comma separated without spaces. Up to 128.
+- `run`: How many hops from the start of the path must all be on the list. Default `3`.
+- `from`: the entry to start the list at; a reply that cannot hold every entry ends with `more: <n>`.
+
+**Note:** Drops a channel flood whose first `run` hops are all listed, in any order. Empty (inactive) by default. Hops are only compared with entries of the same width. For the list and its false positives see [packet_filter_reference.md](packet_filter_reference.md#made-up-hops).
 
 ---
 
