@@ -225,8 +225,10 @@ Find more information in [neighbour_discovery_reference.md](neighbour_discovery_
 | 1 | `ERR_EVENT_FULL` | A packet failed to send because the memory pool was full. |
 | 2 | `ERR_EVENT_CAD_TIMEOUT` | After waiting 4 seconds for a gap, a packet was transmitted into a busy network. |
 | 4 | `ERR_EVENT_STARTRX_TIMEOUT` | The radio was out of receive mode for more than 8 seconds. |
+| 8 | `ERR_EVENT_WATCHDOG_RESET` | nRF52 only: the watchdog restarted the node. Shown in the app's repeater status, not by `stats-core`. |
+| 16 | `ERR_EVENT_RADIO_WATCHDOG` | The [radio watchdog](#view-or-change-the-radio-watchdog-interval) reset a radio that had stopped receiving. This was 8 in older firmware. |
 
-Flags stay set until the node reboots or `clear stats` is run.
+Flags stay set until the node reboots or `clear stats` is run. `clear stats` doesn't clear `ERR_EVENT_WATCHDOG_RESET`.
 
 ---
 
@@ -917,6 +919,20 @@ Refer to the node's manual for the correct settings to use.
 - `get fan` reports the mode, the measured temperature, whether the fan is running, and the remaining cooldown, e.g. `> auto 52.4C fan=on cd=18s`. The temperature reads `n/a` when the NTC value is implausible.
 - In `auto` the fan starts at `fan.hi` and stops at `fan.lo`; the gap between them is what keeps it from chattering around one threshold.
 - `fan.lo` and `fan.hi` are set-only: `get fan` reports the mode and current state, not the thresholds.
+
+---
+
+#### View or change extra side-detector spreading factors (LR2021 only)
+**Usage:**
+- `get extra.sf`
+- `set extra.sf <sf1> [<sf2> <sf3>]`
+
+**Parameters:**
+- `sf1`, `sf2`, `sf3`: Up to 3 space-separated spreading factors for LR2021 side detectors
+
+**Notes:**
+- Only available on builds with `USE_LR2021` defined.
+- `get extra.sf` prints the configured spreading factors as a comma-separated list, or `No extra SF configured` if none are set.
 
 ---
 
@@ -1970,7 +1986,7 @@ region save
 ---
 
 #### GPS anti-spoofing guard (When built with `GPS_GUARD`)
-With `GPS_GUARD`, a fix becomes the node's last fix (position, telemetry, adverts) only after it passes plausibility checks: at least `GPS_GUARD_MIN_SATS` satellites, HDOP ≤ `GPS_GUARD_MAX_HDOP10`/10, inside the optional build-time region (`GPS_GUARD_LAT_MIN/MAX`, `GPS_GUARD_LON_MIN/MAX`), within the fence around the node's configured `lat`/`lon` (if set), no jump faster than `GPS_GUARD_MAX_SPEED_KMH`, and `GPS_GUARD_STABLE_FIXES` consistent fixes in a row. An unverified position is never reported.
+With `GPS_GUARD`, a fix becomes the node's last fix (position, telemetry, adverts) only after it passes plausibility checks: a position on Earth (latitude within ±90°, longitude within ±180°), at least `GPS_GUARD_MIN_SATS` satellites, HDOP ≤ `GPS_GUARD_MAX_HDOP10`/10, inside the optional build-time region (`GPS_GUARD_LAT_MIN/MAX`, `GPS_GUARD_LON_MIN/MAX`), within the fence around the node's configured `lat`/`lon` (if set), no jump faster than `GPS_GUARD_MAX_SPEED_KMH`, and `GPS_GUARD_STABLE_FIXES` consistent fixes in a row. An unverified position is never reported.
 
 GPS time is written to the clock only while such a fix is current, never earlier than the firmware build date, and, once the clock holds a plausible time (from the build date to 10 years after it), only within `GPS_GUARD_TIME_MAX_STEP` seconds for the first sync and within clock drift (`GPS_GUARD_TIME_DRIFT_BASE` s + `GPS_GUARD_TIME_DRIFT_PPM`) afterwards. Setting the clock manually (`time`, `clock sync`) resets that anchor. A clock outside that window (e.g. a bogus date in 2080) is corrected by the first trusted fix.
 
@@ -2103,7 +2119,7 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 - `advert`: uplink only this node's own advert packets (self-originated advertisements only — forwarded adverts from other nodes are filtered out)
 - `off`: disable TX packet uplinking
 
-**Default:** `advert`
+**Default:** `advert` on repeaters and room servers; `on` on companion observers, which originate their own traffic
 
 > **Note:** `mqtt.rx` and `mqtt.tx` take effect immediately — no restart required. Both can be enabled simultaneously.
 
@@ -2257,6 +2273,17 @@ See [Recover one broker](../MQTT_IMPLEMENTATION.md#recover-one-broker).
 **Default:** `off`
 
 > **Note:** When the observer is stuck in a state only a reboot clears, the node sends an alert and reboots 1 min later. The states are a bridge stop that never completed (10 min), an MQTT client that could not be stopped (30 min), and every slot down for 2 h while NTP shows the internet is reachable. The all-slots-down hold adds up to 30 min of per-node random delay, chosen once at boot. Slots refused by their broker (wrong credentials) do not count. A node must be up 30 min first, each consecutive self-heal reboot doubles the wait (up to 8x), and after 5 in a row it only alerts. All-slots-down gets one reboot per outage, and only if no self-heal reboot of any cause has occurred since the last healthy period; after that it only alerts. Ten healthy minutes resets the count and re-arms all-slots-down, either with a connected slot or with the bridge deliberately off and clean. `get` also shows the last self-heal cause and count, or `none`. The repeater keeps working in all of these states.
+
+---
+
+#### View or change webconfig autostart (MQTT observer only, ESP32 with PSRAM)
+**Usage:**
+- `get webconfig.autostart`
+- `set webconfig.autostart <on|off>`
+
+**Default:** `off`
+
+> **Note:** Only boards with PSRAM support this; on others `set` is refused and `get` shows `off (needs PSRAM)`, because an always-on portal takes internal heap the MQTT TLS connections need. When on, the node starts the LAN web portal by itself on every boot once its network has an address (admin password login, same as `start webconfig`), and retries every 30 s if the start fails. It never raises the open setup AP. The autostarted portal does not pin the network route, so Ethernet/WiFi failover and WiFi stall recovery keep working. `stop webconfig` pauses autostart until the next reboot. While the portal runs it holds port 80, so `start ota` needs `stop webconfig` first. Turning it off does not stop a running portal.
 
 ---
 

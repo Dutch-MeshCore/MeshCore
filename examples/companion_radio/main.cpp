@@ -99,8 +99,8 @@ MultiSerialInterface interface_manager;
     DataStore store(InternalFS, QSPIFlash, rtc_clock);
   #else
     #if defined(EXTRAFS)
-      #include <CustomLFS.h>
-      CustomLFS ExtraFS(0xD4000, 0x19000, 128);
+      #include "LockedLFS.h"
+      LockedLFS ExtraFS(0xD4000, 0x19000, 128);
       DataStore store(InternalFS, ExtraFS, rtc_clock);
     #else
       DataStore store(InternalFS, rtc_clock);
@@ -395,9 +395,6 @@ void setup() {
 #endif
 #endif
 
-#if defined(NRF52_PLATFORM)
-  board.startWatchdog(NRF52_WATCHDOG_SECS);
-#endif
   board.onBootComplete();
 }
 
@@ -429,9 +426,6 @@ void loop() {
 #endif
   rtc_clock.tick();
   board.loop();
-#if defined(NRF52_PLATFORM)
-  board.feedWatchdog();
-#endif
 #ifdef HAS_EXTERNAL_WATCHDOG
   external_watchdog.loop();
 #endif

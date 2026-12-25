@@ -31,6 +31,7 @@
 #include "helpers/bridges/ObserverBridgeControl.h"
 #define WITH_BRIDGE
 #include "helpers/esp32/WebConfigServer.h"   // defines WITH_WEBCONFIG on ESP32
+#include "helpers/WebConfigAutostartPolicy.h"
 #endif
 
 #ifdef WITH_SNMP
@@ -127,8 +128,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
 #endif
 {
   FILESYSTEM* _fs;
-  uint32_t last_millis;
-  uint64_t uptime_millis;
+  MonotonicMillis uptime;
   unsigned long next_local_advert, next_flood_advert;
   bool _logging;
 #ifdef DISPLAY_ACTIVITY_DASHBOARD
@@ -184,7 +184,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
   BatteryGate bat_gate;               // low-battery relay suspension (state + counters)
   unsigned long next_bat_gate_check;  // battery gate: next battery reading
 
-  uint32_t getUptimeSecs() const { return (uint32_t)(uptime_millis / 1000); }
+  uint32_t getUptimeSecs() const { return (uint32_t)(uptime.getMillis() / 1000); }
   // set/get bat.gate[.cut|.resume|.status]; false when `command` is not one of them
   bool handleBatGateCommand(const char* command, char* reply);
   void formatBatGateStatus(char* reply);
@@ -224,6 +224,12 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
 #endif
 #ifdef WITH_WEBCONFIG
   WebConfigServer* _webconfig = NULL;  // heap-allocated while running, freed on stop
+  bool _wc_operator_stopped = false;    // `stop webconfig` this boot pauses autostart
+  bool _wc_autostart_retry = false;
+  bool _wc_autostart_fail_logged = false;
+  uint32_t _wc_autostart_last_attempt = 0;
+  bool ensureWebConfig();
+  void maybeAutostartWebConfig();
 #endif
 
 #if defined(WITH_MQTT_NEIGHBORS)
