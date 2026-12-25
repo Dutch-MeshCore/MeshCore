@@ -135,7 +135,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
   BatteryGate bat_gate;               // low-battery relay suspension (state + counters)
   unsigned long next_bat_gate_check;  // battery gate: next battery reading
 
-  uint32_t getUptimeSecs() const { return (uint32_t)(uptime_millis / 1000); }
+  uint32_t getUptimeSecs() const { return (uint32_t)(uptime.getMillis() / 1000); }
   // set/get bat.gate[.cut|.resume|.status]; false when `command` is not one of them
   bool handleBatGateCommand(const char* command, char* reply);
   void formatBatGateStatus(char* reply);

@@ -1021,7 +1021,7 @@ void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32
   // mesh clock sync: every verified advert (signature checked by Mesh) is a
   // time sample, except shared contacts, which may be stale re-sends
   if (_mesh_clock.isEnabled() && !isShare(packet)) {
-    if (_mesh_clock.addSample(id.pub_key, timestamp, (uint32_t)(uptime_millis / 1000))) {
+    if (_mesh_clock.addSample(id.pub_key, timestamp, (uint32_t)(uptime.getMillis() / 1000))) {
       checkMeshClock();
     }
   }
@@ -1839,7 +1839,7 @@ void MyMesh::checkMeshClock() {
 #endif
   uint32_t new_time;
   uint32_t now = getRTCClock()->getCurrentTime();
-  if (_mesh_clock.poll(now, (uint32_t)(uptime_millis / 1000), &new_time)) {
+  if (_mesh_clock.poll(now, (uint32_t)(uptime.getMillis() / 1000), &new_time)) {
     getRTCClock()->setCurrentTime(new_time);
     MESH_DEBUG_PRINTLN("mesh clock: set to %lu (was %lu)", (unsigned long)new_time, (unsigned long)now);
   }
