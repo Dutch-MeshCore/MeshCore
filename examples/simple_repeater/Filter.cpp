@@ -50,6 +50,11 @@
 #else
   #define FH_KEY ""
 #endif
+#ifndef DMC_NO_FILTER_FORGED
+  #define FH_FORGED "|forged"
+#else
+  #define FH_FORGED ""
+#endif
 #ifndef DMC_NO_FILTER_ALLOW
   #define FH_ALLOW "|allow"
 #else
@@ -62,8 +67,8 @@ static const char FILTER_HELP_LIMITS[] =
     "> filter [hops|rate|snr" FH_AGE "|advert" FH_MULTIPART FH_FLOW "]\n"
     "> filter stats [hops|rate|snr" FH_AGE "|advert" FH_UNSCOPED FH_MULTIPART FH_FLOW FH_FLOW_GUARD "]";
 static const char FILTER_HELP_ROUTE[] =
-    "> filter [path|loop|hash" FH_KEY "]\n"
-    "> filter stats [path|loop|hash" FH_KEY "]";
+    "> filter [path|loop|hash" FH_KEY FH_FORGED "]\n"
+    "> filter stats [path|loop|hash" FH_KEY FH_FORGED "]";
 static const char FILTER_HELP_CHANNELS[] =
     "> filter [channel" FH_WHITELIST FH_WATCH "]\n"
     "> filter stats [channel" FH_WHITELIST "]";
@@ -129,6 +134,8 @@ static const char FILTER_DEAD_ERR[] =
     "> Filter: syntax error 'filter flow dead <requests 1-50> <minutes 1-1440> | off'";
 static const char FILTER_KEY_HELP[] =
     "> filter key [ list [from] | clear | add <hex 8-16 digits> [secs] | remove <hex> ]";
+static const char FILTER_FORGED_HELP[] =
+    "> filter forged [ list [from] | clear | add <hash,hash,...> | remove <hash,...> | run <2-8> ]";
 static const char FILTER_WATCH_NAME_ERR[] =
     "> Filter: error watch is #name, or <name> <hex key>";
 
@@ -155,6 +162,9 @@ static const char* const FILTER_ABSENT_COMMANDS[] = {
 #endif
 #ifdef DMC_NO_FILTER_KEY
   "key",
+#endif
+#ifdef DMC_NO_FILTER_FORGED
+  "forged",
 #endif
 #ifdef DMC_NO_FILTER_AGE
   "age",
@@ -190,6 +200,9 @@ static const char* const FILTER_ABSENT_TOPICS[] = {
 #endif
 #ifdef DMC_NO_FILTER_KEY
   "key",
+#endif
+#ifdef DMC_NO_FILTER_FORGED
+  "forged",
 #endif
   nullptr
 };
@@ -234,6 +247,7 @@ static_assert(sizeof(FILTER_ALLOW_HELP) <= FILTER_REPLY_SIZE, "filter allow help
 static_assert(sizeof(FILTER_WHITELIST_HELP) <= FILTER_REPLY_SIZE, "filter whitelist help text no longer fits the reply buffer");
 static_assert(sizeof(FILTER_FLOW_HELP) <= FILTER_REPLY_SIZE, "filter flow help text no longer fits the reply buffer");
 static_assert(sizeof(FILTER_KEY_HELP) <= FILTER_REPLY_SIZE, "filter key help text no longer fits the reply buffer");
+static_assert(sizeof(FILTER_FORGED_HELP) <= FILTER_REPLY_SIZE, "filter forged help text no longer fits the reply buffer");
 
 // KeyRules.h keeps its own copy of the payload type numbers to stay firmware-free.
 static_assert(FilterKeys::TYPE_ADVERT == PAYLOAD_TYPE_ADVERT && FilterKeys::TYPE_ANON_REQ == PAYLOAD_TYPE_ANON_REQ,
@@ -384,6 +398,16 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
                                                         FILTER_PATH_REPEATER)) {
     FilterStat::bump(_cnt.path_later);   // relayed: the blocked repeater only passed it on
   }
+
+#ifndef DMC_NO_FILTER_FORGED
+  // a channel flood that starts with made-up hops from the list. Channel traffic
+  // only: other types over a real route of listed repeaters are left alone.
+  if ((type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA) &&
+      FilterForged::matches(_prefs.forged, packet->path, packet->getPathHashSize(), packet->getPathHashCount())) {
+    FilterStat::bump(_cnt.forged);
+    return drop(packet);
+  }
+#endif
 
   if (type < PAYLOAD_TYPE_COUNT) {
     // hops max
@@ -676,6 +700,51 @@ void Filter::handleKeyCommand(FILESYSTEM* fs, const char** parts, int n, char* r
   }
 }
 
+#endif
+
+#ifndef DMC_NO_FILTER_FORGED
+// `filter forged ...` with at least one argument (n >= 3).
+void Filter::handleForgedCommand(FILESYSTEM* fs, const char** parts, int n, char* reply) {
+  const char* arg = parts[2];
+  ForgedPrefs& p = _prefs.forged;
+
+  if (strcmp(arg, "list") == 0) {
+    FilterForged::formatList(reply, FILTER_REPLY_SIZE, p, n >= 4 ? cliNumber(parts[3], 1) : 1);
+  } else if (strcmp(arg, "clear") == 0) {
+    FilterForged::clear(p);
+    save(fs);
+    strcpy(reply, "> Filter: forged list cleared");
+  } else if (strcmp(arg, "run") == 0) {
+    long run = n >= 4 ? cliNumber(parts[3]) : p.run;
+    if (run < FILTER_FORGED_RUN_MIN || run > FILTER_FORGED_RUN_MAX) {
+      strcpy(reply, "> Filter: error forged run is 2-8");
+      return;
+    }
+    if (n >= 4) {
+      p.run = (uint8_t)run;
+      save(fs);
+    }
+    sprintf(reply, "> Filter: forged run %u", (unsigned)p.run);
+  } else if ((strcmp(arg, "add") == 0 || strcmp(arg, "remove") == 0) && n == 4) {   // n > 4: a list with spaces
+    bool add = strcmp(arg, "add") == 0;
+    int other;
+    if (!FilterForged::valid(parts[3])) {
+      strcpy(reply, "> Filter: error forged hash is 4 or 6 hex digits, comma separated");
+      return;
+    }
+    int changed = add ? FilterForged::add(p, parts[3], &other) : FilterForged::remove(p, parts[3], &other);
+    if (changed < 0) {
+      snprintf(reply, FILTER_REPLY_SIZE, "> Filter: error forged list is full (%d/%d), nothing added",
+               FilterForged::count(p), FILTER_FORGED_COUNT);
+      return;
+    }
+    if (changed > 0) save(fs);
+    snprintf(reply, FILTER_REPLY_SIZE, "> Filter: forged %s %d, %s listed %d, total %d/%d", add ? "added" : "removed",
+             changed, add ? "already" : "not", other, FilterForged::count(p), FILTER_FORGED_COUNT);
+  } else {
+    strcpy(reply, FILTER_FORGED_HELP);
+  }
+}
 #endif
 
 #ifndef DMC_NO_FILTER_FLOW
@@ -1022,6 +1091,10 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
     } else if (strcmp(parts[1], "key") == 0) {
       strcpy(reply, FILTER_KEY_HELP);
 #endif
+#ifndef DMC_NO_FILTER_FORGED
+    } else if (strcmp(parts[1], "forged") == 0) {
+      strcpy(reply, FILTER_FORGED_HELP);
+#endif
 #ifndef DMC_NO_FILTER_AGE
     } else if (strcmp(parts[1], "age") == 0) {
       FilterStat::formatStatsAge(reply, FILTER_REPLY_SIZE, _cnt, _prefs.age_mins,
@@ -1125,6 +1198,15 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
       } else if (strcmp(parts[2], "key") == 0) {
         formatKeyList(reply, true, n >= 4 ? cliNumber(parts[3], 1) : 1);
 #endif
+#ifndef DMC_NO_FILTER_FORGED
+      } else if (strcmp(parts[2], "forged") == 0) {
+        if (FilterForged::count(_prefs.forged) == 0) {
+          strcpy(reply, "> Filter: forged list empty, inactive");
+        } else {
+          snprintf(reply, FILTER_REPLY_SIZE, "> Forged: %d hashes, run %u, dropped %lu",
+                   FilterForged::count(_prefs.forged), (unsigned)_prefs.forged.run, (unsigned long)_cnt.forged);
+        }
+#endif
 #ifndef DMC_NO_FILTER_FLOW
       } else if (strcmp(parts[2], "sweep") == 0) {
         const FlowGuardPrefs& g = _prefs.guard;
@@ -1150,6 +1232,12 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
     // full-key rules
     } else if (strcmp(parts[1], "key") == 0) {
       handleKeyCommand(fs, parts, n, reply);
+#endif
+
+#ifndef DMC_NO_FILTER_FORGED
+    // made-up hops
+    } else if (strcmp(parts[1], "forged") == 0) {
+      handleForgedCommand(fs, parts, n, reply);
 #endif
 
     // hops
@@ -2217,6 +2305,9 @@ bool Filter::load(FILESYSTEM* fs) {
   if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, guard), sizeof(_prefs.guard))) {
     _prefs.guard = FlowGuardPrefs();
   }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, forged), sizeof(_prefs.forged))) {
+    FilterForged::reset(_prefs.forged);
+  }
 
   _prefs.filter_enabled = constrain(_prefs.filter_enabled, 0, 1);
 
@@ -2317,6 +2408,9 @@ bool Filter::load(FILESYSTEM* fs) {
 #ifndef DMC_NO_FILTER_KEY
   FilterKeys::sanitize(_prefs.key_rules, FILTER_KEY_COUNT);
   _keys.clear();
+#endif
+#ifndef DMC_NO_FILTER_FORGED
+  FilterForged::sanitize(_prefs.forged);
 #endif
 #ifndef DMC_NO_FILTER_FLOW
   FlowGuardPrefs& g = _prefs.guard;

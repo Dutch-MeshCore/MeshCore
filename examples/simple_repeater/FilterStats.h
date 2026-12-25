@@ -79,6 +79,7 @@ struct Counters {
   uint32_t loop_type[PAYLOAD_TYPE_COUNT] = {};           // payload type of looped floods
   uint32_t whitelist = 0;                                // group texts on a channel not on the whitelist
   uint32_t path_later = 0;                               // relayed by `filter path first`: a blocked prefix only further on
+  uint32_t forged = 0;                                   // channel floods that start with listed made-up hops
 
   void reset() { *this = Counters(); }
 };
