@@ -14,6 +14,8 @@
 #include "helpers/MQTTPresets.h"
 #include "helpers/MQTTPresetPolicy.h"
 #include "helpers/MQTTLifecycle.h"
+#include "helpers/MQTTStatusAck.h"
+#include "helpers/MQTTSlotRecovery.h"
 #include "helpers/AlertFaultPolicy.h"
 #include "helpers/MQTTEffectiveConfig.h"
 #include "helpers/MQTTClientState.h"
@@ -24,6 +26,7 @@
 #include "helpers/MQTTPollRouting.h"
 struct MQTTPollSession;   // the session task's own copy (MQTTBridge.cpp)
 #endif
+#include "helpers/NtpDiagPolicy.h"
 #include <atomic>
 
 #ifdef WITH_SNMP
@@ -83,7 +86,7 @@ class MeshSNMPAgent;  // Forward declaration
  * uplink packet data to multiple MQTT brokers for monitoring and analysis.
  *
  * Features:
- * - Up to 6 configurable MQTT connection slots (all 6 active with PSRAM, 2 without)
+ * - Up to 6 configurable MQTT connection slots (5 active with PSRAM, 2 without)
  * - Built-in presets for LetsMesh Analyzer (US/EU), MeshMapper, MeshRank, Waev, CascadiaMesh
  * - Custom broker support with username/password auth
  * - JWT authentication with Ed25519 device signing
@@ -232,6 +235,10 @@ private:
   };
 
   MQTTSlot _slots[RUNTIME_MQTT_SLOTS];
+  MQTTSlotRecovery _recovery[RUNTIME_MQTT_SLOTS];
+  bool recoverSlot(int index, bool jwt);
+  portMUX_TYPE _ack_mux = portMUX_INITIALIZER_UNLOCKED;
+  MQTTStatusAck _acks[RUNTIME_MQTT_SLOTS];
 
   // JWT username shared across all JWT-auth slots (same device identity)
   char _jwt_username[70];  // Format: v1_{UPPERCASE_PUBLIC_KEY}
@@ -303,6 +310,7 @@ private:
   unsigned long _last_ntp_sync;
   bool _ntp_synced;
   static volatile uint32_t s_ntp_server_syncs;  // written on the MQTT task only
+  bool _ntp_validated_once;
   bool _ntp_sync_pending;  // Flag to trigger NTP sync from loop() instead of event handler
   bool _slots_setup_done;  // Deferred: slots set up after NTP sync
   int _max_active_slots;   // Runtime limit: 5 with PSRAM, 2 without
@@ -347,20 +355,13 @@ private:
   // missing or stale, so the caller never waits. _ntp_diag_seq is odd while the task
   // publishes. The table copy is a short critical section.
   std::atomic<uint32_t> _ntp_diag_request_id{0};    // bumped by a reader wanting fresh results
+  std::atomic<uint32_t> _ntp_diag_report_id{0};     // probe whose table a serial reader is waiting for
   std::atomic<uint32_t> _ntp_diag_running_id{0};    // id the MQTT task is probing for (0 = idle)
   std::atomic<uint32_t> _ntp_diag_completed_id{0};  // id the published snapshot belongs to
   std::atomic<uint32_t> _ntp_diag_seq{0};           // odd while the snapshot is being written
   std::atomic<uint32_t> _ntp_diag_started_ms{0};    // when the running probe began
   std::atomic<uint32_t> _ntp_diag_completed_ms{0};  // when the snapshot was published
-  struct NtpDiagResult {
-    char     server[64];
-    bool     ok;
-    uint32_t epoch;  // server-reported UTC epoch when ok
-    // Why a probe failed, as a static literal ("DNS failed", "unsolicited
-    // reply", ...). Previously every failure looked alike, and a name that never
-    // resolved could be credited with another server's reply.
-    const char* why;
-  };
+  using NtpDiagResult = NtpDiagPolicy::NtpDiagResult;
   NtpDiagResult _ntp_diag_results[kMaxNtpServers];
   int _ntp_diag_count;
 #ifdef ESP_PLATFORM
@@ -381,6 +382,9 @@ private:
   std::atomic<uint8_t> _connected_mask{0};
   static_assert(RUNTIME_MQTT_SLOTS <= 8, "_connected_mask holds one bit per slot");
   void noteSlotConnected(int index, bool up) {
+    portENTER_CRITICAL(&_ack_mux);
+    _acks[index].resetSession();
+    portEXIT_CRITICAL(&_ack_mux);
     const uint8_t bit = (uint8_t)(1u << index);
     if (up) _connected_mask.fetch_or(bit, std::memory_order_release);
     else _connected_mask.fetch_and((uint8_t)~bit, std::memory_order_release);
@@ -495,11 +499,11 @@ private:
   // ->res; the MQTT task runs the session on a short-lived task of its own so a
   // slow server never stalls packet publishing. Allocated on first request.
   struct PollControlBox {
-    poll::ControlRequest req;
-    poll::ControlResult res;
+    mesh_poll::ControlRequest req;
+    mesh_poll::ControlResult res;
   };
   PollControlBox* _poll_ctl_box;
-  std::atomic<uint8_t> _poll_ctl_state;    // poll::ControlMailbox
+  std::atomic<uint8_t> _poll_ctl_state;    // mesh_poll::ControlMailbox
   MQTTPollSession* _poll_session;            // MQTT task only; the session in flight
   uint32_t _poll_ctl_seen_ms;              // MQTT task: first pass that saw REQUESTED, 0 = none
   uint32_t _poll_session_started_ms;       // MQTT task
@@ -513,7 +517,7 @@ private:
     bool automatic;               // false when the operator set poll.slot
     char host[kMQTTPollHostSize]; // broker that automatic selection matched
     uint32_t generation;          // snapshot generation that match was read from
-    std::atomic<uint8_t> state;   // poll::ClaimPublish
+    std::atomic<uint8_t> state;   // mesh_poll::ClaimPublish
     uint32_t session;             // slot session it must go out on, 0 = any
   };
   PollPublishBox _poll_claim;
@@ -711,6 +715,7 @@ private:
   // payload_len is the serialized length the builder already returned. Every caller
   // knows it, and passing it avoids re-scanning up to 2 KB of JSON per destination
   // slot (and up to NEIGHBORS_JSON_BUFFER_SIZE per neighbor snapshot).
+  int enqueueStatus(int index, const char* topic, const char* payload, int len, bool retained);
   bool publishToSlot(int index, const char* topic, const char* payload, size_t payload_len, bool retained = false, uint8_t qos = 0);
   bool publishToAllSlots(const char* topic, const char* payload, size_t payload_len, bool retained = false, uint8_t qos = 0);
   void publishStatusToSlot(int index);
@@ -945,17 +950,17 @@ public:
 #if defined(WITH_REPEATER_POLL)
   // Mesh loop only; none of these block. requestPollControl is refused while a
   // session is requested, running or its result is still untaken.
-  bool requestPollControl(const poll::ControlRequest& req);
-  bool takePollControlResult(poll::ControlResult& out);
+  bool requestPollControl(const mesh_poll::ControlRequest& req);
+  bool takePollControlResult(mesh_poll::ControlResult& out);
   // slot is 1-based. automatic carries the matched host; an operator slot does not.
   bool requestPublishPollClaim(const char* json, size_t len, uint8_t slot, bool automatic,
                                const char* host, uint32_t generation);
-  uint8_t takePollClaimResult();   // poll::ClaimPublish; a final answer is returned once
+  uint8_t takePollClaimResult();   // mesh_poll::ClaimPublish; a final answer is returned once
   // One reading at a time, beside the claim; kind is an MQTTPollReadingKind.
   // A nonzero session holds it to that MQTT session of the slot (the one its polling-key binding went to).
   bool requestPublishPollReading(const char* json, size_t len, uint8_t slot, uint8_t kind,
                                  bool automatic, const char* host, uint32_t generation, uint32_t session = 0);
-  uint8_t takePollReadingResult(); // poll::ClaimPublish; a final answer is returned once
+  uint8_t takePollReadingResult(); // mesh_poll::ClaimPublish; a final answer is returned once
   // Drops the queued reading unless the MQTT task already took it; true when dropped or nothing was queued.
   bool cancelPollReading();
   // Sessions the slot's client has opened since boot (1-based slot; 0 when out of range).
@@ -1055,7 +1060,8 @@ public:
    *  mistyped hostname fails fast instead of blocking through the whole fallback list.
    *  Performs blocking NTP I/O and must only be called from the MQTT task (Core 0).
    *  Other tasks (e.g. the CLI on Core 1) must use requestForcedNtpSync() instead. */
-  bool syncTimeWithNTP(bool force = false, bool primary_only = false, int attempts_per_server = 2);
+  bool syncTimeWithNTP(bool force = false, bool primary_only = false,
+                       int attempts_per_server = 2, bool allow_step_back = false);
   /** Request a forced NTP sync from another task (e.g. CLI on Core 1). Marshals the
    *  work onto the MQTT task so all NTP I/O stays on Core 0, then blocks up to
    *  timeout_ms for the result. Returns true if the sync succeeded, false on failure,
@@ -1067,7 +1073,8 @@ public:
    *  thread. verbose=true prints a detailed table to the serial console and leaves a short
    *  summary in reply; verbose=false fills reply with a compact "<server> ok|fail" list
    *  (for LoRa). Returns false if the bridge is not running. */
-  bool ntpDiag(char* reply, size_t reply_size, bool verbose);
+  // serial_follow: answer "result follows" while a probe runs and print its table when it ends.
+  bool ntpDiag(char* reply, size_t reply_size, bool verbose, bool serial_follow = false);
   static void formatMqttStatusReply(char* buf, size_t bufsize, const MQTTPrefs* obs);
   /** On-demand publish-health + heap snapshot for `get mqtt.stats` (per-slot ok/err,
    *  outbox size, free/max heap, queue depth). */
@@ -1096,6 +1103,7 @@ public:
   static bool getSlotCounts(int* connected, int* enabled);
   /** True when the selected network is configured and at least one MQTT slot can run. */
   static bool isConfigValid(const MQTTPrefs* obs);
+  static void requestSlotRecovery(int index, char* reply, size_t size);
   static void formatSlotDiagReply(char* buf, size_t bufsize, int slot_index);
   static uint8_t getLastWifiDisconnectReason();
   static unsigned long getLastWifiDisconnectTime();

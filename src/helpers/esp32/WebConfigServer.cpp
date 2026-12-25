@@ -1,6 +1,7 @@
 #if defined(ESP_PLATFORM) && defined(WITH_MQTT_BRIDGE)
 
 #include "WebConfigServer.h"
+#include "../CliAwaitPolicy.h"
 
 #include <WiFi.h>
 #include <AsyncTCP.h>
@@ -29,6 +30,8 @@
 // so an untouched password field never overwrites the stored value.
 static const char SECRET_SENTINEL[] = "********";
 
+// P4 keeps its SAR ADC entropy source enabled at application startup.
+#ifndef CONFIG_IDF_TARGET_ESP32P4
 // The ESP hardware RNG has a continuous entropy source only while an RF block
 // is running. Ethernet LAN mode deliberately keeps Wi-Fi and Bluetooth down,
 // so briefly start an unassociated station while creating login secrets. The
@@ -54,11 +57,14 @@ class WebConfigEntropyGuard {
 
   bool ready() const { return _ready; }
 };
+#endif
 
 static bool fillRandomBytes(uint8_t* output, size_t byte_count) {
   if (!output || byte_count == 0) return false;
+#ifndef CONFIG_IDF_TARGET_ESP32P4
   WebConfigEntropyGuard entropy;
   if (!entropy.ready()) return false;
+#endif
 
   esp_fill_random(output, byte_count);
   return true;
@@ -189,12 +195,18 @@ static bool fixedTimeEquals(const char* a, const char* b, size_t max_len) {
   return diff == 0;
 }
 
-// RAII lock; tolerates a null mutex (allocation failure) by not locking.
+// RAII lock on the recursive _mux; tolerates a null mutex (allocation failure)
+// by not locking. Nests inside the lock dispatchRequest() already holds.
 struct WCLock {
   SemaphoreHandle_t h;
-  explicit WCLock(SemaphoreHandle_t s) : h(s) { if (h) xSemaphoreTake(h, portMAX_DELAY); }
-  ~WCLock() { if (h) xSemaphoreGive(h); }
+  explicit WCLock(SemaphoreHandle_t s) : h(s) { if (h) xSemaphoreTakeRecursive(h, portMAX_DELAY); }
+  ~WCLock() { if (h) xSemaphoreGiveRecursive(h); }
 };
+
+// How long a request on async_tcp waits for _mux. The loop task holds it across
+// a whole config command, and a prefs save can take seconds; async_tcp is on the
+// task watchdog, so it answers "busy" instead of blocking past it.
+static const uint32_t kRequestLockWaitMs = 250;
 
 WebConfigServer* WebConfigServer::_active = NULL;
 AsyncWebServer* WebConfigServer::_host = NULL;
@@ -221,7 +233,7 @@ WebConfigServer::WebConfigServer(NodePrefs* prefs, MQTTPrefs* obs, Callbacks* ca
                                  const char* role, const char* board_name)
     : _prefs(prefs), _obs(obs), _cb(callbacks), _pub_key(pub_key),
       _fw_ver(fw_ver), _build_date(build_date), _role(role), _board_name(board_name) {
-  _mux = xSemaphoreCreateMutex();
+  _mux = xSemaphoreCreateRecursiveMutex();
 }
 
 WebConfigServer::~WebConfigServer() {
@@ -248,8 +260,12 @@ bool WebConfigServer::getSetupInfo(char* ssid, size_t ssid_len, char* ip, size_t
     ssid[ssid_len - 1] = 0;
   }
   if (ip && ip_len > 0) {
+#ifndef NETWORK_ETHERNET_ONLY
     const IPAddress address = w->_mode == MODE_LAN
         ? activeNetworkLink().localIP() : WiFi.softAPIP();
+#else
+    const IPAddress address = activeNetworkLink().localIP();
+#endif
     snprintf(ip, ip_len, "%s", address.toString().c_str());
   }
   return true;
@@ -265,6 +281,7 @@ bool WebConfigServer::isLanSetup() {
 // ---------------------------------------------------------------------------
 
 bool WebConfigServer::startSetupMode(char reply[]) {
+#ifndef NETWORK_ETHERNET_ONLY
   if (_mode != MODE_OFF || _stopping) {
     strcpy(reply, "Err: webconfig busy");
     return false;
@@ -321,6 +338,10 @@ bool WebConfigServer::startSetupMode(char reply[]) {
 
   sprintf(reply, "WebConfig AP started: join '%s' then open http://%s/", _ap_ssid, ip.toString().c_str());
   return true;
+#else
+  strcpy(reply, "Err: WebConfig requires an Ethernet address");
+  return false;
+#endif
 }
 
 bool WebConfigServer::startLanMode(bool initial_setup, char reply[]) {
@@ -443,6 +464,7 @@ void WebConfigServer::finalizeTeardown() {
   _server = NULL;
   delete _dns;
   _dns = NULL;
+#ifndef NETWORK_ETHERNET_ONLY
   if (_was_setup_ap) {
     WiFi.softAPdisconnect(true);
     // A Wi-Fi-selected bridge must be stopped before a forced AP. An
@@ -455,13 +477,17 @@ void WebConfigServer::finalizeTeardown() {
     }
     _was_setup_ap = false;
   }
+#endif
   _initial_setup = false;
   _stopping = false;
   _stop_warn_at = 0;
   _stop_warned = false;
   _reboot_at = 0;
+  // A batch stopped mid-drain still owes its end callback (queued bridge restarts).
+  if (_batch_state == BATCH_PENDING && (_batch_next > 0 || _await_poll)) _cb->onConfigBatchEnd();
   _batch_state = BATCH_IDLE;
   _batch_next = 0;
+  _await_poll = NULL;
   _batch_reboot_armed = false;
   memset(_session_secret, 0, sizeof(_session_secret));
   _session_generation = 0;
@@ -541,12 +567,14 @@ void WebConfigServer::tick(uint32_t now) {
     _cb->rebootNow();  // does not return
   }
 
+#ifndef NETWORK_ETHERNET_ONLY
   if ((int32_t)(_diag_until - now) > 0 && (now - _diag_last) >= 1000) {
     _diag_last = now;
     Serial.printf("WC: diag sta=%d heap=%u batch=%d/%d state=%d\n",
                   (int)WiFi.softAPgetStationNum(), (unsigned)ESP.getFreeHeap(),
                   (int)_batch_next, (int)_batch_count, (int)_batch_state);
   }
+#endif
 
   // Refresh the stats snapshot only while a client is actually polling.
   if ((int32_t)(_stats_wanted_until - now) > 0 && (now - _stats_built_at) >= 2000) {
@@ -555,12 +583,14 @@ void WebConfigServer::tick(uint32_t now) {
     _stats_built_at = now;
   }
 
+#ifndef NETWORK_ETHERNET_ONLY
   // Idle timeout: only the setup AP auto-stops (a deployed node must not be
   // left broadcasting an open AP). LAN mode runs until `stop webconfig`.
   if (_mode == MODE_SETUP && WiFi.softAPgetStationNum() == 0 &&
       (now - _last_activity) > WEBCONFIG_AP_IDLE_TIMEOUT_MS) {
     requestStop();
   }
+#endif
 }
 
 void WebConfigServer::drainBatch(uint32_t now) {
@@ -568,14 +598,40 @@ void WebConfigServer::drainBatch(uint32_t now) {
   // write, and flash writes stall the WiFi task (flash cache off); running a
   // whole batch back-to-back starves the softAP of beacons long enough for
   // clients (iPhones especially) to drop off mid-save.
-  if (_batch_next == 0) {
+  if (_batch_next == 0 && !_await_poll) {
     _cb->onConfigBatchStart();
+  } else if (_await_poll) {
+    // Polled below at its own pace.
   } else if (WebConfigBatch::drainMustWait(_batch_next, _batch_count, now, _batch_last_cmd)) {
     return;  // let the WiFi task breathe between flash writes
   }
-  if (_batch_next < _batch_count) {
-    BatchEntry& e = _batch[_batch_next++];
-    e.reply[0] = 0;
+  if (_await_poll && _batch_next < _batch_count) {
+    if (!CliAwaitPolicy::pollDue(now, _await_last)) return;
+    _await_last = now;
+    char poll[24];
+    char poll_reply[160] = {0};
+    strncpy(poll, _await_poll, sizeof(poll) - 1);
+    poll[sizeof(poll) - 1] = 0;
+    {
+      WCLock lock(_mux);
+      _cb->execCommand(poll, poll_reply);
+      const bool running = poll_reply[0] == 0 || CliAwaitPolicy::stillRunning(_await_poll, poll_reply);
+      if (running && !CliAwaitPolicy::expired(now, _await_started, _await_poll)) {
+        return;
+      }
+      // Final (or timed out: the last progress). Keep a reflected companion prefix.
+      BatchEntry& e = _batch[_batch_next];
+      const size_t keep = CliAwaitPolicy::prefixLen(e.cmd);
+      snprintf(e.reply + keep, sizeof(e.reply) - keep, "%s",
+               poll_reply[0] ? poll_reply : "ERR: result unavailable; read it again");
+      _await_poll = NULL;
+      _batch_next++;
+    }
+    _batch_last_cmd = millis();
+    Serial.printf("WC: cli %d/%d done after %lums\n", (int)_batch_next, (int)_batch_count,
+                  (unsigned long)(_batch_last_cmd - _await_started));
+    if (!WebConfigBatch::drainFinished(_batch_next, _batch_count)) return;
+  } else if (_batch_next < _batch_count) {
     uint32_t t0 = millis();
     // Hold _mux across the setter: it mutates the same _prefs/_obs strings that
     // handleConfigGet() serializes on the async_tcp task, so without the lock
@@ -584,6 +640,10 @@ void WebConfigServer::drainBatch(uint32_t now) {
     // WiFi regardless, so a concurrent GET waiting on it costs nothing extra.
     {
       WCLock lock(_mux);
+      // Claim the entry under the lock: result readers serve every entry below
+      // _batch_next, so the index must not advance before its reply is filled.
+      BatchEntry& e = _batch[_batch_next];
+      e.reply[0] = 0;
       // A CLI `reboot` is answered here rather than executed: Board::reboot()
       // does not return, so running it would take the node down before the
       // operator could read whether the preceding commands succeeded. The
@@ -618,6 +678,16 @@ void WebConfigServer::drainBatch(uint32_t now) {
         _batch_all_ok = WebConfigBatch::nextAllOk(
             _batch_all_ok, WebConfigBatch::cliWriteSucceeded(e.reply));
       }
+      // Hold a background-job entry (index not advanced) until its result is in.
+      const char* poll = _batch_kind == BATCH_CLI
+                             ? CliAwaitPolicy::pollCommand(e.cmd, e.reply) : NULL;
+      if (poll) {
+        _await_poll = poll;
+        _await_started = millis();
+        _await_last = _await_started;
+        return;
+      }
+      _batch_next++;
     }
     _batch_last_cmd = millis();
     // Config entries are named by their (non-secret) key. A CLI command is
@@ -629,7 +699,7 @@ void WebConfigServer::drainBatch(uint32_t now) {
                     (unsigned long)(_batch_last_cmd - t0));
     } else {
       Serial.printf("WC: cmd %d/%d '%s' took %lums\n", (int)_batch_next, (int)_batch_count,
-                    e.key, (unsigned long)(_batch_last_cmd - t0));
+                    _batch[_batch_next - 1].key, (unsigned long)(_batch_last_cmd - t0));
     }
     if (!WebConfigBatch::drainFinished(_batch_next, _batch_count)) {
       return;  // more commands next tick
@@ -692,7 +762,8 @@ uint32_t WebConfigServer::handlerRefCount() const {
   return refs;
 }
 
-void WebConfigServer::dispatchRequest(AsyncWebServerRequest* req, RequestHandler handler) {
+void WebConfigServer::dispatchRequest(AsyncWebServerRequest* req, RequestHandler handler,
+                                      bool locked) {
   wcLogReq(req);
   WebConfigServer* target = NULL;
   portENTER_CRITICAL(&s_wc_route_mux);
@@ -707,7 +778,17 @@ void WebConfigServer::dispatchRequest(AsyncWebServerRequest* req, RequestHandler
     return;
   }
 
-  (target->*handler)(req);
+  SemaphoreHandle_t mux = locked ? target->_mux : NULL;
+  if (mux && xSemaphoreTakeRecursive(mux, pdMS_TO_TICKS(kRequestLockWaitMs)) != pdTRUE) {
+    Serial.println("WC: busy (config command running) -> 503");
+    AsyncWebServerResponse* res =
+        req->beginResponse(503, "application/json", "{\"error\":\"busy\"}");
+    res->addHeader("Retry-After", "1");
+    req->send(res);
+  } else {
+    (target->*handler)(req);
+    if (mux) xSemaphoreGiveRecursive(mux);
+  }
 
   portENTER_CRITICAL(&s_wc_route_mux);
   if (target->_handler_refs > 0) target->_handler_refs--;
@@ -715,7 +796,9 @@ void WebConfigServer::dispatchRequest(AsyncWebServerRequest* req, RequestHandler
 }
 
 void WebConfigServer::registerRoutes() {
-  _server->on("/", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleRoot); });
+  _server->on("/", HTTP_GET, [](AsyncWebServerRequest* r) {
+    // The page itself is static; serve it even while a save holds _mux.
+    dispatchRequest(r, &WebConfigServer::handleRoot, false); });
   _server->on("/api/status", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleStatus); });
   _server->on("/api/presets", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handlePresets); });
   _server->on("/api/login", HTTP_POST, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleLogin); },
@@ -1184,6 +1267,7 @@ void WebConfigServer::handleConfigPost(AsyncWebServerRequest* req) {
   _batch_kind = BATCH_CONFIG;
   _batch_count = count;
   _batch_next = 0;
+  _await_poll = NULL;
   _batch_reboot = reboot_after;
   _batch_reboot_armed = false;
   _batch_all_ok = true;
@@ -1422,6 +1506,7 @@ void WebConfigServer::handleCliPost(AsyncWebServerRequest* req) {
   _batch_kind = BATCH_CLI;
   _batch_count = count;
   _batch_next = 0;
+  _await_poll = NULL;
   _batch_reboot = defer_reboot;
   _batch_reboot_armed = false;
   _batch_all_ok = true;
@@ -1534,6 +1619,7 @@ void WebConfigServer::handleScan(AsyncWebServerRequest* req) {
   if (_mode == MODE_OFF) { req->send(503); return; }
   if (!checkAuth(req)) { req->send(401, "application/json", "{\"error\":\"auth\"}"); return; }
 
+#ifndef NETWORK_ETHERNET_ONLY
   int n = WiFi.scanComplete();
   if (req->hasParam("rescan") && n >= 0) {
     WiFi.scanDelete();
@@ -1560,6 +1646,9 @@ void WebConfigServer::handleScan(AsyncWebServerRequest* req) {
   AsyncResponseStream* res = req->beginResponseStream("application/json");
   serializeJson(doc, *res);
   req->send(res);
+#else
+  req->send(200, "application/json", "{\"state\":\"done\",\"networks\":[]}");
+#endif
 }
 
 void WebConfigServer::handlePresets(AsyncWebServerRequest* req) {
@@ -1598,6 +1687,7 @@ void WebConfigServer::handleReboot(AsyncWebServerRequest* req) {
 }
 
 void WebConfigServer::handlePortalExit(AsyncWebServerRequest* req) {
+#ifndef NETWORK_ETHERNET_ONLY
   // Setup mode only: switch captive probes to native "success" replies so the
   // OS sign-in sheet can be dismissed (iOS: "Done") without dropping the WiFi;
   // the user then continues at http://<softAP IP>/ in their real browser,
@@ -1609,9 +1699,13 @@ void WebConfigServer::handlePortalExit(AsyncWebServerRequest* req) {
   snprintf(body, sizeof(body), "{\"ok\":true,\"url\":\"http://%s/\"}",
            WiFi.softAPIP().toString().c_str());
   req->send(200, "application/json", body);
+#else
+  req->send(404);
+#endif
 }
 
 void WebConfigServer::handleNotFound(AsyncWebServerRequest* req) {
+#ifndef NETWORK_ETHERNET_ONLY
   // Captive-portal probes (/generate_204, /hotspot-detect.html, /ncsi.txt,
   // /connecttest.txt, ...) all land here; a redirect to the portal makes the
   // phone pop its sign-in sheet.
@@ -1639,6 +1733,7 @@ void WebConfigServer::handleNotFound(AsyncWebServerRequest* req) {
     req->redirect(String("http://") + WiFi.softAPIP().toString() + "/");
     return;
   }
+#endif
   req->send(404);
 }
 

@@ -2,6 +2,8 @@
 #include "MQTTErrorLabels.h"
 #include "../WifiPowerSavePolicy.h"
 #include "../MQTTConnectionPolicy.h"
+#include "../NtpClockSync.h"
+#include "../NtpSyncPolicy.h"
 #include "../NtpValidation.h"
 #include "../MQTTMessageBuilder.h"
 #include "../ObserverSelfHealRtc.h"
@@ -18,7 +20,7 @@
 #include "../poll/PollPublishAuth.h"
 #include "../poll/PollReadings.h"
 #include "../poll/PollRegistration.h"
-static_assert(kMQTTPollReadingJsonMax >= poll::kReadingJsonMax, "the reading box must take the builder's worst case");
+static_assert(kMQTTPollReadingJsonMax >= mesh_poll::kReadingJsonMax, "the reading box must take the builder's worst case");
 #endif
 #include <WiFiUdp.h>
 #include <Timezone.h>
@@ -26,7 +28,6 @@ static_assert(kMQTTPollReadingJsonMax >= poll::kReadingJsonMax, "the reading box
 #include <sys/time.h>
 #include <math.h>
 #include <new>
-#include <strings.h>
 
 #ifdef WITH_SNMP
 #include "../SNMPAgent.h"
@@ -34,8 +35,10 @@ static_assert(kMQTTPollReadingJsonMax >= poll::kReadingJsonMax, "the reading box
 
 #ifdef ESP_PLATFORM
 #include "../ESP32Ipv6Preference.h"
+#ifndef NETWORK_ETHERNET_ONLY
 #include <esp_wifi.h>
-#include <esp_tls_errors.h>  // not esp_tls.h: its sys/poll.h clashes with namespace poll
+#endif
+#include <esp_tls_errors.h>  // not esp_tls.h: its sys/poll.h clashes with namespace mesh_poll
 #include <esp_random.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
@@ -75,40 +78,37 @@ static_assert(MQTTBridge::kMaxNtpServers >= 1 + (int)kNtpBuiltinFallbackCount,
 
 // Shared so the retry loop can recognise "this name did not resolve" by pointer
 // and stop retrying: nothing was sent, so a second attempt changes nothing.
-static const char* const kNtpDnsFailedReason = "DNS failed";
-
-static bool ntpHostnameEquals(const char* a, const char* b) {
-  if (!a || !b) return false;
-  return strcasecmp(a, b) == 0;
+// Detailed per-server table for the serial console.
+static void printNtpDiagTable(const char* label, const NtpDiagPolicy::NtpDiagResult* results, int count) {
+  Serial.printf("NTP diag %s - %d server(s):\r\n", label, count);
+  for (int i = 0; i < count; i++) {
+    const NtpDiagPolicy::NtpDiagResult& r = results[i];
+    if (r.ok) {
+      time_t t = (time_t)r.epoch;
+      struct tm tmv;
+      gmtime_r(&t, &tmv);   // caller-owned storage: gmtime()'s buffer is shared
+      Serial.printf("  %-20s OK    %04d-%02d-%02d %02d:%02d:%02d UTC\r\n",
+                    r.server, tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
+                    tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+    } else {
+      Serial.printf("  %-20s FAIL  %s\r\n", r.server, r.why ? r.why : "no reply");
+    }
+  }
 }
 
-static void fillNtpServerList(const MQTTPrefs* prefs, const char* servers[], int& count) {
-  count = 0;
-  if (prefs && prefs->mqtt_ntp_server[0] != '\0') {
-    servers[count++] = prefs->mqtt_ntp_server;
-  }
-  for (size_t i = 0; i < kNtpBuiltinFallbackCount && count < MQTTBridge::kMaxNtpServers; i++) {
-    const char* fb = kNtpBuiltinFallbacks[i];
-    bool dup = false;
-    for (int j = 0; j < count; j++) {
-      if (ntpHostnameEquals(servers[j], fb)) {
-        dup = true;
-        break;
-      }
-    }
-    if (!dup) {
-      servers[count++] = fb;
-    }
-  }
+static const char* const kNtpDnsFailedReason = "DNS failed";
+
+static int fillNtpServerList(const MQTTPrefs* prefs, const char* servers[]) {
+  return NtpSyncPolicy::fillNtpServerList(
+      prefs ? prefs->mqtt_ntp_server : nullptr, kNtpBuiltinFallbacks, kNtpBuiltinFallbackCount,
+      servers, MQTTBridge::kMaxNtpServers);
 }
 
 volatile uint32_t MQTTBridge::s_ntp_server_syncs = 0;
 
 const char* MQTTBridge::effectiveNtpPrimary(const MQTTPrefs* obs) {
-  if (obs && obs->mqtt_ntp_server[0] != '\0') {
-    return obs->mqtt_ntp_server;
-  }
-  return kNtpBuiltinFallbacks[0];
+  return NtpSyncPolicy::effectiveNtpPrimary(obs ? obs->mqtt_ntp_server : nullptr,
+                                           kNtpBuiltinFallbacks[0]);
 }
 
 void MQTTBridge::refreshOriginFromPrefs() {
@@ -542,12 +542,10 @@ bool MQTTBridge::getSlotCounts(int* connected, int* enabled) {
 #endif
 
 int MQTTBridge::getMaxActiveSlots() {
-  // Each WSS/TLS connection needs ~40KB for mbedTLS buffers. Without PSRAM even
-  // 3 concurrent connections would exhaust internal heap, so cap at 2 (less on
-  // builds that spend internal RAM elsewhere); with PSRAM all 6 slots may be
-  // active (25 h soak on a Heltec V4: ~97 KB free).
+  // Each WSS/TLS connection needs ~40KB for mbedTLS buffers, so cap at 2 without
+  // PSRAM. With PSRAM, reserve internal TLS heap for repeater polling: 5, not 6.
 #ifndef MQTT_PSRAM_MAX_ACTIVE_SLOTS
-#define MQTT_PSRAM_MAX_ACTIVE_SLOTS 6
+#define MQTT_PSRAM_MAX_ACTIVE_SLOTS 5
 #endif
 #if defined(ESP_PLATFORM) && defined(BOARD_HAS_PSRAM)
   return psramFound() ? MQTT_PSRAM_MAX_ACTIVE_SLOTS : MQTT_MAX_ACTIVE_SLOTS_NO_PSRAM;
@@ -597,6 +595,7 @@ const char* MQTTBridge::getSlotPresetName(int slot_index) const {
 // being compiled against: a framework bump that renumbers a reason or an
 // esp-tls error fails here instead of silently mislabelling it in the field.
 #ifdef ESP_PLATFORM
+#ifndef NETWORK_ETHERNET_ONLY
 static_assert(MQTTErrorLabels::kWifiNoApFound == WIFI_REASON_NO_AP_FOUND, "wifi reason drift");
 static_assert(MQTTErrorLabels::kWifiAuthFail == WIFI_REASON_AUTH_FAIL, "wifi reason drift");
 static_assert(MQTTErrorLabels::kWifiAssocFail == WIFI_REASON_ASSOC_FAIL, "wifi reason drift");
@@ -616,6 +615,7 @@ static_assert(MQTTErrorLabels::kWifiCipherSuiteRejected == WIFI_REASON_CIPHER_SU
 static_assert(MQTTErrorLabels::kWifiMissingAcks == WIFI_REASON_MISSING_ACKS, "wifi reason drift");
 static_assert(MQTTErrorLabels::kWifiTimeout == WIFI_REASON_TIMEOUT, "wifi reason drift");
 static_assert(MQTTErrorLabels::kWifiInvalidPmkid == WIFI_REASON_INVALID_PMKID, "wifi reason drift");
+#endif
 
 static_assert(MQTTErrorLabels::kTlsCannotResolveHostname == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME, "esp-tls error drift");
 static_assert(MQTTErrorLabels::kTlsCannotCreateSocket == ESP_ERR_ESP_TLS_CANNOT_CREATE_SOCKET, "esp-tls error drift");
@@ -638,6 +638,19 @@ const char* MQTTBridge::wifiReasonStr(uint8_t reason) {
 
 const char* MQTTBridge::tlsErrorStr(int32_t err) {
   return MQTTErrorLabels::tlsError(err);
+}
+
+// Called on the same CLI path as the slot diagnostics. Do not inspect a
+// client here: the bridge task can be replacing it on the other core.
+void MQTTBridge::requestSlotRecovery(int index, char* reply, size_t size) {
+  MQTTBridge* b = s_mqtt_bridge_instance;
+  if (!b || !b->isRunning() || b->_stop_requested.load()) {
+    snprintf(reply, size, "> mqtt%d: bridge not running", index + 1);
+    return;
+  }
+  const auto state = index >= 0 && index < RUNTIME_MQTT_SLOTS
+      ? b->_recovery[index].request() : MQTTSlotRecovery::State::Inactive;
+  snprintf(reply, size, "> mqtt%d: %s", index + 1, mqttRecoveryReply(state));
 }
 
 void MQTTBridge::formatSlotDiagReply(char* buf, size_t bufsize, int slot_index) {
@@ -685,7 +698,7 @@ void MQTTBridge::formatSlotDiagReply(char* buf, size_t bufsize, int slot_index) 
   // replyAppendf clamps pos on every call, so the chained appends below can't
   // walk past the reply buffer even if the accumulated text exceeds it (A1).
   // A non-default filter is the one healthy-looking reason for a slot to stop
-  // publishing, so it has to appear — but appended last. replyAppendf clamps at
+  // publishing, so it takes priority over optional ACK data. replyAppendf clamps at
   // the 160-byte reply, and an error tail (TLS + mbedTLS + errno + age) can
   // already reach ~117 chars, so putting the filter first would push the
   // operator's diagnostic detail off the end of a failing slot's line.
@@ -759,7 +772,7 @@ void MQTTBridge::formatSlotDiagReply(char* buf, size_t bufsize, int slot_index) 
     replyAppendf(buf, bufsize, &pos, ", cf:%lu", (unsigned long)cf);
   }
 
-  // Appended last so it never displaces connection diagnostics. replyAppendf
+  // Append after connection diagnostics. replyAppendf
   // clamps rather than overflows, but a clipped type list is worse than no
   // list: "…,13,14," parses as a real, different allowlist, and this is the
   // one line an operator reads to find out why a slot is quiet. So the exact
@@ -776,8 +789,12 @@ void MQTTBridge::formatSlotDiagReply(char* buf, size_t bufsize, int slot_index) 
       replyAppendf(buf, bufsize, &pos, ", filter:%u/16", (unsigned)allowed);
     }
     // Neither fits: the slot is reporting so much error detail that the filter
-    // is the least useful field on the line. Omit it rather than mislead.
+    // would not fit. Omit it rather than mislead.
   }
+  portENTER_CRITICAL(&b->_ack_mux);
+  const MQTTStatusAck ack = b->_acks[slot_index];
+  portEXIT_CRITICAL(&b->_ack_mux);
+  ack.append(buf, bufsize, millis(), b->_obs && b->_obs->mqtt_status_enabled);
 }
 
 // Bounded cooperative-stop timeout for end() (see MQTTLifecycle::Coordinator).
@@ -821,7 +838,8 @@ MQTTBridge::MQTTBridge(MQTTBridgeHost *host, MQTTPrefs *obs, mesh::PacketManager
       _network(&activeNetworkLink()),
       _queue_count(0),
       _last_status_publish(0), _last_status_retry(0), _status_interval(300000),
-      _last_ntp_sync(0), _ntp_synced(false), _ntp_sync_pending(false), _slots_setup_done(false), _max_active_slots(RUNTIME_MQTT_SLOTS),
+      _last_ntp_sync(0), _ntp_synced(false), _ntp_validated_once(false),
+      _ntp_sync_pending(false), _slots_setup_done(false), _max_active_slots(RUNTIME_MQTT_SLOTS),
       _ntp_force_requested(false), _ntp_force_done(false), _ntp_force_result(false),
       _ntp_diag_count(0),
       // Default to UTC; setRules() will be called from syncTimeWithNTP when a
@@ -932,7 +950,7 @@ MQTTBridge::MQTTBridge(MQTTBridgeHost *host, MQTTPrefs *obs, mesh::PacketManager
 
 #if defined(WITH_REPEATER_POLL)
   _poll_ctl_box = nullptr;
-  _poll_ctl_state.store(poll::CONTROL_IDLE, std::memory_order_relaxed);
+  _poll_ctl_state.store(mesh_poll::CONTROL_IDLE, std::memory_order_relaxed);
   _poll_session = nullptr;
   _poll_ctl_seen_ms = 0;
   _poll_session_started_ms = 0;
@@ -944,7 +962,7 @@ MQTTBridge::MQTTBridge(MQTTBridgeHost *host, MQTTPrefs *obs, mesh::PacketManager
     box->automatic = false;
     box->host[0] = '\0';
     box->generation = 0;
-    box->state.store(poll::CLAIM_NONE, std::memory_order_relaxed);
+    box->state.store(mesh_poll::CLAIM_NONE, std::memory_order_relaxed);
     box->session = 0;
   }
   memset(_poll_slot_broker, 0, sizeof(_poll_slot_broker));
@@ -1039,7 +1057,7 @@ void MQTTBridge::releaseRuntimeBuffers() {
   if (_poll_ctl_box) memset(_poll_ctl_box, 0, sizeof(*_poll_ctl_box));
   _poll_ctl_box = static_cast<PollControlBox*>(MQTTRuntimeBufferLifecycle::release(
       _poll_ctl_box, psram_free));
-  _poll_ctl_state.store(poll::CONTROL_IDLE, std::memory_order_release);
+  _poll_ctl_state.store(mesh_poll::CONTROL_IDLE, std::memory_order_release);
   _poll_ctl_seen_ms = 0;
   releasePollPublish(_poll_claim);
   releasePollPublish(_poll_reading);
@@ -1708,7 +1726,8 @@ void MQTTBridge::mqttTaskLoop() {
     if (_ntp_force_requested) {
       _ntp_force_requested = false;
       // primary_only: validate just the server that was set, so a typo fails fast.
-      bool ok = syncTimeWithNTP(true, /*primary_only=*/true);
+      bool ok = syncTimeWithNTP(/*force=*/true, /*primary_only=*/true,
+                                /*attempts_per_server=*/2, /*allow_step_back=*/true);
       _ntp_force_result = ok;
       _ntp_force_done = true;  // set last so the waiter sees a consistent result
     }
@@ -1859,6 +1878,14 @@ void MQTTBridge::mqttTaskLoop() {
       probeNtpReachability();
     }
 
+    portENTER_CRITICAL(&_ack_mux);
+    const uint32_t ack_now = millis();
+    for (auto& ack : _acks) {
+      if (_obs->mqtt_status_enabled) ack.tick(ack_now);
+      else ack.resetSession();
+    }
+    portEXIT_CRITICAL(&_ack_mux);
+
     // Publish status updates (handle millis() overflow correctly).
     // Read the toggle live from prefs (like mqtt.packets/rx/tx below) so a
     // CLI/web `set mqtt.status` change applies without a bridge restart.
@@ -1990,6 +2017,9 @@ bool MQTTBridge::ensureSlotClient(int index) {
     _slot_attempt_pending[index] = false;
     _slots[index].client_state = ClientState::Connected;
     _slots[index].connected = true;
+#ifdef ESP_PLATFORM
+    _network->noteNetworkProof();
+#endif
     noteSlotConnected(index, true);
     _slot_force_jwt_mint[index] = false;
     // NOTE: reconnect_backoff / max_backoff_failures are NOT reset here.
@@ -2023,6 +2053,12 @@ bool MQTTBridge::ensureSlotClient(int index) {
     // per-slot flag (see mqttTaskLoop consumer / A2).
     _status_publish_pending[index] = true;
   });
+  slot.client->onPublish([this, index](int id) {
+    portENTER_CRITICAL(&_ack_mux);
+    _acks[index].acknowledged(id, millis());
+    portEXIT_CRITICAL(&_ack_mux);
+  });
+
   slot.client->onDisconnect([this, index](bool sessionPresent) {
     noteSlotTaskStack(index);
     MQTT_DEBUG_PRINTLN("MQTT%d disconnected", index + 1);
@@ -2051,9 +2087,18 @@ bool MQTTBridge::ensureSlotClient(int index) {
     updateCachedConnectionStatus();
     // Last: a reconnect admitted while this handler runs must still see the event as owed.
     _slot_disconnect_owed[index] = false;
+    _recovery[index].disconnected();
   });
   slot.client->onError([this, index](esp_mqtt_error_codes error) {
     noteSlotTaskStack(index);
+#ifdef ESP_PLATFORM
+    if (error.error_type == MQTT_ERROR_TYPE_TCP_TRANSPORT) {
+      // Connect failures are not proof: a cached or literal address times out on a dead link too.
+      if (error.esp_tls_last_esp_err == MQTTErrorLabels::kTlsCannotResolveHostname) {
+        _network->noteResolveFailure(false);
+      }
+    }
+#endif
     _slots[index].last_tls_err = error.esp_tls_last_esp_err;
     _slots[index].last_tls_stack_err = error.esp_tls_stack_err;
     _slots[index].last_sock_errno = error.esp_transport_sock_errno;
@@ -2736,6 +2781,7 @@ void MQTTBridge::stopSlotClient(int index) {
 
 void MQTTBridge::teardownSlot(int index, TeardownReason reason) {
   if (index < 0 || index >= RUNTIME_MQTT_SLOTS) return;
+  _recovery[index].cancel();
   MQTTSlot& slot = _slots[index];
 
   // Gated on the SDK lifecycle state, not on connectivity: a client resolving
@@ -2801,6 +2847,8 @@ esp_err_t MQTTBridge::reconnectSlotClient(int index) {
   }
 
   esp_err_t r;
+  // A normal retry or token renewal also satisfies a queued request.
+  _recovery[index].cancel();
   const bool was_pending = _slot_attempt_pending[index];
   const bool starting = !slot.client->isStarted();
   _slot_attempt_pending[index] = true;
@@ -2841,6 +2889,22 @@ void MQTTBridge::beginDeferredSlotSetup() {
   _last_slot_reconnect_ms = 0;
 }
 
+// One probe outside the slot's retry schedule. Keep the persistent client,
+// counters and earned backoff. Only a real CONNACK can clear a tripped breaker.
+bool MQTTBridge::recoverSlot(int index, bool jwt) {
+  MQTTSlot& slot = _slots[index];
+  if (slot.connected || _stop_requested.load() || _slot_reconfigure_pending[index] || !_network->isConnected())
+    return false;
+  if (jwt && !createSlotAuthToken(index)) {
+    MQTT_DEBUG_PRINTLN("MQTT%d recovery: token mint failed", index + 1);
+    return false;
+  }
+  if (jwt) slot.client->setCredentials(_jwt_username, slot.auth_token);
+  const esp_err_t result = reconnectSlotClient(index);
+  MQTT_DEBUG_PRINTLN("MQTT%d recovery: %s", index + 1, esp_err_to_name(result));
+  return result == ESP_OK;
+}
+
 void MQTTBridge::maintainSlotConnections() {
 #if defined(WITH_REPEATER_POLL)
   if (s_poll_tls_alive.load(std::memory_order_acquire)) return;
@@ -2859,10 +2923,10 @@ void MQTTBridge::maintainSlotConnections() {
   bool can_do_jwt = MQTTConnectionPolicy::jwtClockAvailable(
       _ntp_synced, static_cast<uint32_t>(clock_sec));
 
-  // Count connected slots to inform reconnect decisions
-  int connected_count = 0;
+  // Never take two healthy sessions down together for operator requests.
+  int recovering = -1;
   for (int i = 0; i < RUNTIME_MQTT_SLOTS; i++) {
-    if (_slots[i].enabled && _slots[i].connected) connected_count++;
+    if (_recovery[i].awaitingReconnect()) recovering = i;
   }
 
   // Only allow one reconnect attempt per maintenance cycle to avoid
@@ -2884,11 +2948,44 @@ void MQTTBridge::maintainSlotConnections() {
   uint8_t waiting_seen = 0;
 
   for (int i = 0; i < RUNTIME_MQTT_SLOTS; i++) {
-    if (!_slots[i].enabled) continue;
+    MQTTSlot& slot = _slots[i];
+    if (!slot.enabled) {
+      _recovery[i].poll(MQTTSlotRecovery::State::Inactive, false, false, now_millis);
+      continue;
+    }
+    const bool slot_jwt = (slot.preset && slot.preset->auth_type == MQTT_AUTH_JWT) ||
+                          (!slot.preset && slot.audience[0] != '\0');
+    const bool busy = !_slots_setup_done || !slot.initial_connect_done || !slot.client ||
+        _slot_attempt_pending[i] || _slot_disconnect_owed[i] || _slot_reconfigure_pending[i] ||
+        slot.link_retry_pending || slot.clock_bounce_owed || slot.bounce_waiting ||
+        (slot_jwt && !can_do_jwt) || _stop_requested.load() || !isSlotReady(i);
+    const auto available = MQTTSlotRecovery::availability(slot.enabled, can_maintain, slot.client_state, busy);
+    const bool allowed = (recovering < 0 || recovering == i) && !reconnect_attempted_this_cycle &&
+        !MQTTConnectionPolicy::yieldsToWaitingBounce(_bounce_waiting_mask, i);
+    using Action = MQTTSlotRecovery::Action;
+    const Action action = _recovery[i].poll(available, slot.connected, allowed, now_millis);
+    if (action == Action::Wait) continue;
+    if (action == Action::Disconnect) {
+      // Keep the esp-mqtt client task. The callback signals
+      // completion, so other brokers can still drain packets in the meantime.
+      if (slot.client->requestSoftDisconnect() == ESP_OK) {
+        recovering = i;
+      } else {
+        _recovery[i].cancel();
+        MQTT_DEBUG_PRINTLN("MQTT%d recovery: disconnect rejected", i + 1);
+      }
+      continue;
+    }
+    if (action == Action::Reconnect) {
+      if (recoverSlot(i, slot_jwt)) {
+        slot.last_reconnect_attempt = now_millis;
+        _last_slot_reconnect_ms = now_millis;
+        _guard_armed_by_slot = -1;
+        reconnect_attempted_this_cycle = true;
+      }
+      continue;
+    }
 
-    // JWT slots need time sync before we can manage tokens
-    bool slot_jwt = (_slots[i].preset && _slots[i].preset->auth_type == MQTT_AUTH_JWT) ||
-                    (!_slots[i].preset && _slots[i].audience[0] != '\0');
     if (slot_jwt && !can_do_jwt) {
       continue;
     }
@@ -3499,6 +3596,19 @@ bool MQTTBridge::createSlotAuthToken(int index) {
   return false;
 }
 
+// Keep the SDK return code so each status path retains its existing success
+// criteria. Never hold the diagnostic lock across an SDK call.
+int MQTTBridge::enqueueStatus(int index, const char* topic, const char* payload, int len, bool retained) {
+  portENTER_CRITICAL(&_ack_mux);
+  _acks[index].begin(millis());
+  portEXIT_CRITICAL(&_ack_mux);
+  int result = _slots[index].client->publish(topic, 1, retained, payload, len, true);
+  portENTER_CRITICAL(&_ack_mux);
+  _acks[index].finish(result, millis());
+  portEXIT_CRITICAL(&_ack_mux);
+  return result;
+}
+
 bool MQTTBridge::publishToSlot(int index, const char* topic, const char* payload, size_t payload_len, bool retained, uint8_t qos) {
   if (index < 0 || index >= RUNTIME_MQTT_SLOTS) return false;
   MQTTSlot& slot = _slots[index];
@@ -3526,8 +3636,9 @@ bool MQTTBridge::publishToSlot(int index, const char* topic, const char* payload
   // Return convention: QoS 0 sync publish returns msg_id == 0 on success (no PUBACK
   // tracking). Negative values (-1 write/failure) are the only actual failures; the queue
   // retry/drop path below handles them.
-  bool async = (qos > 0);
-  int result = slot.client->publish(topic, qos, retained, payload, (int)payload_len, async);
+  int result = qos == 1
+      ? enqueueStatus(index, topic, payload, (int)payload_len, retained)
+      : slot.client->publish(topic, qos, retained, payload, (int)payload_len, qos > 0);
   if (result < 0) {
     // QoS0 packet/raw publishes are best-effort and may be retried from the
     // bridge queue; avoid logging transient first-attempt failures here.
@@ -3772,11 +3883,12 @@ void MQTTBridge::publishStatusToSlot(int index) {
     // on-connect status must not force retain=true. Custom slots default to
     // non-retained here too, keeping both status paths consistent.
     bool use_retain = slot.preset ? slot.preset->allow_retain : false;
-    int result = slot.client->publish(status_topic, 1, use_retain, json_buffer, len);
+    int result = enqueueStatus(index, status_topic, json_buffer, len, use_retain);
     if (result <= 0) {
       MQTT_DEBUG_PRINTLN("MQTT%d status publish failed", index + 1);
-    } else if (crash_included) {
-      CrashReport::notePublished();
+    } else {
+      MQTT_DEBUG_PRINTLN("MQTT%d status queued (on connect)", index + 1);
+      if (crash_included) CrashReport::notePublished();
     }
   }
 }
@@ -4053,6 +4165,8 @@ void MQTTBridge::checkConfigurationMismatch() {
 bool MQTTBridge::handleNetworkConnection(unsigned long now) {
   const NetworkMedium previous_medium = _network->medium();
   _network->updateWifiCredentials(_obs->wifi_ssid, _obs->wifi_password);
+  // A live broker session proves the path works; esp-mqtt drops it within a keepalive if it does not.
+  if (_cached_has_connected_slots) _network->noteNetworkProof();
   const NetworkTransition transition =
       _network->maintain((uint32_t)now, _obs->wifi_power_save);
   const NetworkMedium selected_medium = _network->medium();
@@ -4072,6 +4186,9 @@ bool MQTTBridge::handleNetworkConnection(unsigned long now) {
 
   const NetworkPolicy::MQTTTransitionActions actions =
       NetworkPolicy::mqttActions(transition);
+  if (transition != NetworkTransition::None) {
+    for (auto& recovery : _recovery) recovery.cancel();
+  }
   if (actions.disconnect_started_slots) {
     for (int i = 0; i < RUNTIME_MQTT_SLOTS; i++) {
       // Before the close below, which would make every session look like it ended here.
@@ -5181,8 +5298,8 @@ static const uint32_t POLL_SESSION_STACK = 10240;
 enum PollSessionState : uint8_t { POLL_SESSION_RUNNING = 0, POLL_SESSION_DONE, POLL_SESSION_ORPHANED };
 
 struct MQTTPollSession {
-  poll::ControlRequest req;
-  poll::ControlResult res;
+  mesh_poll::ControlRequest req;
+  mesh_poll::ControlResult res;
   std::atomic<uint8_t> state;   // PollSessionState
   std::atomic<bool> abort;
   bool tls_ready;
@@ -5198,10 +5315,10 @@ static void freePollSession(MQTTPollSession* s) {
 
 static void pollSessionTask(void* arg) {
   MQTTPollSession* s = static_cast<MQTTPollSession*>(arg);
-  poll::ControlEnv env;
+  mesh_poll::ControlEnv env;
   env.abort = &s->abort;
   env.tls_bundle_ready = s->tls_ready;
-  poll::runControlSession(s->req, s->res, env);
+  mesh_poll::runControlSession(s->req, s->res, env);
   memset(s->req.reg_body, 0, sizeof(s->req.reg_body));
   s->stack_free = (uint32_t)uxTaskGetStackHighWaterMark(nullptr);
   uint8_t expected = POLL_SESSION_RUNNING;
@@ -5216,8 +5333,8 @@ static void pollSessionTask(void* arg) {
   vTaskDelete(nullptr);
 }
 
-bool MQTTBridge::requestPollControl(const poll::ControlRequest& req) {
-  if (_poll_ctl_state.load(std::memory_order_acquire) != poll::CONTROL_IDLE) return false;
+bool MQTTBridge::requestPollControl(const mesh_poll::ControlRequest& req) {
+  if (_poll_ctl_state.load(std::memory_order_acquire) != mesh_poll::CONTROL_IDLE) return false;
   // Same rule as requestPublishNeighbors: a stopped bridge must not allocate.
   if (!isRunning()) return false;
   _poll_ctl_box = static_cast<PollControlBox*>(MQTTRuntimeBufferLifecycle::allocateIfMissing(
@@ -5225,16 +5342,16 @@ bool MQTTBridge::requestPollControl(const poll::ControlRequest& req) {
   if (!_poll_ctl_box) return false;
   memcpy(&_poll_ctl_box->req, &req, sizeof(req));
   _poll_ctl_box->req.url[sizeof(_poll_ctl_box->req.url) - 1] = '\0';
-  _poll_ctl_state.store(poll::CONTROL_REQUESTED, std::memory_order_release);
+  _poll_ctl_state.store(mesh_poll::CONTROL_REQUESTED, std::memory_order_release);
   _poll_used.store(true, std::memory_order_release);
   return true;
 }
 
-bool MQTTBridge::takePollControlResult(poll::ControlResult& out) {
-  if (_poll_ctl_state.load(std::memory_order_acquire) != poll::CONTROL_DONE) return false;
+bool MQTTBridge::takePollControlResult(mesh_poll::ControlResult& out) {
+  if (_poll_ctl_state.load(std::memory_order_acquire) != mesh_poll::CONTROL_DONE) return false;
   memcpy(&out, &_poll_ctl_box->res, sizeof(out));
-  poll::wipeControlResult(_poll_ctl_box->res);
-  _poll_ctl_state.store(poll::CONTROL_IDLE, std::memory_order_release);
+  mesh_poll::wipeControlResult(_poll_ctl_box->res);
+  _poll_ctl_state.store(mesh_poll::CONTROL_IDLE, std::memory_order_release);
   return true;
 }
 
@@ -5300,7 +5417,7 @@ bool MQTTBridge::queuePollPublish(PollPublishBox& box, const char* json, size_t 
   if (!json || len == 0 || len > cap) return false;
   if (slot < 1 || slot > RUNTIME_MQTT_SLOTS) return false;
   const uint8_t busy = box.state.load(std::memory_order_acquire);
-  if (busy == poll::CLAIM_PENDING || busy == poll::CLAIM_SENDING) return false;
+  if (busy == mesh_poll::CLAIM_PENDING || busy == mesh_poll::CLAIM_SENDING) return false;
   if (!isRunning()) return false;
   box.buf = static_cast<char*>(MQTTRuntimeBufferLifecycle::allocateIfMissing(
       box.buf, cap + 1, psram_malloc));
@@ -5318,17 +5435,17 @@ bool MQTTBridge::queuePollPublish(PollPublishBox& box, const char* json, size_t 
     box.host[sizeof(box.host) - 1] = '\0';
   }
   box.session = session;
-  box.state.store(poll::CLAIM_PENDING, std::memory_order_release);
+  box.state.store(mesh_poll::CLAIM_PENDING, std::memory_order_release);
   _poll_used.store(true, std::memory_order_release);
   return true;
 }
 
 uint8_t MQTTBridge::takePollPublishResult(PollPublishBox& box) {
   uint8_t s = box.state.load(std::memory_order_acquire);
-  if (s == poll::CLAIM_SENDING) return poll::CLAIM_PENDING;
-  if (s != poll::CLAIM_PUBLISHED && s != poll::CLAIM_FAILED && s != poll::CLAIM_WRONG_HOST) return s;
+  if (s == mesh_poll::CLAIM_SENDING) return mesh_poll::CLAIM_PENDING;
+  if (s != mesh_poll::CLAIM_PUBLISHED && s != mesh_poll::CLAIM_FAILED && s != mesh_poll::CLAIM_WRONG_HOST) return s;
   // The MQTT task writes only while PENDING, so this cannot lose a newer answer.
-  box.state.store(poll::CLAIM_NONE, std::memory_order_release);
+  box.state.store(mesh_poll::CLAIM_NONE, std::memory_order_release);
   return s;
 }
 
@@ -5349,7 +5466,7 @@ MQTTBridge::PollSendResult MQTTBridge::sendPollPublish(PollPublishBox& box) {
 #ifdef ESP_PLATFORM
     portEXIT_CRITICAL(&_poll_slot_mux);
 #endif
-    if (poll::authorizePublish(false, box.generation, gen, box.host, current) != poll::PUBLISH_SEND) {
+    if (mesh_poll::authorizePublish(false, box.generation, gen, box.host, current) != mesh_poll::PUBLISH_SEND) {
       return PollSendResult::WrongHost;
     }
   }
@@ -5381,12 +5498,12 @@ void MQTTBridge::releasePollPublish(PollPublishBox& box) {
   box.automatic = false;
   box.host[0] = '\0';
   box.generation = 0;
-  box.state.store(poll::CLAIM_NONE, std::memory_order_release);
+  box.state.store(mesh_poll::CLAIM_NONE, std::memory_order_release);
 }
 
 bool MQTTBridge::requestPublishPollClaim(const char* json, size_t len, uint8_t slot, bool automatic,
                                          const char* host, uint32_t generation) {
-  return queuePollPublish(_poll_claim, json, len, poll::kClaimJsonMax, slot, MSG_POLLING, automatic,
+  return queuePollPublish(_poll_claim, json, len, mesh_poll::kClaimJsonMax, slot, MSG_POLLING, automatic,
                           host, generation);
 }
 
@@ -5395,7 +5512,7 @@ uint8_t MQTTBridge::takePollClaimResult() {
 }
 
 void MQTTBridge::servicePollClaim() {
-  if (_poll_claim.state.load(std::memory_order_acquire) != poll::CLAIM_PENDING) return;
+  if (_poll_claim.state.load(std::memory_order_acquire) != mesh_poll::CLAIM_PENDING) return;
   const PollSendResult r = sendPollPublish(_poll_claim);
   if (r == PollSendResult::Published) {
     POLL_BRIDGE_LOG("claim queued on MQTT%d (%u bytes)", _poll_claim.slot, (unsigned)_poll_claim.len);
@@ -5404,9 +5521,9 @@ void MQTTBridge::servicePollClaim() {
   } else {
     POLL_BRIDGE_LOG("claim not published on MQTT%d", _poll_claim.slot);
   }
-  const uint8_t state = r == PollSendResult::Published ? (uint8_t)poll::CLAIM_PUBLISHED
-                        : r == PollSendResult::WrongHost ? (uint8_t)poll::CLAIM_WRONG_HOST
-                                                         : (uint8_t)poll::CLAIM_FAILED;
+  const uint8_t state = r == PollSendResult::Published ? (uint8_t)mesh_poll::CLAIM_PUBLISHED
+                        : r == PollSendResult::WrongHost ? (uint8_t)mesh_poll::CLAIM_WRONG_HOST
+                                                         : (uint8_t)mesh_poll::CLAIM_FAILED;
   _poll_claim.state.store(state, std::memory_order_release);
 }
 
@@ -5424,12 +5541,12 @@ uint8_t MQTTBridge::takePollReadingResult() {
 }
 
 bool MQTTBridge::cancelPollReading() {
-  uint8_t expected = poll::CLAIM_PENDING;
-  if (_poll_reading.state.compare_exchange_strong(expected, poll::CLAIM_FAILED, std::memory_order_acq_rel)) {
+  uint8_t expected = mesh_poll::CLAIM_PENDING;
+  if (_poll_reading.state.compare_exchange_strong(expected, mesh_poll::CLAIM_FAILED, std::memory_order_acq_rel)) {
     POLL_BRIDGE_LOG("queued reading dropped");
     return true;
   }
-  return expected != poll::CLAIM_SENDING;
+  return expected != mesh_poll::CLAIM_SENDING;
 }
 
 uint32_t MQTTBridge::pollSlotSession(uint8_t slot) const {
@@ -5439,8 +5556,8 @@ uint32_t MQTTBridge::pollSlotSession(uint8_t slot) const {
 
 void MQTTBridge::servicePollReading() {
   // Taking the box first means a cancel from the mesh loop either lands before this or not at all.
-  uint8_t expected = poll::CLAIM_PENDING;
-  if (!_poll_reading.state.compare_exchange_strong(expected, poll::CLAIM_SENDING, std::memory_order_acq_rel)) return;
+  uint8_t expected = mesh_poll::CLAIM_PENDING;
+  if (!_poll_reading.state.compare_exchange_strong(expected, mesh_poll::CLAIM_SENDING, std::memory_order_acq_rel)) return;
   const PollSendResult r = sendPollPublish(_poll_reading);
   if (r == PollSendResult::Published) {
     POLL_BRIDGE_LOG("reading queued on MQTT%d (%u bytes)", _poll_reading.slot, (unsigned)_poll_reading.len);
@@ -5454,9 +5571,9 @@ void MQTTBridge::servicePollReading() {
     POLL_BRIDGE_LOG("reading not published on MQTT%d", _poll_reading.slot);
   }
   // Nothing can retain the binding on a shared topic, so it counts as done rather than failing forever.
-  const uint8_t state = r == PollSendResult::Published || r == PollSendResult::SharedTopic ? (uint8_t)poll::CLAIM_PUBLISHED
-                        : r == PollSendResult::WrongHost ? (uint8_t)poll::CLAIM_WRONG_HOST
-                                                         : (uint8_t)poll::CLAIM_FAILED;
+  const uint8_t state = r == PollSendResult::Published || r == PollSendResult::SharedTopic ? (uint8_t)mesh_poll::CLAIM_PUBLISHED
+                        : r == PollSendResult::WrongHost ? (uint8_t)mesh_poll::CLAIM_WRONG_HOST
+                                                         : (uint8_t)mesh_poll::CLAIM_FAILED;
   _poll_reading.state.store(state, std::memory_order_release);
 }
 
@@ -5487,23 +5604,23 @@ uint8_t MQTTBridge::findPollSlotForHosts(const char hosts[][64], uint8_t count, 
 
 void MQTTBridge::finishPollControl(bool started, uint8_t timed_out_want, uint8_t not_started) {
   memset(_poll_ctl_box->req.reg_body, 0, sizeof(_poll_ctl_box->req.reg_body));
-  poll::ControlResult& r = _poll_ctl_box->res;
+  mesh_poll::ControlResult& r = _poll_ctl_box->res;
   memset(&r, 0, sizeof(r));
   r.started = started;
   r.not_started = started ? 0 : not_started;
   r.finished_at = (uint32_t)time(nullptr);
-  poll::policyDefaults(r.policy);
+  mesh_poll::policyDefaults(r.policy);
   // Without an encrypted mode known to the loop the session sent no key request to time out.
-  const uint8_t key_wants = poll::WANT_REGISTER | poll::WANT_SHARED_KEY;
-  if (!poll::keyExchangeAllowed(_poll_ctl_box->req.mode) && (timed_out_want & key_wants)) {
+  const uint8_t key_wants = mesh_poll::WANT_REGISTER | mesh_poll::WANT_SHARED_KEY;
+  if (!mesh_poll::keyExchangeAllowed(_poll_ctl_box->req.mode) && (timed_out_want & key_wants)) {
     r.keys_skipped = true;
     timed_out_want &= (uint8_t)~key_wants;
   }
-  if (timed_out_want & poll::WANT_OWNERS) r.owners_status = poll::CTL_ERR_TIMEOUT;
-  if (timed_out_want & poll::WANT_POLICY) r.policy_status = poll::CTL_ERR_TIMEOUT;
-  if (timed_out_want & poll::WANT_REGISTER) r.reg_status = poll::CTL_ERR_TIMEOUT;
-  if (timed_out_want & poll::WANT_SHARED_KEY) r.shared_status = poll::CTL_ERR_TIMEOUT;
-  _poll_ctl_state.store(poll::CONTROL_DONE, std::memory_order_release);
+  if (timed_out_want & mesh_poll::WANT_OWNERS) r.owners_status = mesh_poll::CTL_ERR_TIMEOUT;
+  if (timed_out_want & mesh_poll::WANT_POLICY) r.policy_status = mesh_poll::CTL_ERR_TIMEOUT;
+  if (timed_out_want & mesh_poll::WANT_REGISTER) r.reg_status = mesh_poll::CTL_ERR_TIMEOUT;
+  if (timed_out_want & mesh_poll::WANT_SHARED_KEY) r.shared_status = mesh_poll::CTL_ERR_TIMEOUT;
+  _poll_ctl_state.store(mesh_poll::CONTROL_DONE, std::memory_order_release);
 }
 
 // The configured transport; a custom slot's broker_uri is built only at its first setup.
@@ -5540,11 +5657,11 @@ void MQTTBridge::servicePollControl() {
     MQTTPollSession* s = _poll_session;
     bool done = s->state.load(std::memory_order_acquire) == POLL_SESSION_DONE;
     if (!done && (uint32_t)(now - _poll_session_started_ms) >=
-                     poll::kControlBudgetMs + POLL_SESSION_GRACE_MS) {
+                     mesh_poll::kControlBudgetMs + POLL_SESSION_GRACE_MS) {
       s->abort.store(true, std::memory_order_release);
       // Read before the swap: once orphaned, the task may free its copy at any moment.
       uint8_t want = s->req.want;
-      if (s->req.reg_body_len == 0) want &= (uint8_t)~poll::WANT_REGISTER;
+      if (s->req.reg_body_len == 0) want &= (uint8_t)~mesh_poll::WANT_REGISTER;
       uint8_t expected = POLL_SESSION_RUNNING;
       if (s->state.compare_exchange_strong(expected, POLL_SESSION_ORPHANED,
                                            std::memory_order_acq_rel)) {
@@ -5563,19 +5680,19 @@ void MQTTBridge::servicePollControl() {
                       (unsigned)s->stack_free, (unsigned)POLL_SESSION_STACK);
       freePollSession(s);
       _poll_session = nullptr;
-      _poll_ctl_state.store(poll::CONTROL_DONE, std::memory_order_release);
+      _poll_ctl_state.store(mesh_poll::CONTROL_DONE, std::memory_order_release);
     }
   }
 
   if (_poll_session) return;
-  if (_poll_ctl_state.load(std::memory_order_acquire) != poll::CONTROL_REQUESTED) {
+  if (_poll_ctl_state.load(std::memory_order_acquire) != mesh_poll::CONTROL_REQUESTED) {
     _poll_ctl_seen_ms = 0;
     return;
   }
   if (_poll_ctl_seen_ms == 0) _poll_ctl_seen_ms = now ? now : 1;
 
   // Filed before the poll settings changed: retire it now instead of letting it wait out the guards.
-  if (_poll_ctl_box->req.epoch != poll::controlEpoch()) {
+  if (_poll_ctl_box->req.epoch != mesh_poll::controlEpoch()) {
     POLL_BRIDGE_LOG("control session not started: poll settings changed");
     _poll_ctl_seen_ms = 0;
     finishPollControl(false);
@@ -5589,11 +5706,11 @@ void MQTTBridge::servicePollControl() {
   uint8_t tls_starting = 0;
   if (tls) {
     const uint8_t in_use = tlsSlotsInUse(&tls_starting);
-    if (in_use > poll::kNoPsramTlsSlotsForHttps) {
+    if (in_use > mesh_poll::kNoPsramTlsSlotsForHttps) {
       POLL_BRIDGE_LOG("control session not started: %u TLS broker slots in use (no PSRAM, max %u)",
-                      (unsigned)in_use, (unsigned)poll::kNoPsramTlsSlotsForHttps);
+                      (unsigned)in_use, (unsigned)mesh_poll::kNoPsramTlsSlotsForHttps);
       _poll_ctl_seen_ms = 0;
-      finishPollControl(false, 0, poll::NOT_STARTED_TLS_SLOTS);
+      finishPollControl(false, 0, mesh_poll::NOT_STARTED_TLS_SLOTS);
       return;
     }
   }
@@ -5621,7 +5738,7 @@ void MQTTBridge::servicePollControl() {
       POLL_BRIDGE_LOG("control session not started: %s", wait);
       _poll_ctl_seen_ms = 0;
 #if !defined(BOARD_HAS_PSRAM)
-      finishPollControl(false, 0, tls_starting != 0 ? poll::NOT_STARTED_TLS_SLOTS : poll::NOT_STARTED_WAIT);
+      finishPollControl(false, 0, tls_starting != 0 ? mesh_poll::NOT_STARTED_TLS_SLOTS : mesh_poll::NOT_STARTED_WAIT);
 #else
       finishPollControl(false);
 #endif
@@ -5662,7 +5779,7 @@ void MQTTBridge::servicePollControl() {
   }
 
   s_poll_session_alive.store(true, std::memory_order_release);
-  _poll_ctl_state.store(poll::CONTROL_RUNNING, std::memory_order_release);
+  _poll_ctl_state.store(mesh_poll::CONTROL_RUNNING, std::memory_order_release);
   TaskHandle_t handle = nullptr;
   // Idle priority: a multi-second TLS step then time-slices with IDLE0, which
   // feeds the task watchdog, and yields to every MQTT task.
@@ -5853,13 +5970,7 @@ void MQTTBridge::storeRawRadioData(const uint8_t* raw_data, int len, float snr, 
 // NTP time sync
 // ---------------------------------------------------------------------------
 
-// Periodic refresh. This used to call configTime(), i.e. start lwIP's SNTP and
-// let it set the system clock asynchronously — an acceptance path with NO
-// validation of its own (see the syncTimeWithNTP() note below), running every
-// hour for the life of the node. It now goes through the same validated probe
-// as every other sync and touches nothing until a reply passes every check.
-// One attempt per server bounds the blocking walk on a network that drops
-// UDP/123 to about one probe timeout per server, instead of three.
+// One validated probe per server limits the time spent on an hourly refresh.
 void MQTTBridge::refreshNTP() {
   syncTimeWithNTP(/*force=*/true, /*primary_only=*/false, /*attempts_per_server=*/1);
 }
@@ -5880,7 +5991,6 @@ void MQTTBridge::refreshNTP() {
 // name (F08).
 bool MQTTBridge::probeNtpServer(const char* server, uint32_t min_epoch,
                                 uint32_t* epoch_out, const char** why) {
-  if (why) *why = "no reply";
   if (!server || server[0] == '\0') { if (why) *why = "no server"; return false; }
 
   bool have_expected_ip = false;
@@ -5893,6 +6003,7 @@ bool MQTTBridge::probeNtpServer(const char* server, uint32_t min_epoch,
   // epoch, answered by the pool address left over from boot. Resolution goes
   // through the link so it follows whichever esp_netif is selected.
   if (!_network->resolveHost(server, expected_ip)) {
+    _network->noteResolveFailure(true);
     if (why) *why = kNtpDnsFailedReason;
     return false;
   }
@@ -5933,7 +6044,7 @@ bool MQTTBridge::probeNtpServer(const char* server, uint32_t min_epoch,
     return false;
   }
 
-  bool accepted = false;
+  NtpSyncPolicy::ProbeSession probe;
   const unsigned long started = millis();
   while (millis() - started < kNtpProbeTimeoutMs) {
     delay(10);
@@ -5946,28 +6057,28 @@ bool MQTTBridge::probeNtpServer(const char* server, uint32_t min_epoch,
     // while an unread one is still buffered, so an oversized reply would
     // otherwise block the rest of this wait.
     _ntp_udp.flush();
-    const bool source_ok = (!have_expected_ip || _ntp_udp.remoteIP() == expected_ip) &&
-                           _ntp_udp.remotePort() == kNtpPort;
-    NtpValidation::Result r = NtpValidation::validate(
-        reply, read_len > 0 ? (size_t)read_len : 0, source_ok, nonce,
-        min_epoch, kNtpMaxValidEpoch);
-    if (r.reject == NtpValidation::kAccepted) {
+    const bool ip_matches = have_expected_ip && _ntp_udp.remoteIP() == expected_ip;
+    const auto& r = probe.feed(reply, read_len, have_expected_ip, ip_matches,
+                              _ntp_udp.remotePort(), kNtpPort, nonce, min_epoch, kNtpMaxValidEpoch);
+    if (r.accepted) {
+#ifdef ESP_PLATFORM
+      _network->noteNetworkProof();
+#endif
       if (epoch_out) *epoch_out = r.epoch;
       const uint32_t stamp = (uint32_t)millis();
       _ntp_reply_ms.store(stamp ? stamp : 1, std::memory_order_relaxed);
-      if (why) *why = "ok";
-      accepted = true;
       break;
     }
     // Keep waiting: a rejected datagram must not consume this server's chance.
-    if (why) *why = NtpValidation::rejectReason(r.reject);
   }
 
+  if (why) *why = probe.result().why;
   _ntp_udp.stop();
-  return accepted;
+  return probe.result().accepted;
 }
 
-bool MQTTBridge::syncTimeWithNTP(bool force, bool primary_only, int attempts_per_server) {
+bool MQTTBridge::syncTimeWithNTP(bool force, bool primary_only, int attempts_per_server,
+                                 bool allow_step_back) {
   if (!_network->isConnected()) {
     MQTT_DEBUG_PRINTLN("Cannot sync time - %s not connected", _network->mediumName());
     return false;
@@ -5994,115 +6105,75 @@ bool MQTTBridge::syncTimeWithNTP(bool force, bool primary_only, int attempts_per
     servers[0] = effectiveNtpPrimary(_obs);
     server_count = 1;
   } else {
-    fillNtpServerList(_obs, servers, server_count);
+    server_count = fillNtpServerList(_obs, servers);
   }
 
-  bool ntp_ok = false;
-  unsigned long epochTime = 0;
-  const uint32_t kMinValidEpoch = kNtpMinValidEpoch;
-  const char* ntp_server_used = nullptr;
+  // No lwIP SNTP fallback: the prebuilt SDK has SNTP_CHECK_RESPONSE=0, so it skips source and origin checks.
+  struct ClockPort {
+    mesh::RTCClock* rtc;
 
-  const int kMaxNtpRetriesPerServer = attempts_per_server > 0 ? attempts_per_server : 1;
-  for (int s = 0; s < server_count && !ntp_ok; s++) {
-    const char* server = servers[s];
+    bool hasRtc() const { return rtc != nullptr; }
+    uint32_t rtcNow() const { return rtc->getCurrentTime(); }
+    unsigned long systemNow() const { return (unsigned long)time(nullptr); }
 
-    for (int attempt = 1; attempt <= kMaxNtpRetriesPerServer && !ntp_ok; attempt++) {
-      if (attempt > 1) {
-        MQTT_DEBUG_PRINTLN("NTP retry %d/%d on %s...", attempt, kMaxNtpRetriesPerServer, server);
-        delay(1000);
-      }
-      uint32_t probed_epoch = 0;
-      const char* why = nullptr;
-      if (probeNtpServer(server, kMinValidEpoch, &probed_epoch, &why)) {
-        epochTime = probed_epoch;
-        ntp_ok = true;
-        ntp_server_used = server;
-      } else {
+    // JWT iat reads libc, and an RTC chip build never writes libc, so set it here.
+    void setSystem(unsigned long epoch) const {
+      struct timeval accepted;
+      accepted.tv_sec = (time_t)epoch;
+      accepted.tv_usec = 0;
+      settimeofday(&accepted, nullptr);
+
+      // UTC without configTime(), which would start an unvalidated SNTP poller.
+      setenv("TZ", "UTC0", 1);
+      tzset();
+    }
+
+    void setRtc(uint32_t epoch) const { rtc->setCurrentTime(epoch); }
+  } clock{_rtc};
+
+  const auto result = NtpClockSync::sync(
+      servers, server_count, attempts_per_server, primary_only, allow_step_back,
+      kNtpMinValidEpoch,
+      [this](const char* server, uint32_t* epoch) {
+        const char* why = nullptr;
+        if (probeNtpServer(server, kNtpMinValidEpoch, epoch, &why)) {
+          return NtpSyncPolicy::ProbeOutcome::Accepted;
+        }
         MQTT_DEBUG_PRINTLN("NTP: %s rejected (%s)", server, why ? why : "no reply");
-        if (why == kNtpDnsFailedReason) break;   // no send happened; try the next server
-      }
+        return why == kNtpDnsFailedReason ? NtpSyncPolicy::ProbeOutcome::DnsFailed
+                                         : NtpSyncPolicy::ProbeOutcome::Rejected;
+      },
+      [](const char* server, int attempt, int max_attempts) {
+        MQTT_DEBUG_PRINTLN("NTP retry %d/%d on %s...", attempt, max_attempts, server);
+        delay(1000);
+      },
+      clock, _ntp_validated_once,
+      [](const NtpClockSync::Result& decision) {
+        if (decision.clamped) {
+          MQTT_DEBUG_PRINTLN("NTP backward step clamped: current=%lu proposed=%lu applied=%lu",
+              (unsigned long)decision.current, (unsigned long)decision.proposed, decision.applied);
+        }
+        if (decision.source == NtpClockSync::Source::Rtc ||
+            decision.source == NtpClockSync::Source::System) {
+          MQTT_DEBUG_PRINTLN("No NTP server answered; continuing on the existing %s: %lu",
+              decision.source == NtpClockSync::Source::Rtc ? "RTC" : "system clock",
+              decision.applied);
+        }
+      });
+
+  if (result.ok) {
+    // The poller trusts only a server-validated clock, never the RTC/system fallback.
+    if (result.source == NtpClockSync::Source::Server) {
+      s_ntp_time_applied.store(true, std::memory_order_release);
     }
-  }
-
-  // There is deliberately no SNTP fallback here any more.
-  //
-  // It used to call configTime() and accept SNTP_SYNC_STATUS_COMPLETED plus a
-  // plausible epoch. lwIP's SNTP checks its own response only as far as
-  // SNTP_CHECK_RESPONSE allows, and in this build that is **0**: the default in
-  // lwip/src/include/lwip/apps/sntp_opts.h, not overridden in the ESP32
-  // lwipopts.h or any sdkconfig here — and lwIP is shipped precompiled in the
-  // SDK, so a -D from our build cannot change it. At 0 it verifies neither that
-  // the reply came from the server it queried nor that the originate timestamp
-  // matches the request it sent. Those are exactly the two checks that make the
-  // probe above trustworthy, so the fallback was strictly weaker than the path
-  // it backed up — and it ran precisely when the validated path had failed,
-  // which is when interference is most likely.
-  //
-  // Nothing is lost operationally: it queried the same servers over the same
-  // UDP/123 with a weaker parser. The RTC/system-clock fallback below is a
-  // separate decision and stays.
-
-  // No server answered, but the clock itself may still be usable. Requiring a
-  // validated reply above removed something the old plausible-clock test was
-  // doing by accident: an RTC-backed device on a network that blocks NTP (UDP/123) while
-  // allowing the broker (443) stayed synced and kept minting JWTs. _ntp_synced gates
-  // slot setup outright, so losing that strands those deployments with no slots at
-  // all. Keep the behaviour, but as its own decision rather than as a claim about a
-  // server that never replied. Not on the validation path — `set mqtt.ntp` asks
-  // whether that server works, and the clock cannot answer for it.
-  if (!ntp_ok) {
-    const unsigned long system_time = (unsigned long)time(nullptr);
-    // On a cold boot with a detected RTC chip these disagree: ESP32RTCClock::begin()
-    // stamps libc with a 2024 placeholder on power-on, AutoDiscoverRTCClock::begin()
-    // never copies the chip into it, and getCurrentTime() reads the chip. Asking libc
-    // alone would reject a board that knows exactly what time it is.
-    const unsigned long rtc_time = _rtc ? (unsigned long)_rtc->getCurrentTime() : 0;
-    const MQTTConnectionPolicy::ClockSource source = MQTTConnectionPolicy::chooseFallbackClock(
-        primary_only, (uint32_t)system_time, (uint32_t)rtc_time, (uint32_t)kMinValidEpoch);
-    if (source != MQTTConnectionPolicy::ClockSource::None) {
-      const bool from_rtc = (source == MQTTConnectionPolicy::ClockSource::Rtc);
-      epochTime = from_rtc ? rtc_time : system_time;
-      ntp_ok = true;
-      MQTT_DEBUG_PRINTLN("No NTP server answered; continuing on the existing %s: %lu",
-          from_rtc ? "RTC" : "system clock", epochTime);
-    }
-  }
-
-  if (ntp_ok) {
-    // Take ownership of the system clock here, before anything reads it. configTime()
-    // only restarts SNTP and returns, and _rtc reaches settimeofday() on exactly one
-    // path: AutoDiscoverRTCClock writes a detected DS3231/RV3028/PCF8563/RX8130CE chip
-    // *instead of* its fallback, so on any board carrying one, libc keeps the pre-sync
-    // time. Everything downstream reads time(nullptr) — the stale-token test below, and
-    // the iat of every JWT minted from here on — so once _ntp_synced is true that call
-    // has to already return the epoch we accepted.
-    struct timeval accepted;
-    accepted.tv_sec = (time_t)epochTime;
-    accepted.tv_usec = 0;
-    settimeofday(&accepted, nullptr);
-
-    // Keep the process timezone at UTC without starting lwIP's SNTP. This used
-    // to be configTime(0, 0, ntp_server_used), whose timezone side effect is all
-    // that was wanted here — the rest of it starts a background SNTP poller that
-    // would go on setting the clock from replies nothing validates, for the life
-    // of the node (see the note where the SNTP fallback used to be). System time
-    // is UTC; the prefs Timezone is applied separately by the message builders.
-    setenv("TZ", "UTC0", 1);
-    tzset();
-
-    if (_rtc) {
-      _rtc->setCurrentTime(epochTime);
-    }
-    if (ntp_server_used) s_ntp_time_applied.store(true, std::memory_order_release);
-
     bool was_ntp_synced = _ntp_synced;
     _ntp_synced = true;
     if (ntp_server_used) s_ntp_server_syncs = s_ntp_server_syncs + 1;
     _last_ntp_sync = millis();
     sync_in_progress = false;
 
-    MQTT_DEBUG_PRINTLN("Time synced: %lu (via %s)", epochTime,
-        ntp_server_used ? ntp_server_used : "existing clock");
+    MQTT_DEBUG_PRINTLN("Time synced: %lu (via %s)", result.applied,
+        result.source == NtpClockSync::Source::Server ? servers[result.server_index] : "existing clock");
 
     // If slots are already set up and the time jumped significantly (e.g., SNTP
     // initially returned stale RTC time, then a later sync corrected it), re-issue
@@ -6208,8 +6279,7 @@ void MQTTBridge::probeNtpReachability() {
   if (_stop_requested.load(std::memory_order_acquire)) return;
   #endif
   const char* servers[kMaxNtpServers];
-  int count = 0;
-  fillNtpServerList(_obs, servers, count);
+  const int count = fillNtpServerList(_obs, servers);
   if (count <= 0) return;
   // One server per round bounds the stall to a single lookup and probe.
   const int i = _reachability_server_idx % count;
@@ -6257,8 +6327,7 @@ uint8_t MQTTBridge::candidateSlotCount() const {
 // the RTC — this is a read-only diagnostic and must leave the system clock untouched.
 void MQTTBridge::runNtpDiagProbe(uint32_t probe_id) {
   const char* servers[kMaxNtpServers];
-  int count = 0;
-  fillNtpServerList(_obs, servers, count);
+  const int count = fillNtpServerList(_obs, servers);
 
   // Probe into a local table so a reader can still copy the previous snapshot
   // while this probe runs.
@@ -6307,6 +6376,16 @@ void MQTTBridge::runNtpDiagProbe(uint32_t probe_id) {
   _ntp_diag_completed_ms.store(completed_ms, std::memory_order_relaxed);
   _ntp_diag_completed_id.store(probe_id, std::memory_order_release);
   _ntp_diag_seq.fetch_add(1, std::memory_order_acq_rel);   // -> even: readable
+
+  uint32_t report_id = probe_id;
+  if (_ntp_diag_report_id.compare_exchange_strong(report_id, 0, std::memory_order_acq_rel)) {
+    char label[40];
+    NtpDiagPolicy::formatSnapshotLabel(label, sizeof(label), probe_id, 0);
+    printNtpDiagTable(label, results, probed);
+    int ok = 0;
+    for (int i = 0; i < probed; i++) ok += results[i].ok ? 1 : 0;
+    Serial.printf("  -> > NTP diag %s: %d/%d OK\r\n", label, ok, probed);
+  }
 }
 
 // Copies the published snapshot, or reports that one is being written. See the
@@ -6345,7 +6424,7 @@ bool MQTTBridge::copyNtpDiagSnapshot(NtpDiagResult* out, int* count_out,
 
 // Reports the last completed probe and requests a fresh one when that snapshot
 // is missing or stale; returns without waiting for the probe.
-bool MQTTBridge::ntpDiag(char* reply, size_t reply_size, bool verbose) {
+bool MQTTBridge::ntpDiag(char* reply, size_t reply_size, bool verbose, bool serial_follow) {
   if (!isRunning() || _stop_requested.load(std::memory_order_acquire) ||
       reply == nullptr || reply_size == 0) {
     return false;
@@ -6358,95 +6437,46 @@ bool MQTTBridge::ntpDiag(char* reply, size_t reply_size, bool verbose) {
   const bool have_snapshot =
       copyNtpDiagSnapshot(snapshot, &count, &completed_id, &age_ms) && completed_id != 0;
 
-  uint32_t running = _ntp_diag_running_id.load(std::memory_order_acquire);
-  uint32_t requested = _ntp_diag_request_id.load(std::memory_order_relaxed);
-  // The probe that produced the snapshot may still be marked running for an instant
-  // after it published; do not report it as a second, newer probe.
-  if (have_snapshot && running == completed_id) running = 0;
-
-  // Ask for a fresh probe when nothing is running and what we have is stale (or
-  // missing). Repeated reads inside the refresh window reuse the snapshot rather
-  // than queueing probe after probe.
-  bool started_probe = false;
-  if (running == 0 && (!have_snapshot || age_ms >= kNtpDiagRefreshMs)) {
-    requested = requested + 1;
-    if (requested == 0) requested = 1;   // 0 means "never asked"
-    _ntp_diag_request_id.store(requested, std::memory_order_release);
-    started_probe = true;
+  const uint32_t running = _ntp_diag_running_id.load(std::memory_order_acquire);
+  const uint32_t requested = _ntp_diag_request_id.load(std::memory_order_relaxed);
+  const auto request = NtpDiagPolicy::decideRequest(
+      running, completed_id, have_snapshot, age_ms, kNtpDiagRefreshMs, requested);
+  if (request.started_probe) {
+    _ntp_diag_request_id.store(request.requested, std::memory_order_release);
   }
 
-  // The snapshot is identified by the request id it belongs to and its age, so a
-  // completion that lands late cannot be mistaken for the answer to a newer read.
   char snapshot_label[40] = "";
   if (have_snapshot) {
-    const uint32_t secs = age_ms / 1000;
-    char age[16];
-    if (secs < 60) snprintf(age, sizeof(age), "%lus ago", (unsigned long)secs);
-    else if (secs < 3600) snprintf(age, sizeof(age), "%lum ago", (unsigned long)(secs / 60));
-    else snprintf(age, sizeof(age), "%luh ago", (unsigned long)(secs / 3600));
-    snprintf(snapshot_label, sizeof(snapshot_label), "#%lu %s",
-             (unsigned long)completed_id, age);
+    NtpDiagPolicy::formatSnapshotLabel(snapshot_label, sizeof(snapshot_label), completed_id, age_ms);
   }
 
+  uint32_t running_age_ms = 0;
+  if (request.running != 0) {
+    running_age_ms = (uint32_t)millis() - _ntp_diag_started_ms.load(std::memory_order_relaxed);
+  }
   char probe_note[64] = "";
-  if (running != 0) {
-    snprintf(probe_note, sizeof(probe_note), "probe #%lu running (%lus)",
-             (unsigned long)running,
-             (unsigned long)(((uint32_t)millis() -
-                              _ntp_diag_started_ms.load(std::memory_order_relaxed)) / 1000));
-  } else if (started_probe) {
-    snprintf(probe_note, sizeof(probe_note), "probe #%lu started", (unsigned long)requested);
-  }
+  NtpDiagPolicy::formatProbeNote(probe_note, sizeof(probe_note), request, running_age_ms);
 
-  if (!have_snapshot) {
-    snprintf(reply, reply_size, "> NTP diag: %s - read again in a few seconds",
-             probe_note[0] ? probe_note : "no result yet");
+  // A serial reader with a probe started or running gets that probe's table printed when it ends.
+  if (verbose && serial_follow && (request.running != 0 || request.started_probe)) {
+    const uint32_t id = request.running != 0 ? request.running : request.requested;
+    _ntp_diag_report_id.store(id, std::memory_order_release);
+    // Finished before the request was registered: answer from the fresh snapshot instead.
+    uint32_t expected = id;
+    if (_ntp_diag_completed_id.load(std::memory_order_acquire) == id &&
+        _ntp_diag_report_id.compare_exchange_strong(expected, 0, std::memory_order_acq_rel)) {
+      return ntpDiag(reply, reply_size, verbose, false);
+    }
+    snprintf(reply, reply_size, "> NTP diag: %s; result follows", probe_note);
     return true;
   }
-
-  int ok_count = 0;
-  for (int i = 0; i < count; i++) {
-    if (snapshot[i].ok) ok_count++;
-  }
-
-  if (verbose) {
+  if (have_snapshot && verbose) {
     // Detailed table to the serial console; reply carries a short summary (the operator
     // sees the table above the "-> <reply>" line). Mirrors the dumpLogFile() convention.
-    Serial.printf("NTP diag %s - %d server(s):\r\n", snapshot_label, count);
-    for (int i = 0; i < count; i++) {
-      const NtpDiagResult& r = snapshot[i];
-      if (r.ok) {
-        time_t t = (time_t)r.epoch;
-        struct tm tmv;
-        gmtime_r(&t, &tmv);   // caller-owned storage: gmtime()'s buffer is shared
-        Serial.printf("  %-20s OK    %04d-%02d-%02d %02d:%02d:%02d UTC\r\n",
-                      r.server, tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
-                      tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
-      } else {
-        Serial.printf("  %-20s FAIL  %s\r\n", r.server, r.why ? r.why : "no reply");
-      }
-    }
-    if (probe_note[0]) {
-      snprintf(reply, reply_size, "> NTP diag %s: %d/%d OK (%s) (see console)",
-               snapshot_label, ok_count, count, probe_note);
-    } else {
-      snprintf(reply, reply_size, "> NTP diag %s: %d/%d OK (see console)",
-               snapshot_label, ok_count, count);
-    }
-  } else {
-    // Compact list for LoRa: "#N <age>[(probe note)]" then one "<server> ok|fail"
-    // per line, bounded to reply_size.
-    int pos = 0;
-    if (probe_note[0]) {
-      replyAppendf(reply, reply_size, &pos, "%s (%s)", snapshot_label, probe_note);
-    } else {
-      replyAppendf(reply, reply_size, &pos, "%s", snapshot_label);
-    }
-    for (int i = 0; i < count; i++) {
-      const NtpDiagResult& r = snapshot[i];
-      replyAppendf(reply, reply_size, &pos, "\n%s %s", r.server, r.ok ? "ok" : "fail");
-    }
+    printNtpDiagTable(snapshot_label, snapshot, count);
   }
+  NtpDiagPolicy::formatReply(reply, reply_size, have_snapshot, verbose,
+                            snapshot_label, probe_note, snapshot, count);
   return true;
 }
 

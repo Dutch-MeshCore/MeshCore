@@ -899,8 +899,8 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
 }
 
 #ifdef WITH_REPEATER_POLL
-uint32_t MyMesh::pollControlEpoch() { return poll::controlEpoch(); }
-void MyMesh::pollInvalidateControl() { poll::invalidateControl(); }
+uint32_t MyMesh::pollControlEpoch() { return mesh_poll::controlEpoch(); }
+void MyMesh::pollInvalidateControl() { mesh_poll::invalidateControl(); }
 #endif
 
 void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
@@ -1280,31 +1280,92 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
       } else {
         handleCommand(sender_timestamp, command, reply);
       }
-      int text_len = strlen(reply);
-      if (text_len > 0) {
-        uint32_t timestamp = getRTCClock()->getCurrentTimeUnique();
-        if (timestamp == sender_timestamp) {
-          // WORKAROUND: the two timestamps need to be different, in the CLI view
-          timestamp++;
-        }
-        memcpy(temp, &timestamp, 4);        // mostly an extra blob to help make packet_hash unique
-        temp[4] = (TXT_TYPE_CLI_DATA << 2); // NOTE: legacy was: TXT_TYPE_PLAIN
-        _reply_echo.note(temp, 5 + text_len);
-
-        auto reply = createDatagram(PAYLOAD_TYPE_TXT_MSG, client->id, secret, temp, 5 + text_len);
-        if (reply) {
-          if (client->out_path_len == OUT_PATH_UNKNOWN) {
-            sendFloodReply(reply, CLI_REPLY_DELAY_MILLIS, packet->getPathHashSize());
-          } else {
-            sendDirect(reply, client->out_path, client->out_path_len, CLI_REPLY_DELAY_MILLIS);
-          }
-        }
+#if defined(WITH_MQTT_BRIDGE) && defined(ESP_PLATFORM)
+      // Send the job's result instead of "started", so one command gets one final reply.
+      const char* poll = (!is_retry && !_pending_cli.active)
+                             ? CliAwaitPolicy::pollCommand(command, reply) : nullptr;
+      if (poll) {
+        _pending_cli.active = true;
+        _pending_cli.poll = poll;
+        _pending_cli.id = client->id;
+        memcpy(_pending_cli.secret, secret, PUB_KEY_SIZE);
+        memcpy(_pending_cli.out_path, client->out_path, sizeof(_pending_cli.out_path));
+        _pending_cli.out_path_len = client->out_path_len;
+        _pending_cli.path_hash_size = packet->getPathHashSize();
+        _pending_cli.sender_timestamp = sender_timestamp;
+        _pending_cli.started_ms = millis();
+        _pending_cli.last_poll_ms = _pending_cli.started_ms;
+        _pending_cli.prefix_len = CliAwaitPolicy::prefixLen(command);
+        memcpy(_pending_cli.prefix, reply, _pending_cli.prefix_len);
+        *reply = 0;
+      }
+#endif
+      if (*reply) {
+        sendCliReply(client->id, secret, client->out_path, client->out_path_len, sender_timestamp,
+                     reply, packet->getPathHashSize());
       }
     } else {
       MESH_DEBUG_PRINTLN("onPeerDataRecv: possible replay attack detected");
     }
   }
 }
+
+void MyMesh::sendCliReply(const mesh::Identity& id, const uint8_t* secret, const uint8_t* out_path,
+                          uint8_t out_path_len, uint32_t sender_timestamp, const char* text,
+                          uint8_t path_hash_size) {
+  // 5-byte datagram header + 160-byte reply text + NUL
+  uint8_t temp[169];
+  int text_len = strnlen(text, sizeof(temp) - 6);
+  if (text_len == 0) return;
+  memcpy(&temp[5], text, text_len);
+  uint32_t timestamp = getRTCClock()->getCurrentTimeUnique();
+  if (timestamp == sender_timestamp) {
+    // WORKAROUND: the two timestamps need to be different, in the CLI view
+    timestamp++;
+  }
+  memcpy(temp, &timestamp, 4);        // mostly an extra blob to help make packet_hash unique
+  temp[4] = (TXT_TYPE_CLI_DATA << 2); // NOTE: legacy was: TXT_TYPE_PLAIN
+  _reply_echo.note(temp, 5 + text_len);
+
+  auto reply = createDatagram(PAYLOAD_TYPE_TXT_MSG, id, secret, temp, 5 + text_len);
+  if (reply) {
+    if (out_path_len == OUT_PATH_UNKNOWN) {
+      sendFloodReply(reply, CLI_REPLY_DELAY_MILLIS, path_hash_size);
+    } else {
+      sendDirect(reply, out_path, out_path_len, CLI_REPLY_DELAY_MILLIS);
+    }
+  }
+}
+
+#if defined(WITH_MQTT_BRIDGE) && defined(ESP_PLATFORM)
+void MyMesh::pollPendingCliReply() {
+  if (!_pending_cli.active) return;
+  const uint32_t now = millis();
+  if (!CliAwaitPolicy::pollDue(now, _pending_cli.last_poll_ms)) return;
+  _pending_cli.last_poll_ms = now;
+  char cmd[24];
+  strncpy(cmd, _pending_cli.poll, sizeof(cmd) - 1);
+  cmd[sizeof(cmd) - 1] = 0;
+  // The reflected prefix goes back in front of the result.
+  char text[3 + 160 + 1] = {0};  // prefix + 160-byte reply + NUL
+  memcpy(text, _pending_cli.prefix, _pending_cli.prefix_len);
+  char* body = text + _pending_cli.prefix_len;
+  handleCommand(_pending_cli.sender_timestamp, cmd, body);
+  const bool expired = CliAwaitPolicy::expired(now, _pending_cli.started_ms, _pending_cli.poll);
+  // An empty reply means interactive CLI state (region load) took the poll; try again.
+  if ((body[0] == 0 || CliAwaitPolicy::stillRunning(_pending_cli.poll, body)) && !expired) {
+    return;
+  }
+  if (body[0] == 0) strcpy(body, "ERR: result unavailable; read it again");
+  _pending_cli.active = false;
+  // Prefer the client's current path: it may have been learned while the job ran.
+  const ClientInfo* client = acl.getClient(_pending_cli.id.pub_key, PUB_KEY_SIZE);
+  const uint8_t* path = client ? client->out_path : _pending_cli.out_path;
+  const uint8_t path_len = client ? client->out_path_len : _pending_cli.out_path_len;
+  sendCliReply(_pending_cli.id, _pending_cli.secret, path, path_len, _pending_cli.sender_timestamp,
+               text, _pending_cli.path_hash_size);
+}
+#endif
 
 bool MyMesh::onPeerPathRecv(mesh::Packet *packet, int sender_idx, const uint8_t *secret, uint8_t *path,
                             uint8_t path_len, uint8_t extra_type, uint8_t *extra, uint8_t extra_len) {
@@ -1332,7 +1393,7 @@ bool MyMesh::onPeerPathRecv(mesh::Packet *packet, int sender_idx, const uint8_t 
 void MyMesh::onControlDataRecv(mesh::Packet* packet) {
   uint8_t type = packet->payload[0] & 0xF0;    // just test upper 4 bits
   if (type == CTL_TYPE_NODE_DISCOVER_REQ && packet->payload_len >= 6
-      && !isHiddenNode() && discover_limiter.allow(rtc_clock.getCurrentTime())) {
+      && !_prefs.disable_fwd && !isHiddenNode() && discover_limiter.allow(rtc_clock.getCurrentTime())) {
     int i = 1;
     uint8_t  filter = packet->payload[i++];
     uint32_t tag;
@@ -1542,8 +1603,7 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
 }
 
 #if defined(WITH_MQTT_BRIDGE) && defined(ESP_PLATFORM)
-// Only an automatic link carries a hostname today (see the header note). The
-// value reaches DHCP when the link next starts or reconnects: IDF 4.4 states
+// The value reaches DHCP when the link next starts or reconnects: IDF 4.4 states
 // plainly that a hostname changed after the interface is up "would only be
 // reflected once the interface restarts/reconnects", and Arduino 2.x's
 // WiFi.setHostname() does not even touch a running netif — it writes a static
@@ -1553,7 +1613,6 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
 // reasonable price for a cosmetic rename.
 void MyMesh::applyNetworkHostname(const char* when) {
   NetworkLink& link = activeNetworkLink();
-  if (!link.isAutomatic()) return;
   char network_hostname[NetworkHostname::kBufferSize];
   NetworkHostname::build(network_hostname, sizeof(network_hostname),
                          _prefs.node_name, self_id.pub_key, PUB_KEY_SIZE);
@@ -1624,8 +1683,9 @@ void MyMesh::begin(FILESYSTEM *fs) {
   NetworkLink& boot_network = activeNetworkLink();
   // Retained before any Wi-Fi start, so the first association is capped too.
   boot_network.setWifiTxPower(_cli.getObserverPrefs()->wifi_tx_power);
+  // Before any link start: Wi-Fi applies it when the STA interface comes up.
+  applyNetworkHostname("");
   if (boot_network.isAutomatic()) {
-    applyNetworkHostname("");
     MQTTPrefs* obs = _cli.getObserverPrefs();
     Serial.printf("Network: probing Ethernet for up to %lums\n",
                   (unsigned long)NETWORK_ETHERNET_BOOT_WAIT_MS);
@@ -2101,10 +2161,12 @@ void MyMesh::buildStatsJson(char* buf, size_t buf_size) {
     const int signal = network.rssi();
     if (signal != INT_MIN) snprintf(wifi_rssi, sizeof(wifi_rssi), "%d", signal);
   }
+#ifndef NETWORK_ETHERNET_ONLY
   else if (_webconfig && _webconfig->mode() == WebConfigServer::MODE_SETUP) {
     strncpy(ip, WiFi.softAPIP().toString().c_str(), sizeof(ip) - 1);
     network_medium = "wifi-ap";
   }
+#endif
   int pos = snprintf(buf, buf_size,
       "{\"uptime_s\":%lu,\"batt_mv\":%u,"
       "\"heap_free\":%lu,\"heap_min\":%lu,\"heap_max_alloc\":%lu,"
@@ -2815,6 +2877,9 @@ void MyMesh::loop() {
 
 #ifdef WITH_MQTT_BRIDGE
   _bridge_ctl.poll(*this, bridge);
+#endif
+#if defined(WITH_MQTT_BRIDGE) && defined(ESP_PLATFORM)
+  pollPendingCliReply();
 #endif
 
 #ifdef WITH_BRIDGE
@@ -3723,8 +3788,8 @@ void MyMesh::pollReadSettings(PollSettings& out) {
   out.requests = obs->poll_requests != 0;
   out.limit = obs->poll_limit;
   out.gps = obs->poll_gps != 0;
-  for (int i = 0; i < MQTT_POLL_MAX_TARGETS && out.count < poll::kMaxTargets; i++) {
-    if (poll::targetIsEmpty(obs->poll_targets[i])) continue;
+  for (int i = 0; i < MQTT_POLL_MAX_TARGETS && out.count < mesh_poll::kMaxTargets; i++) {
+    if (mesh_poll::targetIsEmpty(obs->poll_targets[i])) continue;
     memcpy(out.targets[out.count], obs->poll_targets[i], PUB_KEY_SIZE);
     out.pw_mode[out.count] = obs->poll_pw_mode[i];
     if (obs->poll_pw_mode[i] == MQTT_POLL_PW_CUSTOM) memcpy(out.pw[out.count], obs->poll_pw[i], sizeof(out.pw[0]));
@@ -3739,7 +3804,7 @@ void MyMesh::pollDiscardPassword(const uint8_t* pub) {
   MQTTPrefs* obs = _cli.getObserverPrefs();
   for (int i = 0; i < MQTT_POLL_MAX_TARGETS; i++) {
     if (memcmp(obs->poll_targets[i], pub, PUB_KEY_SIZE) != 0) continue;
-    if (poll::discardTargetPassword(obs->poll_pw_mode, obs->poll_pw, i)) _cli.saveObserverPrefs(_fs);
+    if (mesh_poll::discardTargetPassword(obs->poll_pw_mode, obs->poll_pw, i)) _cli.saveObserverPrefs(_fs);
     return;
   }
 }

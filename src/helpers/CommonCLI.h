@@ -562,18 +562,16 @@ class CommonCLI {
     }
     void onAlertConfigChanged() override { _cli->_callbacks->onAlertConfigChanged(); }
     bool sendAlertText(const char* text) override { return _cli->_callbacks->sendAlertText(text); }
-    const uint8_t* getSelfPubKey() override { return _cli->_callbacks->getSelfId().pub_key; }
     bool supportsRepeaterPoll() override { return _cli->_callbacks->supportsRepeaterPoll(); }
     bool ensureRepeaterPollKey(bool local) override { return _cli->_callbacks->ensureRepeaterPollKey(local); }
     void onRepeaterPollSettingsChanged() override { _cli->_callbacks->onRepeaterPollSettingsChanged(); }
-    int resolveRepeaterPollPrefix(const char* hex, uint8_t* pub_out) override {
-      return _cli->_callbacks->resolveRepeaterPollPrefix(hex, pub_out);
-    }
+    int resolveRepeaterPollPrefix(const char* hex, uint8_t* pub_out) override { return _cli->_callbacks->resolveRepeaterPollPrefix(hex, pub_out); }
     bool repeaterPollRoomFor(const uint8_t* pub) override { return _cli->_callbacks->repeaterPollRoomFor(pub); }
-    void appendRepeaterPollStatus(char* reply, size_t reply_size) override {
-      _cli->_callbacks->appendRepeaterPollStatus(reply, reply_size);
-    }
+    void appendRepeaterPollStatus(char* reply, size_t reply_size) override { _cli->_callbacks->appendRepeaterPollStatus(reply, reply_size); }
     bool repeaterPollControlPending() override { return _cli->_callbacks->repeaterPollControlPending(); }
+#if defined(POLL_TEST_CONTROL_CLI)
+    const uint8_t* pollObserverPublicKey() override { return _cli->_callbacks->getSelfId().pub_key; }
+#endif
   };
   ObserverHost _observer_host;
   ObserverConfig _observer;
