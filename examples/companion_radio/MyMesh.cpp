@@ -991,6 +991,7 @@ void MyMesh::begin() {
     savePrefs();
   }
 #endif
+  _prefs.path_hash_mode = constrain(_prefs.path_hash_mode, 0, 2);   // as CommonCLI; mode 3 reserved for future
   _prefs.adc_multiplier = constrain(_prefs.adc_multiplier, 0.0f, 10.0f);
   if (!board.setAdcMultiplier(_prefs.adc_multiplier)) _prefs.adc_multiplier = 0.0f;
 
