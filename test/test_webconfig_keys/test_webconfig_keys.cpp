@@ -184,6 +184,15 @@ TEST(WebConfigKeys, OnlyMasksReads) {
   EXPECT_FALSE(wcIsSecretReadCommand(""));
 }
 
+TEST(WebConfigKeys, RecognisesACliPrefixThatWouldHideTheCommand) {
+  for (const char* c : { "xx|get prv.key", "01|get wifi.pwd", "||| password a", "  xx|get prv.key", "xx|", "|||get" }) {
+    EXPECT_TRUE(wcHasCliPrefix(c)) << c;
+  }
+  for (const char* c : { "get prv.key", "set name a|b", "ver", "g|", "|", "", "  ", "get tx" }) {
+    EXPECT_FALSE(wcHasCliPrefix(c)) << c;
+  }
+}
+
 // ---- request correlation -------------------------------------------------
 
 TEST(WebConfigKeys, AcceptsExactHexRequestIds) {

@@ -113,6 +113,9 @@ static_assert(sizeof(WC_BOARD_CMDS) / sizeof(WC_BOARD_CMDS[0]) <= 8,
 // POST so nothing in the sequence runs, rather than failing halfway with a
 // reply that does not explain itself. Returns the reason, or NULL if fine.
 static const char* wcCliUnavailable(const char* cmd) {
+  if (wcHasCliPrefix(cmd)) {
+    return "Commands with an `xx|` prefix are not accepted here. Send the command without it.";
+  }
   // ESP32Board::startOTAUpdate() does `new AsyncWebServer(80)` with no bind
   // check and answers "Started" regardless. The portal already holds port 80,
   // so from here it can only leak the allocation, inhibit sleep, and lie.
