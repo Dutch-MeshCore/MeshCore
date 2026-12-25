@@ -14,6 +14,7 @@ The filter can selectively block forwarded packets based on:
 * Blocked path prefixes (isolate one upstream repeater)
 * Full public key of an advert's origin or a login's sender (block or throttle
   one node)
+* Channel floods whose first hops are all on a list of made-up hops
 * Minimum path hash size
 * Looped floods (the same repeater twice in the path)
 * Name of a group channel (block list), or a channel whitelist that relays
@@ -54,6 +55,7 @@ which leaves these out:
 | Allow exceptions | `filter allow ...` | `allow` |
 | First hops only | `filter path first ...` (the 16-prefix path list stays) | the `First` line of `path` |
 | Full-key rules | `filter key ...` | `key` |
+| Made-up hops | `filter forged ...` | `forged` |
 
 Everything else stays: hops, rate (with soft cutoff), snr, message age, advert
 window, path, loop, hash, channel block list, sender and text rules, malformed,
@@ -124,6 +126,10 @@ effect, so a file moved between boards loses nothing.
 | `filter key list [from]` | Full-key rules (a long list in pages) |
 | `filter key add <hex> [secs]` / `filter key remove <hex>` | Block (`secs` 0 or left out) or throttle a node by its public key prefix, 8-16 hex digits (see [Full-Key Rules](#full-key-rules)) |
 | `filter key clear` | Remove every full-key rule |
+| `filter forged list [from]` | The list of made-up hops (a long list in pages) |
+| `filter forged add <hash,...>` / `filter forged remove <hash,...>` | Add or remove 2- or 3-byte hop hashes, comma separated (see [Made-Up Hops](#made-up-hops)) |
+| `filter forged clear` | Empty the list |
+| `filter forged run <2-8>` | How many hops from the start must all be listed (default 3) |
 | `filter sender list` | Sender rules, in evaluation order |
 | `filter sender add <name> [secs] [prob]` | Block, throttle or dose a sender (see [Sender and text rules](#sender-and-text-rules)) |
 | `filter sender remove <name>` | Remove a sender rule |
@@ -157,7 +163,7 @@ filter help limits
 | Group | Settings | Stats topics |
 | ----- | -------- | ------------ |
 | `limits` | hops (incl. `hops unscoped`), rate, snr, age, advert (incl. `advert time`), multipart, flow (incl. `flow sweep`, `flow dead`) | hops, rate, snr, age, advert, unscoped, multipart, flow, sweep, dead |
-| `route` | path, loop, hash, key | path, loop, hash, key |
+| `route` | path, loop, hash, key, forged | path, loop, hash, key, forged |
 | `channels` | channel, whitelist, watch | channel, whitelist |
 | `content` | sender, text, allow, malformed | sender, text, allow, malformed |
 
@@ -961,6 +967,70 @@ Drops per rule are reported by `filter stats key`.
 
 ---
 
+# Made-Up Hops
+
+A sender writes the start of its own path, so spam can carry hops it never took.
+One generator behind most spam on the Dutch channels puts 3 to 6 made-up hops in
+front, all from one fixed list of real repeater hashes. One such hop says
+nothing; several in a row do. `filter forged` drops a channel flood (GRP_TXT or
+GRP_DATA) when the **first 3 hops are all on your list**, in any order:
+
+```text
+filter forged add 011e,01c8,0490
+> Filter: forged added 3, already listed 0, total 3/128
+filter forged list
+011E,01C8,0490
+filter forged remove 01c8
+> Filter: forged removed 1, not listed 0, total 2/128
+filter forged clear
+> Filter: forged list cleared
+```
+
+* A hash is 4 or 6 hex digits (2 or 3 bytes); up to **128** fit. Separate them
+  with commas, **without spaces**. One bad hash, or more than fit, and the whole
+  command changes nothing.
+* The list is empty, and the rule inactive, until you fill it.
+* A hop is only compared with entries of its own width: `011E` never matches the
+  3-byte hop `011E8D`. Paths with 1-byte hops never match.
+* `filter forged run <2-8>` sets how many hops from the start must be listed
+  (default 3). A path shorter than that is relayed.
+* Adverts, direct messages, logins and every other type are left alone, and so are
+  direct-routed packets.
+* Nothing is decrypted, so it also works on channels this repeater has no key for.
+  For the same reason `filter allow` cannot make an exception to it.
+* A long list is read in pages: a reply ending in `more: <n>` goes on with
+  `filter forged list <n>`.
+
+This differs from [`filter path`](#blocked-path-prefixes), which drops a flood of
+any type when any **one** hop matches. Do not put this list there: these are real
+repeaters, and everything passing through them would be dropped.
+
+## List for the Dutch spam generator
+
+Measured on 2026-12-25 against 30 days of channel messages from the EU analyzer,
+this list catches about 40,800 messages:
+
+```text
+filter forged add 011e,01c8,0490,055f,0990,0c1e,1113,133e,238f,2519,3131,38c9,4747,47dd,54b7,5531,57ba,5a1c
+filter forged add 64d4,66c2,6767,6a61,7167,77a8,79e9,7d01,7e57,8364,8888,89e4,8b47,94f0,9633,985d,9a31,a299
+filter forged add a303,ad3f,b133,b464,b4f5,bf0c,cce5,d2af,d2de,ded4,e280,f0cb,f1e4,f4cd,f6c1,fb74
+```
+
+The generator also uses `6ed2` and `9df4`. They are left out on purpose: real
+2-byte routes in Noord-Holland start `6ED2,F1E4,5531` and `9DF4,66C2,7167`, and
+with them listed about 22 genuine messages were caught. Without them 1 was, and
+89% of the spam still is.
+
+**These are real repeaters.** A sender whose traffic really starts at three of
+them in a row, with 2-byte hops, is dropped too. Try the list with
+`filter dryrun on` first (this holds for the whole filter: no rule drops anything
+meanwhile), and remove the hashes real routes near you start with. The generator
+can change its list at any time; then this one stops working and needs replacing.
+
+Drops are reported by `filter stats forged`.
+
+---
+
 # Sender and Text Rules
 
 Group texts decrypt to `SenderName: message text`. A sender rule matches the
@@ -1754,6 +1824,15 @@ A1B2: 412, C3: 0
   First 2 hops: relayed 87 with a match further on
 ```
 
+### forged
+
+```text
+filter stats forged
+> Forged: 52 hashes, run 3, dropped 17
+```
+
+With nothing listed the reply is `> Filter: forged list empty, inactive`.
+
 ### sender and text
 
 ```text
@@ -1812,6 +1891,7 @@ The following settings persist across reboots:
 * Dry-run
 * Advert window (hours)
 * Blocked path prefixes and `filter path first`
+* The list of made-up hops and its run
 * Sender rules, text rules, allow exceptions and the watch list (including private channel keys)
 * Minimum SNR
 * Message age limit
@@ -1925,6 +2005,7 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 * Malformed message validation only applies to `GRP_TXT` packets.
 * Rate limits are applied per packet type, not per sender. The advert window (per origin) and the per-flow limits (per conversation) are the exceptions.
 * Path prefixes are matched against one path entry at a time; a prefix longer than a 2- or 3-byte hash matches an entry equal to its first bytes, and is never cut down to a 1-byte entry.
+* The made-up hops rule only drops channel floods (`GRP_TXT`, `GRP_DATA`), and only compares hops with list entries of the same width.
 * Sender and text rules read only Public and watched channels (`#name` or private), only plain group texts, and match names as text, not verified identities.
 * The minimum SNR applies to every relayed flood; direct-routed and priority packets bypass it.
 * The loop check only reads paths with 2- or 3-byte hashes; floods with 1-byte hashes are never dropped by it.
@@ -1941,6 +2022,9 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 | Reply | Cause |
 | ----- | ----- |
 | `> Filter: command error` | Unrecognised subcommand |
+| `> Filter: error forged hash is 4 or 6 hex digits, comma separated` | A bad hash in `filter forged add` or `remove`; nothing was changed |
+| `> Filter: error forged list is full (<n>/128), nothing added` | The hashes do not all fit |
+| `> Filter: error forged run is 2-8` | `filter forged run` outside `2`-`8`, or not a number |
 | `> Filter: error <type> range is 0-11` | Packet type outside `00`–`11`, or not a number |
 | `> Filter: error <max_hops> range is 0-64` | Hop limit outside `0`–`64`, or not a number |
 | `> Filter: error <limit> and <soft> range is 0-65535` | Rate limit or soft cutoff out of range, or not a number |
