@@ -18,6 +18,7 @@
 #include "FilterStats.h"
 #include "FlowGuard.h"
 #include "FlowLimiter.h"
+#include "ForgedHops.h"
 #include "KeyRules.h"
 #include "Limiter.h"
 #include "MessageAge.h"
@@ -128,6 +129,7 @@ struct FilterPrefs {
   uint8_t path_first = 0;
   KeyRule key_rules[FILTER_KEY_COUNT] = {};         // full-key rules (KeyRules.h), 192 bytes
   FlowGuardPrefs guard;                             // login sweep + dead target (FlowGuard.h), 8 bytes
+  ForgedPrefs forged;                               // `filter forged` (ForgedHops.h), 387 bytes
 };
 static_assert(PAYLOAD_TYPE_COUNT == 12, "unscoped_hops initialiser lists one entry per payload type");
 
@@ -322,6 +324,9 @@ public:
 #ifndef DMC_NO_FILTER_WHITELIST
   void whitelistLimitCommand(FILESYSTEM *fs, const char *const *parts, int n, char *reply);
   void formatWhitelistLimit(char *reply);
+#endif
+#ifndef DMC_NO_FILTER_FORGED
+  void handleForgedCommand(FILESYSTEM *fs, const char **parts, int n, char *reply);
 #endif
   static bool parseHashByte(const char *text, uint8_t *hash);
   bool addPath(const char *hex, char *formatted);
