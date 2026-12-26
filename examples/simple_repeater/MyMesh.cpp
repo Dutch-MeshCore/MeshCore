@@ -912,6 +912,8 @@ void MyMesh::pollInvalidateControl() { mesh_poll::invalidateControl(); }
 
 void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
   _r2_stats.rx[pkt->_preset & 1]++;
+  // the alt preset is another frequency, with an airtime limit of its own
+  if (pkt->_preset != RADIO2_ALT) _filter.recordHeard(pkt, _radio->getEstAirtimeFor(len));
 #ifdef WITH_REPEATER_POLL
   _poller.onRx(pkt, _poll_rx_rssi);
 #endif
@@ -1707,6 +1709,7 @@ void MyMesh::begin(FILESYSTEM *fs) {
   // TODO: key_store.begin();
   region_map.load(_fs);
   _filter.setRadio(_radio);   // for the saved-airtime estimate on drops
+  _filter.setFrequency(&_prefs.freq);   // for the legal airtime limit
   _filter.load(_fs);
 #ifdef WITH_FLEET
   loadFleet();

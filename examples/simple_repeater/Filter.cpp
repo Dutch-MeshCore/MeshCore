@@ -1,5 +1,6 @@
 #include "Filter.h"
 
+#include <helpers/DutyCycleLimits.h>
 #include <limits.h>
 
 // These are copied into the reply buffer verbatim, so each is guarded at
@@ -55,6 +56,11 @@
 #else
   #define FH_FORGED ""
 #endif
+#ifndef DMC_NO_FILTER_AIR
+  #define FH_AIR "|air"   // its stats topic is `air gate`, beside the core topic `air`
+#else
+  #define FH_AIR ""
+#endif
 #ifndef DMC_NO_FILTER_ALLOW
   #define FH_ALLOW "|allow"
 #else
@@ -64,7 +70,7 @@ static const char FILTER_HELP[] =
     "> filter [help|on|off|reset|dryrun|types|count|stats]\n"
     "> filter help [limits|route|channels|content]";
 static const char FILTER_HELP_LIMITS[] =
-    "> filter [hops|rate|snr" FH_AGE "|advert" FH_MULTIPART FH_FLOW "]\n"
+    "> filter [hops|rate|snr" FH_AGE "|advert" FH_MULTIPART FH_FLOW FH_AIR "]\n"
     "> filter stats [hops|rate|snr" FH_AGE "|advert" FH_UNSCOPED FH_MULTIPART FH_FLOW FH_FLOW_GUARD "]";
 static const char FILTER_HELP_ROUTE[] =
     "> filter [path|loop|hash" FH_KEY FH_FORGED "]\n"
@@ -136,6 +142,10 @@ static const char FILTER_KEY_HELP[] =
     "> filter key [ list [from] | clear | add <hex 8-16 digits> [secs] | remove <hex> ]";
 static const char FILTER_FORGED_HELP[] =
     "> filter forged [ list [from] | clear | add <hash,hash,...> | remove <hash,...> | run <2-8> ]";
+static const char FILTER_AIR_HELP[] =
+    "> filter air [ gate on|off | limit <1-100 | auto> | clear ]";
+static const char FILTER_AIR_NO_LIMIT[] =
+    "> Filter: air gate on, but this frequency has no limit: set 'filter air limit <1-100>'";
 static const char FILTER_WATCH_NAME_ERR[] =
     "> Filter: error watch is #name, or <name> <hex key>";
 
@@ -165,6 +175,9 @@ static const char* const FILTER_ABSENT_COMMANDS[] = {
 #endif
 #ifdef DMC_NO_FILTER_FORGED
   "forged",
+#endif
+#ifdef DMC_NO_FILTER_AIR
+  "air",
 #endif
 #ifdef DMC_NO_FILTER_AGE
   "age",
@@ -204,6 +217,9 @@ static const char* const FILTER_ABSENT_TOPICS[] = {
 #ifdef DMC_NO_FILTER_FORGED
   "forged",
 #endif
+#ifdef DMC_NO_FILTER_AIR
+  "air gate",
+#endif
   nullptr
 };
 
@@ -220,7 +236,8 @@ static bool filterAbsent(const char** parts, int n, char* reply) {
     const char* sub = strchr(*a, ' ');
     size_t len = sub != nullptr ? (size_t)(sub - *a) : strlen(*a);
     if (strncmp(word, *a, len) != 0 || word[len] != '\0') continue;
-    if (sub != nullptr && (n < 3 || strcmp(parts[2], sub + 1) != 0)) continue;
+    int at = stats ? 3 : 2;   // where the second word is
+    if (sub != nullptr && (n <= at || strcmp(parts[at], sub + 1) != 0)) continue;
     snprintf(reply, FILTER_REPLY_SIZE, FILTER_ABSENT_REPLY, *a);
     return true;
   }
@@ -247,6 +264,8 @@ static_assert(sizeof(FILTER_ALLOW_HELP) <= FILTER_REPLY_SIZE, "filter allow help
 static_assert(sizeof(FILTER_WHITELIST_HELP) <= FILTER_REPLY_SIZE, "filter whitelist help text no longer fits the reply buffer");
 static_assert(sizeof(FILTER_FLOW_HELP) <= FILTER_REPLY_SIZE, "filter flow help text no longer fits the reply buffer");
 static_assert(sizeof(FILTER_KEY_HELP) <= FILTER_REPLY_SIZE, "filter key help text no longer fits the reply buffer");
+static_assert(sizeof(FILTER_AIR_HELP) <= FILTER_REPLY_SIZE, "filter air help text no longer fits the reply buffer");
+static_assert(sizeof(FILTER_AIR_NO_LIMIT) <= FILTER_REPLY_SIZE, "filter air gate warning no longer fits the reply buffer");
 static_assert(sizeof(FILTER_FORGED_HELP) <= FILTER_REPLY_SIZE, "filter forged help text no longer fits the reply buffer");
 
 // KeyRules.h keeps its own copy of the payload type numbers to stay firmware-free.
@@ -405,6 +424,16 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
   if ((type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA) &&
       FilterForged::matches(_prefs.forged, packet->path, packet->getPathHashSize(), packet->getPathHashCount())) {
     FilterStat::bump(_cnt.forged);
+    return drop(packet);
+  }
+#endif
+
+#ifndef DMC_NO_FILTER_AIR
+  // a neighbour at its airtime limit; ahead of the rate limiters, so its
+  // traffic uses up nobody else's budget
+  if (airGateDrops(packet)) {
+    if (_air_drops != 0xFFFFFFFFu) _air_drops++;
+    if (have_src) FilterStat::recordSrc(_cnt, src);
     return drop(packet);
   }
 #endif
@@ -743,6 +772,142 @@ void Filter::handleForgedCommand(FILESYSTEM* fs, const char** parts, int n, char
              changed, add ? "already" : "not", other, FilterForged::count(p), FILTER_FORGED_COUNT);
   } else {
     strcpy(reply, FILTER_FORGED_HELP);
+  }
+}
+#endif
+
+void Filter::recordHeard(const mesh::Packet* packet, uint32_t airtime_ms) {
+#ifndef DMC_NO_FILTER_AIR
+  uint16_t id;
+  uint8_t size = packet->getPathHashSize(), count = packet->getPathHashCount();
+  if (!packet->isRouteFlood() || !AirMeter::lastHop(packet->path, size, count, &id)) return;
+#ifndef DMC_NO_FILTER_FORGED
+  // Channel spam heard from the spammer itself: every hop is made up, so the
+  // last one names a repeater that sent nothing.
+  uint8_t type = packet->getPayloadType();
+  if ((type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA) && count >= _prefs.forged.run) {
+    uint8_t h = 0;
+    while (h < count && FilterForged::find(_prefs.forged, packet->path + (size_t)h * size, size) >= 0) h++;
+    if (h == count) return;
+  }
+#endif
+  _air.record(id, airtime_ms, millis());
+#endif
+}
+
+#ifndef DMC_NO_FILTER_AIR
+uint32_t Filter::airLimit() const {
+  if (_prefs.air.limit != AIR_LIMIT_AUTO) return _prefs.air.limit * 10u;
+  float legal = _freq != nullptr ? getMaxDutyCyclePercent(*_freq) : DUTY_CYCLE_UNLIMITED;
+  return legal >= DUTY_CYCLE_UNLIMITED ? 0 : (uint32_t)(legal * 10.0f + 0.5f);
+}
+
+// "10%", "0.1%" or "none"
+void Filter::formatAirLimit(char* out, size_t cap) const {
+  uint32_t limit = airLimit();
+  if (limit == 0) {
+    snprintf(out, cap, "none");
+  } else if (limit % 10 == 0) {
+    snprintf(out, cap, "%lu%%", (unsigned long)(limit / 10));
+  } else {
+    snprintf(out, cap, "%lu.%lu%%", (unsigned long)(limit / 10), (unsigned long)(limit % 10));
+  }
+}
+
+// A tenth of a percent of an hour, the unit of airLimit().
+static const uint32_t AIR_TENTH_MS = AIR_HOUR_MS / 1000;
+
+// Channel traffic and adverts only: messages, logins and their replies still
+// pass, so nobody is locked out of a repeater behind a busy neighbour.
+bool Filter::airGateDrops(const mesh::Packet* packet) {
+  uint32_t limit = _prefs.air.gate ? airLimit() : 0;
+  if (limit == 0) return false;
+  uint8_t type = packet->getPayloadType();
+  bool group = type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA;
+  if (!group && type != PAYLOAD_TYPE_ADVERT) return false;
+  uint16_t id;
+  if (!AirMeter::lastHop(packet->path, packet->getPathHashSize(), packet->getPathHashCount(), &id)) return false;
+  if (_air.usedMs(id, millis()) < limit * AIR_TENTH_MS) return false;
+  return !(group && packet->payload_len > PATH_HASH_SIZE + CIPHER_MAC_SIZE && whitelistActive() &&
+           onWhitelist(packet, packet->payload[0]));
+}
+
+// "> Air: limit 10%, gate off", then the neighbours, busiest first, as many as fit.
+void Filter::formatAir(char* reply) {
+  char item[48];
+  formatAirLimit(item, sizeof(item));
+  size_t len = snprintf(reply, FILTER_REPLY_SIZE, "> Air: limit %s, gate %s\n", item, _prefs.air.gate ? "on" : "off");
+  uint32_t limit = airLimit(), used, now = millis();
+  uint16_t id;
+  int rank = 0;
+  for (; _air.top(rank, now, &id, &used); rank++) {
+    uint32_t tenths = used / AIR_TENTH_MS;
+    int n = snprintf(item, sizeof(item), "%s%04X %lu.%lu%%%s", rank > 0 ? ", " : "", (unsigned)id,
+                     (unsigned long)(tenths / 10), (unsigned long)(tenths % 10),
+                     limit > 0 && used >= limit * AIR_TENTH_MS ? " over" : "");
+    if (len + n >= FILTER_REPLY_SIZE) break;
+    memcpy(reply + len, item, n + 1);
+    len += n;
+  }
+  if (rank == 0) strcpy(reply + len, "no neighbours heard");
+}
+
+// "> Air gate: on, limit 10%, dropped 17, over limit 2: A1B2, C3D4"
+void Filter::formatAirGateStats(char* reply) {
+  uint32_t limit = airLimit(), used, now = millis();
+  uint16_t id;
+  int over = 0;
+  while (limit > 0 && _air.top(over, now, &id, &used) && used >= limit * AIR_TENTH_MS) over++;
+  char text[16];
+  formatAirLimit(text, sizeof(text));
+  size_t len = snprintf(reply, FILTER_REPLY_SIZE, "> Air gate: %s, limit %s, dropped %lu, over limit %d",
+                        _prefs.air.gate ? "on" : "off", text, (unsigned long)_air_drops, over);
+  for (int i = 0; i < over && len + 7 <= FILTER_REPLY_SIZE; i++) {
+    if (!_air.top(i, now, &id, &used)) break;
+    len += snprintf(reply + len, FILTER_REPLY_SIZE - len, "%s%04X", i == 0 ? ": " : ", ", (unsigned)id);
+  }
+}
+
+// `filter air ...` with at least one argument (n >= 3).
+void Filter::handleAirCommand(FILESYSTEM* fs, const char** parts, int n, char* reply) {
+  const char* arg = parts[2];
+  const char* value = n >= 4 ? parts[3] : nullptr;
+
+  if (strcmp(arg, "gate") == 0) {
+    if (value != nullptr) {
+      bool on = strcmp(value, "on") == 0;
+      if (!on && strcmp(value, "off") != 0) {
+        strcpy(reply, FILTER_AIR_HELP);
+        return;
+      }
+      _prefs.air.gate = on;
+      save(fs);
+    }
+    if (_prefs.air.gate && airLimit() == 0) {
+      strcpy(reply, FILTER_AIR_NO_LIMIT);
+    } else {
+      sprintf(reply, "> Filter: air gate %s", _prefs.air.gate ? "on" : "off");
+    }
+  } else if (strcmp(arg, "limit") == 0) {
+    if (value != nullptr) {
+      bool is_auto = strcmp(value, "auto") == 0;
+      long limit = is_auto ? AIR_LIMIT_AUTO : cliNumber(value);
+      if (!is_auto && (limit < 1 || limit > AIR_LIMIT_MAX)) {
+        strcpy(reply, "> Filter: error air limit is auto or 1-100");
+        return;
+      }
+      _prefs.air.limit = (uint8_t)limit;
+      save(fs);
+    }
+    char text[16];
+    formatAirLimit(text, sizeof(text));
+    bool is_auto = _prefs.air.limit == AIR_LIMIT_AUTO;
+    sprintf(reply, "> Filter: air limit %s%s%s", is_auto ? "auto (" : "", text, is_auto ? ")" : "");
+  } else if (strcmp(arg, "clear") == 0) {
+    _air.clear();
+    strcpy(reply, "> Filter: air meter cleared");
+  } else {
+    strcpy(reply, FILTER_AIR_HELP);
   }
 }
 #endif
@@ -1095,6 +1260,10 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
     } else if (strcmp(parts[1], "forged") == 0) {
       strcpy(reply, FILTER_FORGED_HELP);
 #endif
+#ifndef DMC_NO_FILTER_AIR
+    } else if (strcmp(parts[1], "air") == 0) {
+      formatAir(reply);
+#endif
 #ifndef DMC_NO_FILTER_AGE
     } else if (strcmp(parts[1], "age") == 0) {
       FilterStat::formatStatsAge(reply, FILTER_REPLY_SIZE, _cnt, _prefs.age_mins,
@@ -1150,6 +1319,10 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
           snprintf(reply + len, FILTER_REPLY_SIZE - len, "\n  First %u hop%s: relayed %lu with a match further on",
                    (unsigned)_prefs.path_first, _prefs.path_first == 1 ? "" : "s", (unsigned long)_cnt.path_later);
         }
+#endif
+#ifndef DMC_NO_FILTER_AIR
+      } else if (strcmp(parts[2], "air") == 0 && n >= 4 && strcmp(parts[3], "gate") == 0) {
+        formatAirGateStats(reply);
 #endif
       } else if (strcmp(parts[2], "air") == 0) {
         FilterStat::formatStatsAir(reply, FILTER_REPLY_SIZE, _cnt);
@@ -1238,6 +1411,12 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
     // made-up hops
     } else if (strcmp(parts[1], "forged") == 0) {
       handleForgedCommand(fs, parts, n, reply);
+#endif
+
+#ifndef DMC_NO_FILTER_AIR
+    // airtime per neighbour
+    } else if (strcmp(parts[1], "air") == 0) {
+      handleAirCommand(fs, parts, n, reply);
 #endif
 
     // hops
@@ -2308,6 +2487,9 @@ bool Filter::load(FILESYSTEM* fs) {
   if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, forged), sizeof(_prefs.forged))) {
     FilterForged::reset(_prefs.forged);
   }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, air), sizeof(_prefs.air))) {
+    _prefs.air = AirPrefs();
+  }
 
   _prefs.filter_enabled = constrain(_prefs.filter_enabled, 0, 1);
 
@@ -2411,6 +2593,10 @@ bool Filter::load(FILESYSTEM* fs) {
 #endif
 #ifndef DMC_NO_FILTER_FORGED
   FilterForged::sanitize(_prefs.forged);
+#endif
+#ifndef DMC_NO_FILTER_AIR
+  if (_prefs.air.gate > 1) _prefs.air.gate = 0;
+  if (_prefs.air.limit > AIR_LIMIT_MAX) _prefs.air.limit = AIR_LIMIT_AUTO;
 #endif
 #ifndef DMC_NO_FILTER_FLOW
   FlowGuardPrefs& g = _prefs.guard;
