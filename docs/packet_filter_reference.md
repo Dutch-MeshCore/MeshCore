@@ -15,6 +15,8 @@ The filter can selectively block forwarded packets based on:
 * Full public key of an advert's origin or a login's sender (block or throttle
   one node)
 * Channel floods whose first hops are all on a list of made-up hops
+* Airtime: channel traffic and adverts from a neighbour that used up its hourly
+  airtime
 * Minimum path hash size
 * Looped floods (the same repeater twice in the path)
 * Name of a group channel (block list), or a channel whitelist that relays
@@ -56,6 +58,7 @@ which leaves these out:
 | First hops only | `filter path first ...` (the 16-prefix path list stays) | the `First` line of `path` |
 | Full-key rules | `filter key ...` | `key` |
 | Made-up hops | `filter forged ...` | `forged` |
+| Airtime per neighbour | `filter air ...` | `air gate` |
 
 Everything else stays: hops, rate (with soft cutoff), snr, message age, advert
 window, path, loop, hash, channel block list, sender and text rules, malformed,
@@ -130,6 +133,10 @@ effect, so a file moved between boards loses nothing.
 | `filter forged add <hash,...>` / `filter forged remove <hash,...>` | Add or remove 2- or 3-byte hop hashes, comma separated (see [Made-Up Hops](#made-up-hops)) |
 | `filter forged clear` | Empty the list |
 | `filter forged run <2-8>` | How many hops from the start must all be listed (default 3) |
+| `filter air` | Airtime per neighbour over the past hour, busiest first (see [Airtime per Neighbour](#airtime-per-neighbour)) |
+| `filter air gate <on\|off>` | Stop relaying channel traffic and adverts from a neighbour at the limit (default off) |
+| `filter air limit <1-100\|auto>` | The limit, in percent of an hour (default `auto`: the legal one) |
+| `filter air clear` | Forget every neighbour's airtime |
 | `filter sender list` | Sender rules, in evaluation order |
 | `filter sender add <name> [secs] [prob]` | Block, throttle or dose a sender (see [Sender and text rules](#sender-and-text-rules)) |
 | `filter sender remove <name>` | Remove a sender rule |
@@ -162,7 +169,7 @@ filter help limits
 
 | Group | Settings | Stats topics |
 | ----- | -------- | ------------ |
-| `limits` | hops (incl. `hops unscoped`), rate, snr, age, advert (incl. `advert time`), multipart, flow (incl. `flow sweep`, `flow dead`) | hops, rate, snr, age, advert, unscoped, multipart, flow, sweep, dead |
+| `limits` | hops (incl. `hops unscoped`), rate, snr, age, advert (incl. `advert time`), multipart, flow (incl. `flow sweep`, `flow dead`), air | hops, rate, snr, age, advert, unscoped, multipart, flow, sweep, dead |
 | `route` | path, loop, hash, key, forged | path, loop, hash, key, forged |
 | `channels` | channel, whitelist, watch | channel, whitelist |
 | `content` | sender, text, allow, malformed | sender, text, allow, malformed |
@@ -1031,6 +1038,62 @@ Drops are reported by `filter stats forged`.
 
 ---
 
+# Airtime per Neighbour
+
+The repeater adds up how long each neighbour has been transmitting over the past
+hour. The last hop of a flood's path is the repeater it was just heard from, so
+every copy received counts for that hop, duplicates and dropped packets included.
+
+```text
+filter air
+> Air: limit 10%, gate off
+A1B2 11.4% over, C3D4 4.1%, 0E1F 0.6%
+```
+
+With the gate on, a neighbour that reaches the limit is cut off: channel messages
+(GRP_TXT), channel data (GRP_DATA) and adverts that come in through it are no
+longer relayed, until enough of its airtime is over an hour old.
+
+```text
+filter air gate on
+> Filter: air gate on
+filter air limit
+> Filter: air limit auto (10%)
+```
+
+* The gate is **off** by default. The meter always runs, also with `filter off`.
+* `auto` is the legal duty cycle of the tuned frequency: 10% (360 seconds an hour)
+  on 869.4-869.65 MHz. Outside 863-870 MHz there is none, and the gate does
+  nothing until you set a limit: `filter air limit <1-100>`.
+* Direct messages, logins and their replies, direct-routed packets and channels on
+  an active whitelist still pass.
+* A neighbour that keeps sending stays blocked: what is dropped is metered too.
+* Neighbours are told apart by the first 2 bytes of their hash. Floods with 1-byte
+  hops, or without a hop yet, are neither metered nor gated.
+* The 32 busiest neighbours are kept, in RAM: after a reboot, or
+  `filter air clear`, counting starts at zero.
+* Time expires in steps of 5 minutes, so the window is 55 to 60 minutes.
+* On a repeater with a second radio preset, only the home preset is metered.
+
+**Before you turn the gate on:**
+
+* **A dropped message is gone.** A copy of it arriving through another neighbour
+  counts as a duplicate and is not relayed either.
+* **It hits busy repeaters, not only bad ones.** A well-placed repeater mostly
+  sends other people's traffic. Look at `filter air` for a few days first, or use
+  `filter dryrun on` (which holds for the whole filter).
+* **Hops can be made up.** Someone in direct range can end a path with another
+  repeater's hash and use up its airtime here. Channel floods made up entirely of
+  hops on the [`filter forged`](#made-up-hops) list are not counted, so fill that
+  list; other made-up hops are.
+* **It is an indication, not proof.** Packets that name no sender are missed, and
+  the EU rules allow other techniques instead of a duty cycle.
+
+Drops are reported by `filter stats air gate`; `filter stats air` is still the
+airtime saved by the whole filter.
+
+---
+
 # Sender and Text Rules
 
 Group texts decrypt to `SenderName: message text`. A sender rule matches the
@@ -1833,6 +1896,15 @@ filter stats forged
 
 With nothing listed the reply is `> Filter: forged list empty, inactive`.
 
+### air gate
+
+```text
+filter stats air gate
+> Air gate: on, limit 10%, dropped 17, over limit 2: A1B2, C3D4
+```
+
+The neighbours over the limit right now are listed with the gate off too.
+
 ### sender and text
 
 ```text
@@ -2191,6 +2263,7 @@ The following settings persist across reboots:
 * Advert window (hours)
 * Blocked path prefixes and `filter path first`
 * The list of made-up hops and its run
+* The airtime gate and its limit
 * Sender rules, text rules, allow exceptions and the watch list (including private channel keys)
 * Minimum SNR
 * Message age limit
@@ -2305,6 +2378,7 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 * Rate limits are applied per packet type, not per sender. The advert window (per origin) and the per-flow limits (per conversation) are the exceptions.
 * Path prefixes are matched against one path entry at a time; a prefix longer than a 2- or 3-byte hash matches an entry equal to its first bytes, and is never cut down to a 1-byte entry.
 * The made-up hops rule only drops channel floods (`GRP_TXT`, `GRP_DATA`), and only compares hops with list entries of the same width.
+* The airtime gate only drops channel traffic and adverts, and only knows the neighbour a packet was heard from, not who wrote it.
 * Sender and text rules read only Public and watched channels (`#name` or private), only plain group texts, and match names as text, not verified identities.
 * The minimum SNR applies to every relayed flood; direct-routed and priority packets bypass it.
 * The loop check only reads paths with 2- or 3-byte hashes; floods with 1-byte hashes are never dropped by it.
@@ -2323,6 +2397,8 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 | `> Filter: command error` | Unrecognised subcommand |
 | `> Filter: error forged hash is 4 or 6 hex digits, comma separated` | A bad hash in `filter forged add` or `remove`; nothing was changed |
 | `> Filter: error forged list is full (<n>/128), nothing added` | The hashes do not all fit |
+| `> Filter: error air limit is auto or 1-100` | `filter air limit` outside `1`-`100`, or not a number |
+| `> Filter: air gate on, but this frequency has no limit: ...` | The gate is on, but `auto` knows no legal limit here: it drops nothing until you set one |
 | `> Filter: error forged run is 2-8` | `filter forged run` outside `2`-`8`, or not a number |
 | `> Filter: error <type> range is 0-11` | Packet type outside `00`–`11`, or not a number |
 | `> Filter: error <max_hops> range is 0-64` | Hop limit outside `0`–`64`, or not a number |
