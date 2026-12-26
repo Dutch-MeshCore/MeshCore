@@ -142,6 +142,8 @@ TEST(WebConfigKeys, EverySecretKeyIsAlsoAllowed) {
   for (const char* k : secrets) {
     EXPECT_TRUE(wcIsSecretKey(k)) << k;
     EXPECT_TRUE(wcIsAllowedSetKey(k)) << k;
+    const std::string read = std::string("get ") + k;
+    EXPECT_TRUE(wcIsSecretReadCommand(read.c_str())) << read;
   }
 }
 
