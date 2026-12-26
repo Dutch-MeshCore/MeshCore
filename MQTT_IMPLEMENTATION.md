@@ -143,9 +143,9 @@ heap TLS uses. Classic ESP32 builds leave it off.
 
 The companion observer firmware is a companion radio and an MQTT observer in one image:
 the MeshCore app connects over WiFi (TCP port 5000) while heard packets go to the
-configured brokers. Builds: `heltec_v4_companion_observer_mqtt`,
-`heltec_v4_expansionkit_companion_observer_mqtt`, `Heltec_v3_companion_observer_mqtt`,
-`Xiao_S3_WIO_companion_observer_mqtt` and `Waveshare_S3_LR1121_companion_observer_mqtt`.
+configured brokers. Builds: `heltec_v4_companion_observer_wifi`,
+`heltec_v4_expansionkit_companion_observer_wifi`, `Heltec_v3_companion_observer_wifi`,
+`Xiao_S3_WIO_companion_observer_wifi` and `Waveshare_S3_LR1121_companion_observer_wifi`.
 Status messages carry `"role": "companion"`.
 
 **Configuring.** Observer commands (`set mqtt1.preset ...`, `set wifi.ssid ...`,
