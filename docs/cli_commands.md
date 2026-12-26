@@ -308,14 +308,14 @@ Find more information in [packet_filter_reference.md](packet_filter_reference.md
 
 Configuration and statistics are kept apart: `filter <setting>` shows and changes a setting, `filter stats <topic>` reports what that setting dropped.
 
-**STM32 repeaters** (wio-e5, wio-e5-mini, RAK3x72, Tiny Relay, Nucleo WL55JC) leave out `filter flow`, `filter whitelist`, `filter advert time`, `filter hops unscoped`, `filter multipart`, `filter watch`, `filter allow`, `filter path first`, `filter key` and `filter forged` for lack of flash; those reply `> Filter: <name> not supported on this board`. See [STM32 repeaters](packet_filter_reference.md#stm32-repeaters-256-kb-flash).
+**STM32 repeaters** (wio-e5, wio-e5-mini, RAK3x72, Tiny Relay, Nucleo WL55JC) leave out `filter flow`, `filter whitelist`, `filter advert time`, `filter hops unscoped`, `filter multipart`, `filter watch`, `filter allow`, `filter path first`, `filter key`, `filter forged` and `filter air` for lack of flash; those reply `> Filter: <name> not supported on this board`. See [STM32 repeaters](packet_filter_reference.md#stm32-repeaters-256-kb-flash).
 
 ---
 
 ### Enabling and resetting
 **Usage:**
 - `filter help` — the core commands and the help groups
-- `filter help <group>` — one group's settings and their `filter stats` topics; groups: `limits` (hops, rate, snr, age, advert, multipart, flow), `route` (path, loop, hash, key, forged), `channels` (channel, whitelist, watch), `content` (sender, text, allow, malformed)
+- `filter help <group>` — one group's settings and their `filter stats` topics; groups: `limits` (hops, rate, snr, age, advert, multipart, flow, air), `route` (path, loop, hash, key, forged), `channels` (channel, whitelist, watch), `content` (sender, text, allow, malformed)
 - `filter on`
 - `filter off`
 - `filter reset` — restore the default settings (counters are not affected)
@@ -615,6 +615,22 @@ filter whitelist on
 - `from`: the entry to start the list at; a reply that cannot hold every entry ends with `more: <n>`.
 
 **Note:** Drops a channel flood whose first `run` hops are all listed, in any order. Empty (inactive) by default. Hops are only compared with entries of the same width. For the list and its false positives see [packet_filter_reference.md](packet_filter_reference.md#made-up-hops).
+
+---
+
+### Airtime per neighbour (GRP_TXT, GRP_DATA, ADVERT)
+**Usage:**
+- `filter air`: the neighbours heard in the past hour and their airtime, busiest first
+- `filter air gate <on|off>`
+- `filter air limit <1-100|auto>`
+- `filter air clear`: forget every neighbour's airtime
+- `filter stats air gate`: drops, and which neighbours are over the limit now
+
+**Parameters:**
+- `gate`: `on` stops relaying channel traffic and adverts from a neighbour at the limit, until it is back under it. Default `off`.
+- `limit`: percent of an hour. Default `auto`, the legal duty cycle of the tuned frequency (10% on 869.4-869.65 MHz; none outside 863-870 MHz).
+
+**Note:** Direct messages, logins, direct-routed packets and whitelisted channels still pass. See [packet_filter_reference.md](packet_filter_reference.md#airtime-per-neighbour).
 
 ---
 
