@@ -161,6 +161,12 @@ struct MQTTFilterStatsView {
   uint8_t  forged_run = 0;                       // hops from the start that must all be listed
   uint32_t forged_total = 0;
 
+  // airtime gate (`filter air gate`)
+  bool     air_gate_enabled = false;
+  uint16_t air_gate_limit = 0;                   // tenths of a percent of an hour; 0 = no limit
+  uint8_t  air_gate_over = 0;                    // neighbours at the limit now, with the gate off too
+  uint32_t air_gate_total = 0;
+
   // full-key rules (`filter key`), drops in key_total
   static constexpr int KEY_RULES = 16;
   static constexpr int KEY_PREFIX_CHARS = 17;    // 8 bytes as hex, and the terminator

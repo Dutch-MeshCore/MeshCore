@@ -96,6 +96,14 @@ namespace MQTTFilterStatsJson {
     o["run"] = v.forged_run;
   }
 
+  inline void addAirGate(JsonObject root, const MQTTFilterStatsView& v) {
+    JsonObject o = root["air_gate"].to<JsonObject>();
+    o["enabled"] = v.air_gate_enabled;
+    if (v.air_gate_limit > 0) o["limit"] = v.air_gate_limit / 10.0;   // percent of an hour
+    else o["limit"] = nullptr;                                // no legal limit known: nothing is dropped
+    o["over"] = v.air_gate_over;
+  }
+
   // Full-key rules, omitted when none are set (like `paths`); drops are in totals.key.
   inline void addKeys(JsonObject root, const MQTTFilterStatsView& v) {
     if (v.key_count <= 0) return;
@@ -180,6 +188,7 @@ namespace MQTTFilterStatsJson {
     totals["sweep"] = v.sweep_drops;
     totals["dead"] = v.dead_drops;
     totals["forged"] = v.forged_total;
+    totals["air_gate"] = v.air_gate_total;
     root["air_ms"] = v.air_ms;
 
     char key[4];  // two-digit type id, mutable so ArduinoJson copies it
@@ -308,6 +317,7 @@ namespace MQTTFilterStatsJson {
     addMultipart(root, v);
     addPathFirst(root, v);
     addForged(root, v);
+    addAirGate(root, v);
     addKeys(root, v);
     addFlow(root, v);
 
