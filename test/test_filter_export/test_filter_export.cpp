@@ -538,6 +538,76 @@ TEST_F(ExportTest, ForgedDropsAreExported) {
   EXPECT_EQ(4, view().forged_listed) << "clearing the counters keeps the list";
 }
 
+// ---- airtime gate (`filter air gate`) ----
+
+TEST_F(ExportTest, AirGateIsOffByDefaultAndShowsTheLegalLimit) {
+  EXPECT_EQ(0, snmp().air_gate_limit) << "no frequency known: no limit";
+  JsonDocument doc;
+  deserializeJson(doc, json());
+  EXPECT_TRUE(doc["air_gate"]["limit"].isNull());
+
+  float freq = 869.618f;
+  filter.setFrequency(&freq);
+  MQTTFilterStatsView v = view();
+  EXPECT_FALSE(v.air_gate_enabled);
+  EXPECT_EQ(100, v.air_gate_limit) << "10%, in tenths of a percent";
+  EXPECT_EQ(0, v.air_gate_over);
+  EXPECT_EQ(0u, v.air_gate_total);
+}
+
+TEST_F(ExportTest, AirGateDropsAreExported) {
+  float freq = 869.618f;
+  filter.setFrequency(&freq);
+  run("filter on");
+  run("filter air limit 5");
+
+  // heard from A1B2 for over 5% of the hour, and a little from D4E5
+  mesh::Packet busy = makePacket(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_GRP_TXT, 2, 2);
+  const uint8_t busy_path[] = { 0xC3, 0x37, 0xA1, 0xB2 };
+  memcpy(busy.path, busy_path, sizeof(busy_path));
+  mesh::Packet quiet = makePacket(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_GRP_TXT, 2, 2);
+  const uint8_t quiet_path[] = { 0xC3, 0x37, 0xD4, 0xE5 };
+  memcpy(quiet.path, quiet_path, sizeof(quiet_path));
+  filter.recordHeard(&busy, 200000);
+  filter.recordHeard(&quiet, 1000);
+
+  EXPECT_EQ(1, view().air_gate_over) << "counted with the gate off too";
+  EXPECT_TRUE(filter.allowPacketForward(&busy));
+
+  run("filter air gate on");
+  EXPECT_FALSE(filter.allowPacketForward(&busy));
+  EXPECT_FALSE(filter.allowPacketForward(&busy));
+  EXPECT_TRUE(filter.allowPacketForward(&quiet));
+
+  MQTTFilterStatsView v = view();
+  EXPECT_TRUE(v.air_gate_enabled);
+  EXPECT_EQ(50, v.air_gate_limit);
+  EXPECT_EQ(1, v.air_gate_over);
+  EXPECT_EQ(2u, v.air_gate_total);
+
+  SNMPFilterTotals t = snmp();
+  EXPECT_TRUE(t.air_gate_enabled);
+  EXPECT_EQ(50, t.air_gate_limit);
+  EXPECT_EQ(1, t.air_gate_over);
+  EXPECT_EQ(2u, t.air_gate);
+
+  JsonDocument doc;
+  deserializeJson(doc, json());
+  EXPECT_EQ(2u, doc["totals"]["air_gate"].as<uint32_t>());
+  EXPECT_TRUE(doc["air_gate"]["enabled"].as<bool>());
+  EXPECT_EQ(5.0, doc["air_gate"]["limit"].as<double>());
+  EXPECT_EQ(1, doc["air_gate"]["over"].as<int>());
+
+  // an hour later the neighbour is under the limit again; the drops stay
+  g_mock_millis += AIR_HOUR_MS + AIR_BIN_MS;
+  EXPECT_EQ(0, view().air_gate_over);
+  EXPECT_EQ(2u, view().air_gate_total);
+
+  filter.resetStats();
+  EXPECT_EQ(0u, view().air_gate_total);
+  EXPECT_EQ(0u, snmp().air_gate);
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

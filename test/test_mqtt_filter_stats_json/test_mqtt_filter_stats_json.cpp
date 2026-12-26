@@ -327,9 +327,20 @@ TEST(MQTTFilterStatsJson, RuleBlocksAreAlwaysPresentWhenNothingIsConfigured) {
   EXPECT_EQ(0, doc["flow"]["dead"]["requests"].as<int>());
   EXPECT_FALSE(doc["keys"].is<JsonArray>()) << "key rules are listed only when set";
   EXPECT_EQ(0, doc["forged"]["listed"] | -1) << "always present, 0 = inactive";
-  for (const char* k : { "loop", "whitelist", "unscoped", "multipart", "advert_time", "flow", "key", "sweep", "dead", "forged" }) {
+  for (const char* k : { "loop", "whitelist", "unscoped", "multipart", "advert_time", "flow", "key", "sweep", "dead", "forged", "air_gate" }) {
     EXPECT_EQ(0u, doc["totals"][k].as<uint32_t>()) << k;
   }
+}
+
+TEST(MQTTFilterStatsJson, AirGateLimitIsInPercent) {
+  MQTTFilterStatsView v;
+  envelope(v);
+  v.air_gate_limit = 1;   // the legal 0.1% sub-band
+  EXPECT_NE(std::string::npos, render(v).find("\"air_gate\":{\"enabled\":false,\"limit\":0.1,\"over\":0}"));
+  v.air_gate_limit = 100;
+  EXPECT_NE(std::string::npos, render(v).find("\"limit\":10,"));
+  v.air_gate_limit = 0;
+  EXPECT_NE(std::string::npos, render(v).find("\"limit\":null,"));
 }
 
 TEST(MQTTFilterStatsJson, PublishesLoopWhitelistUnscopedMultipartAndAdvertTime) {
@@ -543,6 +554,7 @@ TEST(MQTTFilterStatsJson, HeavyRealisticPayloadFitsThePublishBuffer) {
   v.whitelist_limit_blocked = 256;
   v.path_first = 3; v.path_later = 4294967295u;
   v.forged_listed = 128; v.forged_run = 8; v.forged_total = 4294967295u;
+  v.air_gate_enabled = true; v.air_gate_limit = 1000; v.air_gate_over = 32; v.air_gate_total = 4294967295u;
   v.key_total = 4294967295u;
   for (int i = 0; i < MQTTFilterStatsView::KEY_RULES; i++) {
     snprintf(v.keys[i].prefix, sizeof(v.keys[i].prefix), "%016X", 0x0102030405060708ULL + i);   // the longest prefix
