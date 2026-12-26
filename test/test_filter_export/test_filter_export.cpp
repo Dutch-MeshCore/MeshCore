@@ -491,6 +491,53 @@ TEST_F(ExportTest, LoginSweepAndDeadTargetAreExported) {
   EXPECT_EQ(0u, view().dead_drops);
 }
 
+// ---- made-up hops (`filter forged`) ----
+
+TEST_F(ExportTest, ForgedIsInactiveByDefault) {
+  MQTTFilterStatsView v = view();
+  EXPECT_EQ(0, v.forged_listed);
+  EXPECT_EQ(FILTER_FORGED_RUN_DEFAULT, v.forged_run);
+  EXPECT_EQ(0u, v.forged_total);
+}
+
+TEST_F(ExportTest, ForgedDropsAreExported) {
+  run("filter on");
+  run("filter forged add 011e,01c8,0490,aabbcc");
+  run("filter forged run 2");
+
+  // starts with two listed hops: dropped; only the first one listed: relayed
+  mesh::Packet p = makePacket(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_GRP_TXT, 3, 2);
+  const uint8_t forged[] = { 0x01, 0x1E, 0x04, 0x90, 0xA1, 0xB2 };
+  memcpy(p.path, forged, sizeof(forged));
+  EXPECT_FALSE(filter.allowPacketForward(&p));
+  EXPECT_FALSE(filter.allowPacketForward(&p));
+  mesh::Packet ok = makePacket(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_GRP_TXT, 3, 2);
+  const uint8_t real[] = { 0x01, 0x1E, 0xA1, 0xB2, 0xC3, 0xD4 };
+  memcpy(ok.path, real, sizeof(real));
+  EXPECT_TRUE(filter.allowPacketForward(&ok));
+
+  MQTTFilterStatsView v = view();
+  EXPECT_EQ(4, v.forged_listed) << "2-byte and 3-byte hashes together";
+  EXPECT_EQ(2, v.forged_run);
+  EXPECT_EQ(2u, v.forged_total);
+
+  SNMPFilterTotals t = snmp();
+  EXPECT_EQ(4, t.forged_listed);
+  EXPECT_EQ(2, t.forged_run);
+  EXPECT_EQ(2u, t.forged);
+
+  JsonDocument doc;
+  deserializeJson(doc, json());
+  EXPECT_EQ(2u, doc["totals"]["forged"].as<uint32_t>());
+  EXPECT_EQ(4, doc["forged"]["listed"].as<int>());
+  EXPECT_EQ(2, doc["forged"]["run"].as<int>());
+
+  filter.resetStats();
+  EXPECT_EQ(0u, view().forged_total);
+  EXPECT_EQ(0u, snmp().forged);
+  EXPECT_EQ(4, view().forged_listed) << "clearing the counters keeps the list";
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
