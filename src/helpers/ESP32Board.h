@@ -179,6 +179,7 @@ public:
     esp_restart();
   }
 
+  void setOTAPassword(const char* password) override;
   bool startOTAUpdate(const char* id, char reply[]) override;
 
   void setInhibitSleep(bool inhibit) {

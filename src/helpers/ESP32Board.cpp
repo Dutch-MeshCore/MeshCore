@@ -12,12 +12,22 @@ RTC_NOINIT_ATTR uint32_t _rtc_backup_magic;
 #include <AsyncTCP.h>
 #include <ESPAsyncWebServer.h>
 #include <AsyncElegantOTA.h>
+#include <helpers/esp32/OtaPageGate.h>
 
 #include <SPIFFS.h>
 
+void ESP32Board::setOTAPassword(const char* password) {
+  OtaPageGate::setPassword(password);
+}
+
 bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
+  if (!OtaPageGate::hasPassword()) {
+    strcpy(reply, "Error: set an admin password first");
+    return false;
+  }
   inhibit_sleep = true;   // prevent sleep during OTA
   WiFi.softAP("MeshCore-OTA", NULL);
+  OtaPageGate::newSession();
 
   sprintf(reply, "Started: http://%s/update", WiFi.softAPIP().toString().c_str());
   MESH_DEBUG_PRINTLN("startOTAUpdate: %s", reply);
@@ -28,6 +38,7 @@ bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
   sprintf(home_buf, "<H2>Hi! I am a MeshCore Repeater. ID: %s</H2>", id);
 
   AsyncWebServer* server = new AsyncWebServer(80);
+  server->addHandler(new OtaPageGate());   // before all other handlers
 
   server->on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
     request->send(200, "text/html", home_buf);
@@ -44,6 +55,8 @@ bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
 }
 
 #else
+void ESP32Board::setOTAPassword(const char* password) { }
+
 bool ESP32Board::startOTAUpdate(const char* id, char reply[]) {
   return false; // not supported
 }
