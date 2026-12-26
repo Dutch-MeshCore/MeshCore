@@ -26,6 +26,7 @@
 #include <helpers/DutyCycleLimits.h>
 #include <helpers/StatsFormatHelper.h>
 #include <helpers/ClientACL.h>
+#include <helpers/CliAwaitPolicy.h>
 #include <helpers/ReplyEchoGuard.h>
 #include <helpers/RegionMap.h>
 #include <helpers/RoutingPolicy.h>
@@ -37,6 +38,7 @@
 #include "helpers/bridges/ObserverBridgeControl.h"
 #define WITH_BRIDGE
 #include "helpers/esp32/WebConfigServer.h"   // defines WITH_WEBCONFIG on ESP32
+#include "helpers/WebConfigAutostartPolicy.h"
 #endif
 
 #ifdef WITH_SNMP
@@ -121,8 +123,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
 #endif
 {
   FILESYSTEM* _fs;
-  uint32_t last_millis;
-  uint64_t uptime_millis;
+  MonotonicMillis uptime;
   unsigned long next_local_advert, next_flood_advert;
   bool _logging;
 #ifdef DISPLAY_ACTIVITY_DASHBOARD
@@ -134,6 +135,24 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
   RegionMap region_map, temp_map;
   ClientACL acl;
   ReplyEchoGuard _reply_echo;
+#if defined(WITH_MQTT_BRIDGE) && defined(ESP_PLATFORM)
+  // One remote CLI reply held until its background job (ping / ota check) ends.
+  struct PendingCliReply {
+    bool active = false;
+    const char* poll = nullptr;
+    mesh::Identity id;
+    uint8_t secret[PUB_KEY_SIZE];
+    uint8_t out_path[MAX_PATH_SIZE];
+    uint8_t out_path_len = 0;
+    uint8_t path_hash_size = 0;
+    uint32_t sender_timestamp = 0;
+    uint32_t started_ms = 0;
+    uint32_t last_poll_ms = 0;
+    char prefix[3];
+    uint8_t prefix_len = 0;
+  } _pending_cli;
+  void pollPendingCliReply();
+#endif
   CommonCLI _cli;
   unsigned long dirty_contacts_expiry;
   uint8_t reply_data[MAX_PACKET_PAYLOAD];
@@ -225,6 +244,12 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
 #endif
 #ifdef WITH_WEBCONFIG
   WebConfigServer* _webconfig = NULL;  // heap-allocated while running, freed on stop
+  bool _wc_operator_stopped = false;    // `stop webconfig` this boot pauses autostart
+  bool _wc_autostart_retry = false;
+  bool _wc_autostart_fail_logged = false;
+  uint32_t _wc_autostart_last_attempt = 0;
+  bool ensureWebConfig();
+  void maybeAutostartWebConfig();
 #endif
 
   void addPost(ClientInfo* client, const char* postData);
@@ -300,9 +325,7 @@ protected:
   void sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, uint8_t path_hash_size);
 
   // Build the DHCP hostname from the current node name and hand it to the
-  // link. Only automatic links carry one: a plain Wi-Fi observer keeps the
-  // framework default, and changing that for the existing fleet is a separate
-  // decision.
+  // link (Wi-Fi and Ethernet), so the router's lease list shows the node name.
   void applyNetworkHostname(const char* when);
 
 public:
@@ -459,7 +482,7 @@ public:
 
   bool runMqttNtpDiag(char* reply, size_t reply_size, bool verbose) override {
     if (!bridge || !bridge->isRunning()) return false;
-    return bridge->ntpDiag(reply, reply_size, verbose);
+    return bridge->ntpDiag(reply, reply_size, verbose, verbose);
   }
 #endif
 

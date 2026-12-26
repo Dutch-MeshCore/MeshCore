@@ -127,6 +127,16 @@ static inline bool wcIsSecretReadCommand(const char* cmd) {
   return wcIsSecretKey(key);   // wifi.pwd, ro.password, mqttN.password, mqttN.token
 }
 
+// The CLI accepts an optional "xx|" prefix, meant for the companion app: it is
+// stripped before the command runs and copied in front of the reply. From the
+// web terminal it would hide the real command from every check above (so
+// `xx|get prv.key` came back unmasked) and make the reply 3 bytes longer than
+// its buffer. The page never sends one, so such a command is refused.
+static inline bool wcHasCliPrefix(const char* cmd) {
+  while (*cmd == ' ') cmd++;
+  return strlen(cmd) > 2 && cmd[2] == '|';
+}
+
 // Browser-generated request IDs are exactly eight random bytes encoded as
 // hexadecimal. Keeping the grammar deliberately small makes the ID safe to
 // echo in JSON/logs and prevents an empty or truncated ID from weakening the

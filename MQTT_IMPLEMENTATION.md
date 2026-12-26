@@ -116,6 +116,7 @@ that slot, see [Per-slot region codes](#per-slot-region-codes)).
 | `meshcore-analyzer-eu` | `wss://mqtt.meshcore-analyzer.eu:443` | JWT | |
 | `nodakmesh` | `wss://mqtt.nodakmesh.org:443` | JWT | |
 | `westmichmesh` | `wss://mqtt.westmichmesh.org:443` | JWT | |
+| `meshsonar` | `wss://mqtt.meshsonar.com:443/mqtt` | JWT | Any configured MQTT region code |
 | `custom` | your broker | user/pass, or JWT when `mqttN.audience` is set | see [Custom Brokers](#custom-brokers) |
 | `none` | slot disabled | | |
 
@@ -125,7 +126,8 @@ that slot, see [Per-slot region codes](#per-slot-region-codes)).
 
 Fresh installs use `analyzer-us` in slot 1, `analyzer-eu` in slot 2, and `none` in 3-6.
 
-- **With PSRAM:** all six slots can be active.
+- **With PSRAM:** up to five of the six slots can be active at once on the poll channel
+  (dev and production builds allow all six).
 - **Without PSRAM:** at most two TLS slots (`wss://` or `mqtts://`); each needs about 40 KB
   of internal heap. Extra slots show as `(inactive)` in `get mqtt.status` and stay saved,
   so they activate if the settings move to a PSRAM board.
@@ -142,8 +144,10 @@ heap TLS uses. Classic ESP32 builds leave it off.
 
 The companion observer firmware is a companion radio and an MQTT observer in one image:
 the MeshCore app connects over WiFi (TCP port 5000) while heard packets go to the
-configured brokers. Builds: `heltec_v4_companion_observer_wifi`,
-`Heltec_v3_companion_observer_wifi` and `Xiao_S3_WIO_companion_observer_wifi`. Status messages carry `"role": "companion"`.
+configured brokers. Builds: `heltec_v4_companion_observer_mqtt`,
+`heltec_v4_expansionkit_companion_observer_mqtt`, `Heltec_v3_companion_observer_mqtt`,
+`Xiao_S3_WIO_companion_observer_mqtt` and `Waveshare_S3_LR1121_companion_observer_mqtt`.
+Status messages carry `"role": "companion"`.
 
 **Configuring.** Observer commands (`set mqtt1.preset ...`, `set wifi.ssid ...`,
 `set wifi.pwd ...`, `set mqtt.iata ...`, `get mqtt.status`, ...) work from the USB
@@ -173,15 +177,22 @@ Packet forwarding is one setting both firmwares share (`repeat.disable` in
 Settings are only rewritten when something is changed, so a round trip with no changes
 on the companion side keeps every repeater setting.
 
-**Not on the companion observer yet:** neighbors publication, SNMP, OTA updates, the
+**OTA updates.** `ota check`, `ota update` and `ota branch prod|beta` work as on the
+repeater observer and only ever install companion observer builds. The update stops
+MQTT, flashes and reboots, so the app connection drops for about 30 seconds. The
+selected channel is saved in `/prefs.json` under the same key the repeater uses, so it
+carries over when reflashing between the two. The poll channel is not offered.
+
+**Not on the companion observer yet:** neighbors publication, SNMP, the
 web configuration portal, fault alerts and MQTT self-heal (`mqtt.selfheal` is refused;
 a value saved by the repeater stays in `/mqtt.json`).
 
 **Heltec V3 (no PSRAM):** two active broker slots, like the repeater observer, with
 150 contacts and a 32-message offline queue so the contact table, WiFi and TLS fit in
 internal RAM (about 50 KB free with both slots up and the app connected). PSRAM boards
-(V4, Xiao S3 WIO) keep the normal companion limits (350 contacts) and five active
-slots, with the companion's contact table in PSRAM.
+(V4, Xiao S3 WIO, Waveshare S3 LR1121) keep the normal companion limits (350 contacts)
+and five active slots (as do repeaters on the poll channel), with the companion's
+contact table in PSRAM.
 
 ## CLI Commands
 
@@ -206,9 +217,31 @@ Commands work over serial and over a remote admin login unless marked *serial on
 | `get/set mqttN.extras <none\|filter\|config\|all>` | Which DMC extension topics this slot receives |
 | `get/set mqttN.neighbors auto\|on\|off` | Neighbor snapshots for this slot; `auto` follows `mqtt.neighbors` (neighbors builds) |
 | `get mqttN.diag` | Last connection error and timing for the slot |
+| `mqttN recover` | Request one reconnect for this broker |
 
 Server and port apply only to `custom` slots. The username and password apply to
 `custom` and to presets that take per-device credentials (`inwmesh`, `mesh-chaun14`).
+
+#### Recover one broker
+
+If a single broker appears stuck, run `get mqtt1.diag`, then `mqtt1 recover`.
+Use the slot number of the affected broker. The immediate reply
+`> mqtt1: reconnect requested` confirms queuing. Check `get mqtt1.diag` again
+for `ok` and, with status enabled, a fresh `ack`. A normal disconnect can
+increment `dc`. A successful connection clears the last connection error.
+
+The slot may miss packets while reconnecting. Other slots keep their sessions.
+The command leaves Wi-Fi, Ethernet, saved preferences and forwarding alone.
+It can request one early retry during backoff or an open circuit breaker.
+JWT brokers get a freshly signed token. The usual spacing between TLS
+handshakes still applies.
+
+Repeated requests return `already queued` or `rate limited`. Allow 60 seconds
+between recovery attempts on the same slot. A slot that is starting, being
+reconfigured or waiting for a valid clock can report `not ready`. Check the
+bridge, link and slot configuration before retrying. A quarantined client
+cannot safely restart in place. A link change, shutdown or configuration
+change cancels outstanding work.
 
 #### Packet filters
 
@@ -370,7 +403,7 @@ set mqtt2.extras all
 | `get/set mqtt.packets on\|off` | `packets` topic | on |
 | `get/set mqtt.raw on\|off` | `raw` topic | off |
 | `get/set mqtt.rx on\|off` | Publish received packets | on |
-| `get/set mqtt.tx on\|off\|advert` | Publish transmitted packets; `advert` sends only this node's own adverts | advert |
+| `get/set mqtt.tx on\|off\|advert` | Publish transmitted packets; `advert` sends only this node's own adverts | advert (`on` on companions) |
 | `get/set mqtt.advert.verify on\|off` | Drop received adverts with bad signatures (counted as `badsig=` in `mqtt.stats`) | off |
 | `get/set mqtt.interval <1-60>` | Status interval, minutes | 5 |
 | `get/set mqtt.neighbors auto\|on\|off` | Periodic neighbors publish (neighbors builds); `auto` only for presets that ask for it | auto |
@@ -430,7 +463,7 @@ Observer builds update themselves from the release manifest on ota.dutchmeshcore
 
 | Command | Purpose |
 |---------|---------|
-| `ota check` | Start a background check or read its cached result and age. Does not flash |
+| `ota check` | Check for a newer build and reply with the result. Does not flash |
 | `ota update` | Download and flash the newer build, then reboot (about 30 s offline) |
 | `ota branch` | Show the selected channel, the channel this build came from, and the manifest URL |
 | `ota branch prod` | Follow production (alias `stable`) |
@@ -447,15 +480,17 @@ Older builds need a normal update on their current channel to pick up `ota branc
 
 ```bash
 ota branch beta
-ota check     # check started; read again in a few seconds
-ota check     # [2s ago] update available: v1.18.0.3 (...) -> v1.18.0.7 (...) (channel switch)
+ota check     # [0s ago] update available: v1.18.0.3 (...) -> v1.18.0.7 (...) (channel switch)
 ota update
 ```
 
-`ota check` returns immediately. The first read starts a short-lived background task;
-read again in a few seconds for the result, prefixed with its age. Reads reuse the
-cache for 60 seconds, then return the cached result while starting one refresh.
-Errors are cached too. Changing channels requires a result for that channel.
+`ota check` runs in a short-lived background task, so the mesh loop never waits on it.
+The serial console prints the result when the task ends; the WebConfig terminal and
+LoRa remote admin (repeater and room server) hold their reply until then (up to 20 s),
+so one command gets one answer, prefixed with its age. A check within 60 seconds of
+the last one answers from that result; after that a fresh check runs. Errors are
+cached too. Builds before this change answered "check started" and needed a second
+read. Changing channels requires a result for that channel.
 The bridge stays up, and a check does not defer MQTT self-heal. `ota update`
 refuses while a check runs; retry after it finishes.
 Checks are refused while an accepted update is pending or executing.
@@ -482,6 +517,15 @@ default on a configured node.
 | `start webconfig` | Serve the portal on the node's LAN IP (admin password required). With no WiFi configured it raises the setup AP instead |
 | `start webconfig ap` | Force the setup AP. Run `set bridge.enabled off` first when the bridge is on WiFi |
 | `stop webconfig` | Stop the portal |
+| `get/set webconfig.autostart on\|off` | Start the LAN portal at every boot once the network is up (PSRAM boards only; default off) |
+
+**Autostart.** On boards with PSRAM, `webconfig.autostart on` makes a configured node start the LAN portal on
+its own once its network has an address, retrying every 30 s if the start fails (for
+example while `start ota` holds port 80). It never raises the setup AP. An autostarted
+portal does not pin the network route, so Ethernet/WiFi failover and WiFi stall recovery
+keep running; a manual `start webconfig` still pins it for the session. `stop webconfig`
+pauses autostart until the next reboot. The portal holds port 80 and some heap while it
+runs, so `start ota` needs `stop webconfig` first.
 
 **Setup AP.** A node with no WiFi configured starts an open AP named
 `MeshCore-Setup-XXXX` with a captive portal at `http://192.168.4.1/`. The display shows
@@ -613,6 +657,13 @@ period.
 | `get mqtt.config.valid` | `valid` when the saved MQTT settings pass validation |
 | `memory` | Heap, internal RAM, largest free block, PSRAM |
 | `tls.bundletest <host[:port]>` | Test a TLS handshake against the built-in certificate bundle |
+
+When space permits, `get mqttN.diag` appends `ack:42s` for the age of the last
+confirmed QoS 1 status publish on this connection and `ato:3` for the number of
+sampled status publishes without an acknowledgment within 60 seconds since boot.
+A disconnect or disabling status clears the pending sample and age. Zero timeout
+counts are omitted. This is passive monitoring only. It sends no additional
+traffic and never forces a reconnect.
 
 ## MQTT Topics
 
@@ -800,7 +851,7 @@ probes NTP about every 20 min without changing the clock.
 
 **Ethernet (ThinkNode M7).** The observer uses Ethernet when it has a DHCP lease at boot,
 otherwise WiFi, and switches at runtime. Without a cable, boot waits about 1 s for
-Ethernet. The DHCP hostname is `meshcore-<node name>` on both.
+Ethernet. The DHCP hostname is `meshcore-<node name>-<first 6 hex digits of the public key>` on both (Wi-Fi-only observers send it too).
 
 **NTP.** JWT auth needs the correct time. The node syncs hourly from `mqtt.ntp`, then
 `pool.ntp.org`, `time.google.com`, `time.cloudflare.com`, `time.aws.com`, and

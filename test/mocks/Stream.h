@@ -5,6 +5,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
+#include <string>
 
 // Mock Stream class for native testing
 // Provides minimal interface needed by Utils.h, plus printf() used by
@@ -36,13 +37,13 @@ public:
         return write((const uint8_t *) buffer, size);
     }
 
-    virtual size_t print(unsigned char b, int r = DEC) { return 0; }
-    virtual size_t print(int v, int r = DEC) { return 0; }
-    virtual size_t print(unsigned int v, int r = DEC) { return 0; }
-    virtual size_t print(long v, int r = DEC) { return 0; }
-    virtual size_t print(unsigned long v, int r = DEC) { return 0; }
-    virtual size_t print(long long v, int r = DEC) { return 0; }
-    virtual size_t print(unsigned long long v, int r = DEC) { return 0; }
+    virtual size_t print(unsigned char b, int r = DEC) { return printDecimal(b); }
+    virtual size_t print(int v, int r = DEC) { return printDecimal(v); }
+    virtual size_t print(unsigned int v, int r = DEC) { return printDecimal(v); }
+    virtual size_t print(long v, int r = DEC) { return printDecimal(v); }
+    virtual size_t print(unsigned long v, int r = DEC) { return printDecimal(v); }
+    virtual size_t print(long long v, int r = DEC) { return printDecimal(v); }
+    virtual size_t print(unsigned long long v, int r = DEC) { return printDecimal(v); }
     virtual size_t print(double v, int p = 2) { return 0; }
 
     size_t print(char c) { return write(c); }
@@ -60,8 +61,15 @@ public:
     }
 
     //size_t println(void)  { return 0; }
+    
+    // Decimal only: enough for code that serializes numbers.
+    template <typename T> size_t printDecimal(T value)
+    {
+        const std::string digits = std::to_string(value);
+        return write(digits.c_str());
+    }
 
-    virtual void flush() { /* Empty implementation for backward compatibility */ }
+    virtual void flush() { /* Empty implementation for backward compatibility */ }    
 };
 
 class Stream: public Print

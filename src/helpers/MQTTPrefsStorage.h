@@ -204,6 +204,10 @@ struct MQTTPrefs {
   char     poll_pw[8][16];        // per target custom password; all zero unless pw mode is custom
   uint8_t  poll_limit;            // most targets polled, local first, then requested; default 8, valid 1..8
   uint8_t  poll_gps;              // publish GPS records in readings, default 0 (stripped)
+
+  // Start the LAN web panel on every boot once the network is up (webconfig.autostart).
+  // Runtime only, like display_timeout_secs; default 0.
+  uint8_t webconfig_autostart;
 };
 
 // Per-slot DMC extension-topic mask (MQTTPrefs::mqtt_slot_extras).

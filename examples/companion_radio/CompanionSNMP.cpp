@@ -112,7 +112,7 @@ static void registerHandlers(SNMPAgent* a) {
   a->addCounter32Handler(MESHCORE_OID_BASE ".2.13.0", &s_flood_dups);
   a->addCounter32Handler(MESHCORE_OID_BASE ".2.14.0", &s_direct_dups);
   a->addCounter32Handler(MESHCORE_OID_BASE ".2.15.0", &s_rx_air_secs);
-  // Bits 1, 2 and 4 as on the observer. Bit 8 (radio watchdog) does not exist here and stays 0.
+  // Bits 1, 2 and 4 as on the observer. Bit 16 (radio watchdog) does not exist here and stays 0.
   a->addDynamicIntegerHandler(MESHCORE_OID_BASE ".2.17.0", []() -> int { return (int)s_mesh->dmcErrFlags(); });
 
   // MQTT (.3.x.0): no bridge and no NTP on the companion, so nothing is registered.

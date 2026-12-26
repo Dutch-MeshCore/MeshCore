@@ -1,4 +1,11 @@
 #include "SensorMesh.h"
+#include <helpers/ui/OtaDisplayStatus.h>
+
+#if OTA_DISPLAY_FEEDBACK
+static bool display_ready;
+#elif defined(DISPLAY_CLASS)
+static constexpr bool display_ready = true;
+#endif
 
 class MyMesh : public SensorMesh {
 public:
@@ -59,6 +66,9 @@ void setup() {
 
 #ifdef DISPLAY_CLASS
   if (display.begin()) {
+#if OTA_DISPLAY_FEEDBACK
+    display_ready = true;
+#endif
     display.startFrame();
     display.print("Please wait...");
     display.endFrame();
@@ -106,7 +116,7 @@ void setup() {
   the_mesh.begin(fs);
 
 #ifdef DISPLAY_CLASS
-  ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION, "< Sensor >");
+  if (display_ready) ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION, "< Sensor >");
 #endif
 
   // send out initial zero hop Advertisement to the mesh
@@ -139,7 +149,8 @@ void loop() {
 
   if (len > 0 && command[len - 1] == '\r') {  // received complete line
     command[len - 1] = 0;  // replace newline with C string null terminator
-    char reply[160];
+    // 3-byte reflected CLI prefix + 160-byte reply text + NUL
+    char reply[164];
     the_mesh.handleCommand(NULL, 0, command, reply);  // NOTE: there is no sender_timestamp via serial!
     if (reply[0]) {
       Serial.print("  -> "); Serial.println(reply);
@@ -154,7 +165,7 @@ void loop() {
   the_mesh.loop();
   sensors.loop();
 #ifdef DISPLAY_CLASS
-  ui_task.loop();
+  if (display_ready) ui_task.loop();
 #endif
   rtc_clock.tick();
 #ifdef HAS_EXTERNAL_WATCHDOG
