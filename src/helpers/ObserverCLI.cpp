@@ -547,7 +547,7 @@ bool ObserverConfig::handleSetCmd(uint32_t sender_timestamp, const char* config,
     }
     _mqtt_prefs.wifi_ipv6 = enable;
     if (!persistObserverPrefs(reply)) return true;
-#ifdef ESP_PLATFORM
+#if defined(ESP_PLATFORM) && !defined(NETWORK_ETHERNET_ONLY)
     Ipv6Preference::setEnabled(enable != 0);
     if (enable) {
       // Core 2.x can add the link-local address to a live association; SLAAC
