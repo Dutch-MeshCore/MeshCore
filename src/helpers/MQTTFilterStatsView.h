@@ -156,6 +156,11 @@ struct MQTTFilterStatsView {
   uint8_t  path_first = 0;
   uint32_t path_later = 0;                       // relayed although a blocked prefix sits further on
 
+  // made-up hops (`filter forged`); inactive while the list is empty
+  uint8_t  forged_listed = 0;                    // hashes on the list
+  uint8_t  forged_run = 0;                       // hops from the start that must all be listed
+  uint32_t forged_total = 0;
+
   // full-key rules (`filter key`), drops in key_total
   static constexpr int KEY_RULES = 16;
   static constexpr int KEY_PREFIX_CHARS = 17;    // 8 bytes as hex, and the terminator

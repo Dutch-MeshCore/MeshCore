@@ -64,4 +64,9 @@ struct SNMPFilterTotals {
   uint32_t dead_revived = 0;
   uint8_t dead_tracked = 0;
   uint8_t dead_held = 0;
+
+  // .57 - .59: made-up hops
+  uint8_t forged_listed = 0;               // hashes on the list; 0 = inactive
+  uint8_t forged_run = 0;
+  uint32_t forged = 0;                     // `filter forged` drops
 };

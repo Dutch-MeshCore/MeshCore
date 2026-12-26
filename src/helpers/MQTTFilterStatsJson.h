@@ -90,6 +90,12 @@ namespace MQTTFilterStatsJson {
     o["later"] = v.path_later;
   }
 
+  inline void addForged(JsonObject root, const MQTTFilterStatsView& v) {
+    JsonObject o = root["forged"].to<JsonObject>();
+    o["listed"] = v.forged_listed;                            // 0 = inactive
+    o["run"] = v.forged_run;
+  }
+
   // Full-key rules, omitted when none are set (like `paths`); drops are in totals.key.
   inline void addKeys(JsonObject root, const MQTTFilterStatsView& v) {
     if (v.key_count <= 0) return;
@@ -173,6 +179,7 @@ namespace MQTTFilterStatsJson {
     totals["key"] = v.key_total;
     totals["sweep"] = v.sweep_drops;
     totals["dead"] = v.dead_drops;
+    totals["forged"] = v.forged_total;
     root["air_ms"] = v.air_ms;
 
     char key[4];  // two-digit type id, mutable so ArduinoJson copies it
@@ -300,6 +307,7 @@ namespace MQTTFilterStatsJson {
     addUnscoped(root, v);
     addMultipart(root, v);
     addPathFirst(root, v);
+    addForged(root, v);
     addKeys(root, v);
     addFlow(root, v);
 

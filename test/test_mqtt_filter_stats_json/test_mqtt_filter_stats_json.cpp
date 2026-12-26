@@ -326,7 +326,8 @@ TEST(MQTTFilterStatsJson, RuleBlocksAreAlwaysPresentWhenNothingIsConfigured) {
   EXPECT_EQ(0, doc["flow"]["sweep"]["targets"].as<int>());
   EXPECT_EQ(0, doc["flow"]["dead"]["requests"].as<int>());
   EXPECT_FALSE(doc["keys"].is<JsonArray>()) << "key rules are listed only when set";
-  for (const char* k : { "loop", "whitelist", "unscoped", "multipart", "advert_time", "flow", "key", "sweep", "dead" }) {
+  EXPECT_EQ(0, doc["forged"]["listed"] | -1) << "always present, 0 = inactive";
+  for (const char* k : { "loop", "whitelist", "unscoped", "multipart", "advert_time", "flow", "key", "sweep", "dead", "forged" }) {
     EXPECT_EQ(0u, doc["totals"][k].as<uint32_t>()) << k;
   }
 }
@@ -541,6 +542,7 @@ TEST(MQTTFilterStatsJson, HeavyRealisticPayloadFitsThePublishBuffer) {
   v.whitelist_limit_passed = v.whitelist_limit_over = v.whitelist_limit_checks = 4294967295u;
   v.whitelist_limit_blocked = 256;
   v.path_first = 3; v.path_later = 4294967295u;
+  v.forged_listed = 128; v.forged_run = 8; v.forged_total = 4294967295u;
   v.key_total = 4294967295u;
   for (int i = 0; i < MQTTFilterStatsView::KEY_RULES; i++) {
     snprintf(v.keys[i].prefix, sizeof(v.keys[i].prefix), "%016X", 0x0102030405060708ULL + i);   // the longest prefix

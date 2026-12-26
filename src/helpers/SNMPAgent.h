@@ -20,7 +20,8 @@
 //   .6.x.0  = duty gate   (region gating state; repeater only)
 //   .7.x.0  = filter      (packet filter drop totals and rule state; repeater only)
 //                         .1-.13 first release, .14-.37 loop/whitelist/unscoped/multipart/advert time/flow,
-//                         .38-.56 whitelist limit/path first/key rules/login sweep/dead target
+//                         .38-.56 whitelist limit/path first/key rules/login sweep/dead target,
+//                         .57-.59 made-up hops
 //   .8.x.0  = neighbours  (neighbour count)
 //
 // Levels are INTEGER. Running totals added after the first release are Counter32, so
@@ -197,6 +198,9 @@ private:
   uint32_t _filter_dead_revived;
   int _filter_dead_tracked;
   int _filter_dead_held;
+  int _filter_forged_listed;
+  int _filter_forged_run;
+  uint32_t _filter_forged;
 
   // Battery gate OIDs (repeater only)
   int _bat_gate_enabled;

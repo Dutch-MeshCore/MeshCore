@@ -112,6 +112,12 @@ namespace FilterExport {
     v.path_later = c.path_later;
 #endif
 
+#ifndef DMC_NO_FILTER_FORGED
+    v.forged_listed = (uint8_t)FilterForged::count(p.forged);
+    v.forged_run = p.forged.run;
+    v.forged_total = c.forged;
+#endif
+
 #ifndef DMC_NO_FILTER_KEY
     // full-key rules, in slot order
     const KeyRuleState& ks = f.getKeys();
@@ -191,6 +197,12 @@ namespace FilterExport {
 #ifndef DMC_NO_FILTER_PATH_FIRST
     t.path_first = p.path_first;
     t.path_later = c.path_later;
+#endif
+
+#ifndef DMC_NO_FILTER_FORGED
+    t.forged_listed = (uint8_t)FilterForged::count(p.forged);
+    t.forged_run = p.forged.run;
+    t.forged = c.forged;
 #endif
 
 #ifndef DMC_NO_FILTER_KEY

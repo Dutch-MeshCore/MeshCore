@@ -58,6 +58,9 @@ MeshSNMPAgent::MeshSNMPAgent()
     _filter_dead_revived(0),
     _filter_dead_tracked(0),
     _filter_dead_held(0),
+    _filter_forged_listed(0),
+    _filter_forged_run(0),
+    _filter_forged(0),
     _bat_gate_enabled(0), _bat_gate_suspended(0), _bat_gate_mv(0), _bat_gate_cut_mv(0),
     _bat_gate_resume_mv(0), _bat_gate_suspends(0), _bat_gate_held(0),
     _neighbour_count(0)
@@ -189,6 +192,9 @@ void MeshSNMPAgent::begin(const char* community) {
     _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.54.0", &_filter_dead_revived);
     _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.55.0", &_filter_dead_tracked);
     _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.56.0", &_filter_dead_held);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.57.0", &_filter_forged_listed);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.58.0", &_filter_forged_run);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.59.0", &_filter_forged);
 
     // Battery gate group (.11.x.0). .9 and .10 are companion-only.
     _snmp.addIntegerHandler(MESHCORE_OID_BASE ".11.1.0", &_bat_gate_enabled);
@@ -346,6 +352,9 @@ void MeshSNMPAgent::updateFilterStats(const SNMPFilterTotals& t) {
   _filter_dead_revived = t.dead_revived;
   _filter_dead_tracked = t.dead_tracked;
   _filter_dead_held = t.dead_held;
+  _filter_forged_listed = t.forged_listed;
+  _filter_forged_run = t.forged_run;
+  _filter_forged = t.forged;
 }
 
 void MeshSNMPAgent::setNodeName(const char* name) {
