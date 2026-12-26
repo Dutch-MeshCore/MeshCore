@@ -68,6 +68,11 @@ const bool NO_FORGED = true;
 #else
 const bool NO_FORGED = false;
 #endif
+#ifdef DMC_NO_FILTER_AIR
+const bool NO_AIR = true;
+#else
+const bool NO_AIR = false;
+#endif
 #ifdef DMC_NO_FILTER_PATH_FIRST
 const bool NO_PATH_FIRST = true;
 #else
@@ -183,6 +188,9 @@ TEST_F(LiteTest, CompiledOutCommandsSaySo) {
     { NO_KEY, "filter key add 0123456789ABCDEF", "key" },
     { NO_FORGED, "filter forged", "forged" },
     { NO_FORGED, "filter forged add 011e", "forged" },
+    { NO_AIR, "filter air", "air" },
+    { NO_AIR, "filter air gate on", "air" },
+    { NO_AIR, "filter stats air gate", "air gate" },
   };
   for (const auto& c : cases) {
     if (c.off) {
@@ -231,6 +239,7 @@ TEST_F(LiteTest, HelpListsOnlyWhatIsBuilt) {
   EXPECT_EQ(!NO_KEY, inHelp("> filter stats [", "key"));
   EXPECT_EQ(!NO_FORGED, inHelp("> filter [", "forged"));
   EXPECT_EQ(!NO_FORGED, inHelp("> filter stats [", "forged"));
+  EXPECT_EQ(!NO_AIR, inHelp("> filter [", "air"));
   // the core rules stay on every board
   for (const char* n : { "hops", "rate", "snr", "age", "advert", "channel", "hash", "path", "loop", "sender", "text",
                          "malformed" }) {
@@ -272,6 +281,8 @@ TEST_F(LiteTest, PrefsOfCompiledOutRulesSurviveLoadAndSave) {
   p.forged.count2 = 1;
   p.forged.hash[0][0] = 0xFB;
   p.forged.hash[0][1] = 0x74;
+  p.air.gate = 1;
+  p.air.limit = 7;
   std::vector<uint8_t>& raw = fs.raw(FILTER_PREFS_FILE);
   raw.assign(reinterpret_cast<const uint8_t*>(&p), reinterpret_cast<const uint8_t*>(&p) + sizeof(p));
 
@@ -295,6 +306,8 @@ TEST_F(LiteTest, PrefsOfCompiledOutRulesSurviveLoadAndSave) {
   EXPECT_EQ(1, q.allow_rules[0].any);
   EXPECT_EQ(60, q.age_mins);
   EXPECT_EQ(0, memcmp(&p.forged, &q.forged, sizeof(p.forged)));
+  EXPECT_EQ(1, q.air.gate);
+  EXPECT_EQ(7, q.air.limit);
 }
 
 // A whitelist left on in the prefs drops nothing when the whitelist is not built.

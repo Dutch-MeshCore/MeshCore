@@ -11,6 +11,7 @@
 
 #include "AdvertLimiter.h"
 #include "AdvertTime.h"
+#include "AirMeter.h"
 #include "ChannelBudget.h"
 #include "ChannelKey.h"
 #include "FilterChecks.h"
@@ -130,6 +131,7 @@ struct FilterPrefs {
   KeyRule key_rules[FILTER_KEY_COUNT] = {};         // full-key rules (KeyRules.h), 192 bytes
   FlowGuardPrefs guard;                             // login sweep + dead target (FlowGuard.h), 8 bytes
   ForgedPrefs forged;                               // `filter forged` (ForgedHops.h), 387 bytes
+  AirPrefs air;                                     // `filter air` (AirMeter.h), 2 bytes
 };
 static_assert(PAYLOAD_TYPE_COUNT == 12, "unscoped_hops initialiser lists one entry per payload type");
 
@@ -150,6 +152,11 @@ class Filter {
 #endif
 #ifndef DMC_NO_FILTER_FLOW
   FlowGuard _guard;
+#endif
+#ifndef DMC_NO_FILTER_AIR
+  AirMeter _air;
+  const float *_freq = nullptr;   // MHz, for the legal airtime limit
+  uint32_t _air_drops = 0;
 #endif
   uint32_t _sender_last[FILTER_RULE_COUNT];   // throttle state per sender rule (millis, 0 = never)
   uint32_t _text_last[FILTER_RULE_COUNT];     // throttle state per text rule
@@ -204,6 +211,17 @@ class Filter {
   void formatKeyList(char *reply, bool with_counts, long from = 1) const;
 #endif
 
+#ifndef DMC_NO_FILTER_AIR
+  // The airtime limit in tenths of a percent of an hour, 0 = none.
+  uint32_t airLimit() const;
+  void formatAirLimit(char *out, size_t cap) const;
+  // True when the gate is on and the neighbour this flood came from is at the limit.
+  bool airGateDrops(const mesh::Packet *packet);
+  void handleAirCommand(FILESYSTEM *fs, const char **parts, int n, char *reply);
+  void formatAir(char *reply);
+  void formatAirGateStats(char *reply);
+#endif
+
   // Rebuild the per-type rate limiters from _prefs. Every path that replaces
   // the prefs (defaults, reset, load) must end here, or the limiters keep
   // enforcing whatever they held before (all-zero = no limit at all).
@@ -237,6 +255,14 @@ public:
     loadPaths();
   }
   void setRadio(mesh::Radio *radio) { _radio = radio; }
+  // The tuned frequency in MHz; must outlive the filter.
+  void setFrequency(const float *freq) {
+#ifndef DMC_NO_FILTER_AIR
+    _freq = freq;
+#endif
+  }
+  // Every packet received, duplicates included, for `filter air`.
+  void recordHeard(const mesh::Packet *packet, uint32_t airtime_ms);
   void resetPrefs(void) {
     // Rebuilt in place: `_prefs = FilterPrefs()` puts a 3 KB temporary on the
     // stack, and the nRF52 loop task has only 4 KB (issue 155).
@@ -269,6 +295,9 @@ public:
   void resetStats(void) {
     _cnt.reset();
     _chk.reset();
+#ifndef DMC_NO_FILTER_AIR
+    _air_drops = 0;
+#endif
 #ifndef DMC_NO_FILTER_FLOW
     _flow.resetStats();
 #endif
