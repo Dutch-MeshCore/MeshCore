@@ -26,6 +26,7 @@
   #define DMC_NO_FILTER_PATH_FIRST    // filter path first (the path list itself stays)
   #define DMC_NO_FILTER_KEY           // filter key, filter stats key
   #define DMC_NO_FILTER_FORGED        // filter forged, filter stats forged
+  #define DMC_NO_FILTER_AIR           // filter air, filter stats air gate (~0.9 KB of RAM too)
 #endif
 // Not in the list above, but can be set on its own:
 //   DMC_NO_FILTER_AGE                // filter age, filter stats age (~0.5 KB)
