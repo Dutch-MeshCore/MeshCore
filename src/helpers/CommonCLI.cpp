@@ -5,6 +5,7 @@
 #include "CpuFreq.h"
 #include "TxtDataHelpers.h"
 #include "AdvertDataHelpers.h"
+#include "esp32/OtaPageLogin.h"
 #include "TxtDataHelpers.h"
 #include <RTClib.h>
 
@@ -244,7 +245,10 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
         strcpy(reply, "ERR: clock cannot go backwards");
       }
     } else if (memcmp(command, "start ota", 9) == 0) {
-      if (!_board->startOTAUpdate(_prefs->node_name, reply)) {
+      static_assert(sizeof(NodePrefs::password) <= OtaPageLogin::PasswordSize, "the update page needs the whole password");
+      _board->setOTAPassword(_prefs->password);
+      reply[0] = 0;
+      if (!_board->startOTAUpdate(_prefs->node_name, reply) && reply[0] == 0) {
         strcpy(reply, "Error");
       }
     } else if (memcmp(command, "clock", 5) == 0) {

@@ -118,6 +118,14 @@ Lets a repeater without GPS, NTP or a battery-backed clock set its clock from th
 **Usage:**
 - `start ota`
 
+**ESP32 repeaters, room servers and sensors:** this opens an update page, and the reply shows its address: `Started: http://192.168.4.1/update`.
+
+- The page asks for a login: user `admin` and the admin password. Without an admin password the reply is `Error: set an admin password first` and the page does not open.
+- Change the factory password first (`password <new password>`). Use a long one with plain ASCII characters only.
+- A password changed while the page is open counts from the next `start ota`.
+- To upload with `curl`, add `--digest` and send the MD5 of the file before the file: `curl --digest -u admin -F "MD5=<md5 of the file>" -F "file=@firmware.bin" http://192.168.4.1/update`
+- The page uses plain HTTP and the hotspot has no password. Someone who listens on the same network or hotspot can reuse a captured login until the next `start ota` or a restart, so restart the node when you are done. It restarts by itself after an upload. The page can stay at 100%: check the new version with `ver`.
+
 ---
 
 ### Erase/Factory Reset
