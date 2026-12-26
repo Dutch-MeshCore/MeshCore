@@ -64,4 +64,13 @@ struct SNMPFilterTotals {
   uint32_t dead_revived = 0;
   uint8_t dead_tracked = 0;
   uint8_t dead_held = 0;
+
+  // .57 - .63: made-up hops, airtime gate
+  uint8_t forged_listed = 0;               // hashes on the list; 0 = inactive
+  uint8_t forged_run = 0;
+  uint32_t forged = 0;                     // `filter forged` drops
+  bool air_gate_enabled = false;
+  uint16_t air_gate_limit = 0;             // tenths of a percent of an hour; 0 = no limit
+  uint8_t air_gate_over = 0;               // neighbours at the limit now
+  uint32_t air_gate = 0;                   // `filter air gate` drops
 };
