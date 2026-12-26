@@ -187,6 +187,7 @@ class State:
         c.pop("cli")                       # CLI-only settings: not part of this contract
         c["wifi"]["pwd"] = SENTINEL if self.cfg["wifi"]["pwd"] else ""
         c["radio"]["ro_password"] = SENTINEL if self.cfg["radio"]["ro_password"] else ""
+        c["mqtt"]["snmp_community"] = SENTINEL if self.cfg["mqtt"]["snmp_community"] else ""
         for s in c["mqtt"]["slots"]:
             s["password"] = SENTINEL if s["password"] else ""
             s["token"] = SENTINEL if s["token"] else ""
@@ -242,7 +243,8 @@ STR_KEYS = {"name": ("radio", "name"), "wifi.ssid": ("wifi", "ssid"),
             "mqtt.origin": ("mqtt", "origin"), "mqtt.ntp": ("mqtt", "ntp"),
             "mqtt.email": ("mqtt", "email"), "timezone": ("mqtt", "timezone"),
             "snmp.community": ("mqtt", "snmp_community"), "mqtt.tx": ("mqtt", "tx")}
-SECRET_STR_KEYS = {"wifi.pwd": ("wifi", "pwd"), "ro.password": ("radio", "ro_password")}
+SECRET_STR_KEYS = {"wifi.pwd": ("wifi", "pwd"), "ro.password": ("radio", "ro_password"),
+                   "snmp.community": ("mqtt", "snmp_community")}
 
 # The CLI-only settings, typed the same way so apply_set/cli_read_key reach them
 # through the existing lookups rather than a parallel code path.
@@ -552,6 +554,11 @@ def is_secret_key(key):
     return key in SECRET_STR_KEYS or bool(re.match(r"^mqtt[1-6]\.(password|token)$", key))
 
 
+# Secret names are matched by prefix. Mirrors wcIsSecretReadCommand().
+SECRET_READ_RE = re.compile(r"prv\.key|guest\.password|ro\.password|alert\.psk|bridge\.secret"
+                            r"|wifi\.pwd|snmp\.community|mqtt[1-6]\.(?:password|token)")
+
+
 # ---------------------------------------------------------------------------
 # CLI command execution (backs /api/cli), mirroring CommonCLI enough to give
 # the terminal UI realistic single- and multi-line replies.
@@ -596,12 +603,8 @@ def cli_unavailable(cmd):
 def cli_reads_secret(cmd):
     """Commands that READ a secret. CommonCLI gates these on the caller being
     the serial console; the portal is not, so the value is masked here the way
-    CommonCLI masks it for remote callers. Mirrors wcCliReadsSecret()."""
-    if not cmd.startswith("get "):
-        return False
-    key = cmd[4:].strip()
-    return key in ("prv.key", "guest.password", "alert.psk", "bridge.secret") \
-        or is_secret_key(key)
+    CommonCLI masks it for remote callers. Mirrors wcIsSecretReadCommand()."""
+    return cmd.startswith("get ") and bool(SECRET_READ_RE.match(cmd[4:].lstrip(" ")))
 
 
 def cli_reply_is_failure(reply):
@@ -674,6 +677,9 @@ def cli_get(cfg, key):
 
 
 def _cli_get_value(cfg, key):
+    secret = SECRET_READ_RE.match(key)
+    if secret:
+        key = secret.group(0)          # matched by prefix, as above
     if key in BOARD_CMD_GATE:
         val = board_get(cfg, key)
         # Not answered: the board has no hook for it, so CommonCLI's own getter

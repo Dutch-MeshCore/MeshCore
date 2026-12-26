@@ -1130,7 +1130,7 @@ void WebConfigServer::handleConfigGet(AsyncWebServerRequest* req) {
     mqtt["owner"] = (const char*)_obs->mqtt_owner_public_key;
     mqtt["email"] = (const char*)_obs->mqtt_email;
     mqtt["snmp"] = (bool)_obs->snmp_enabled;
-    mqtt["snmp_community"] = (const char*)_obs->snmp_community;
+    mqtt["snmp_community"] = _obs->snmp_community[0] ? SECRET_SENTINEL : "";
 
     JsonArray slots = mqtt.createNestedArray("slots");
     for (int i = 0; i < MAX_MQTT_SLOTS; i++) {
