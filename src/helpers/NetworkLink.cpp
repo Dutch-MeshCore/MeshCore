@@ -3,6 +3,7 @@
 #if defined(ESP_PLATFORM)
 
 #include "ESP32Ipv6Preference.h"
+#include "LinkStallPolicy.h"
 #include "MQTTConnectionPolicy.h"
 #include "WifiPowerSavePolicy.h"
 #include "WifiTxPowerPolicy.h"
@@ -12,9 +13,14 @@
 #include <cstring>
 #include <mutex>
 
+#if defined(NETWORK_ETHERNET_ONLY)
+#include <ETH.h>
+#include <target.h>
+#else
 #include <WiFi.h>
 #include <esp_arduino_version.h>
 #include <esp_wifi.h>
+#endif
 #include <esp_netif.h>
 #include <lwip/dns.h>
 
@@ -224,6 +230,7 @@ class NetworkLinkBase : public NetworkLink {
 
 };
 
+#ifndef NETWORK_ETHERNET_ONLY
 class WiFiNetworkLink final : public NetworkLinkBase {
   bool _event_registered = false;
   char _hostname[32] = {};
@@ -238,6 +245,42 @@ class WiFiNetworkLink final : public NetworkLinkBase {
   // apply; the lock keeps a delayed apply from restoring an older value.
   std::mutex _tx_power_mutex;
   uint8_t _tx_power_stored = WifiTxPowerPolicy::kBoardDefault;
+
+  mutable portMUX_TYPE _stall_mux = portMUX_INITIALIZER_UNLOCKED;
+  LinkStallPolicy::State _stall;
+  bool _stall_has_ip = false;
+  bool _stall_reconnect_pending = false;
+  std::mutex _stall_switch_mutex;
+  uint8_t _stall_switch_locks = 0;
+
+  void setStallLinkState(bool has_ip) {
+    portENTER_CRITICAL(&_stall_mux);
+    if (has_ip != _stall_has_ip) LinkStallPolicy::noteLinkUp(_stall);
+    _stall_has_ip = has_ip;
+    portEXIT_CRITICAL(&_stall_mux);
+  }
+
+  bool startStallRecovery(uint32_t now_ms) {
+    std::lock_guard<std::mutex> lock(_stall_switch_mutex);
+    const bool connected = isConnected();
+    portENTER_CRITICAL(&_stall_mux);
+    const uint32_t now = millis();
+    const bool due = LinkStallPolicy::recoveryDue(
+        _stall, now, connected && _stall_has_ip, _stall_switch_locks != 0);
+    const auto previous = _stall;
+    if (due) LinkStallPolicy::noteRecovery(_stall, now);
+    const uint32_t backoff = LinkStallPolicy::recoveryBackoffMs(_stall);
+    portEXIT_CRITICAL(&_stall_mux);
+
+    if (!due) return false;
+    _stall_reconnect_pending = WiFi.disconnect();
+    _last_reconnect_attempt = now_ms;
+    NETWORK_DEBUG_PRINTLN("WiFi stall recovery: failures=%u window=%lus next=%lus",
+                          (unsigned)previous.failures,
+                          (unsigned long)((uint32_t)(now - previous.first_failure_ms) / 1000),
+                          (unsigned long)(backoff / 1000));
+    return _stall_reconnect_pending;
+  }
 
 #ifdef MQTT_WIFI_TX_POWER
   static constexpr int32_t kBuildTxPowerQdbm = (int32_t)MQTT_WIFI_TX_POWER;
@@ -297,6 +340,41 @@ class WiFiNetworkLink final : public NetworkLinkBase {
   const char* mediumName() const override { return "wifi"; }
   NetworkMedium medium() const override { return NetworkMedium::WiFi; }
 
+  void lockSwitching() override {
+    std::lock_guard<std::mutex> lock(_stall_switch_mutex);
+    if (_stall_switch_locks < UINT8_MAX) ++_stall_switch_locks;
+  }
+
+  void unlockSwitching() override {
+    std::lock_guard<std::mutex> lock(_stall_switch_mutex);
+    if (_stall_switch_locks > 0) --_stall_switch_locks;
+  }
+
+  void noteResolveFailure(bool corroborates) override {
+    portENTER_CRITICAL(&_stall_mux);
+    if (_stall_has_ip) LinkStallPolicy::noteFailure(_stall, millis(), corroborates);
+    portEXIT_CRITICAL(&_stall_mux);
+  }
+
+  void noteNetworkProof() override {
+    portENTER_CRITICAL(&_stall_mux);
+    if (_stall_has_ip) LinkStallPolicy::noteProof(_stall);
+    portEXIT_CRITICAL(&_stall_mux);
+  }
+
+#ifdef TEST_LINK_STALL
+  bool testLinkStall() override {
+    if (!isConnected()) return false;
+    return esp_netif_tcpip_exec([](void*) -> esp_err_t {
+      ip_addr_t blackhole;
+      IP_ADDR4(&blackhole, 192, 0, 2, 1);
+      dns_setserver(0, &blackhole);
+      for (int i = 1; i < DNS_MAX_SERVERS; ++i) dns_setserver(i, IP_ADDR_ANY);
+      return ESP_OK;
+    }, nullptr) == ESP_OK;
+  }
+#endif
+
   int8_t setWifiTxPower(uint8_t stored) override {
     std::lock_guard<std::mutex> lock(_tx_power_mutex);
     _tx_power_stored = stored;
@@ -346,6 +424,12 @@ class WiFiNetworkLink final : public NetworkLinkBase {
     // It must be set before WiFi.mode()/begin() for the first DHCP exchange.
     if (_hostname[0] != '\0') WiFi.setHostname(_hostname);
     WiFi.mode(WIFI_STA);
+    // WiFi.mode() returns early when the STA is already up (e.g. after a WebConfig AP),
+    // and the cached name is only copied at STA start; set it on the live netif too.
+    if (_hostname[0] != '\0') {
+      esp_netif_t* sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+      if (sta) esp_netif_set_hostname(sta, _hostname);
+    }
     WiFi.setAutoReconnect(true);
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
     // Core 3.x keeps this as a flag the station applies when it starts.
@@ -365,6 +449,7 @@ class WiFiNetworkLink final : public NetworkLinkBase {
           // sampling misses a quick auto-reconnect, and association may
           // reset the cap. GOT_IP repeats it in case CONNECTED raced it.
           case ARDUINO_EVENT_WIFI_STA_CONNECTED:
+            setStallLinkState(false);
             applyTxPower();
 #if ESP_ARDUINO_VERSION_MAJOR < 3
             // Core 2.x creates the link-local address only on request, and only
@@ -381,6 +466,7 @@ class WiFiNetworkLink final : public NetworkLinkBase {
                                   IPV62STR(info.got_ip6.ip6_info.ip));
             break;
           case ARDUINO_EVENT_WIFI_STA_GOT_IP:
+            setStallLinkState(true);
             applyTxPower();
             NETWORK_DEBUG_PRINTLN("WiFi connected: %s (AP %s, ch %d, %d dBm)",
                 IPAddress(info.got_ip.ip_info.ip.addr).toString().c_str(),
@@ -390,7 +476,11 @@ class WiFiNetworkLink final : public NetworkLinkBase {
             _prompt_reconnect_pending.store(false, std::memory_order_relaxed);
             _prompt_reconnect_used.store(false, std::memory_order_relaxed);
             break;
+          case ARDUINO_EVENT_WIFI_STA_LOST_IP:
+            setStallLinkState(false);
+            break;
           case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
+            setStallLinkState(false);
             noteDisconnected(millis(), info.wifi_sta_disconnected.reason);
             Ipv6Preference::noteLinkChange();
             NETWORK_DEBUG_PRINTLN("WiFi disconnected: reason %d",
@@ -412,6 +502,7 @@ class WiFiNetworkLink final : public NetworkLinkBase {
     if (!isConnected()) {
       WiFi.begin(_ssid, _password);
     } else {
+      setStallLinkState(true);
       noteConnected(millis());
     }
     return true;
@@ -449,9 +540,29 @@ class WiFiNetworkLink final : public NetworkLinkBase {
       }
     }
 
+    if (_stall_reconnect_pending && connected &&
+        (uint32_t)(now_ms - _last_reconnect_attempt) >=
+            MQTTConnectionPolicy::kWifiPromptReconnectDelayMs) {
+      _stall_reconnect_pending = false;
+    }
+    if (_stall_reconnect_pending) {
+      if (connected) return NetworkTransition::None;
+      // Let the bridge see the down edge before starting the new association.
+      if (!_last_connected) {
+        _stall_reconnect_pending = false;
+        _last_reconnect_attempt = now_ms;
+        if (_ssid[0] != '\0') WiFi.begin(_ssid, _password);
+        return NetworkTransition::None;
+      }
+    } else if (connected && _last_connected && _ssid[0] != '\0' &&
+               startStallRecovery(now_ms)) {
+      return NetworkTransition::None;
+    }
+
     // Report the up edge at once: a poll-delayed one lands mid slot startup and stalls the next slot.
     const bool up_edge = connected && !_last_connected;
-    if (!up_edge && (uint32_t)(now_ms - _last_status_check) <= 10000) {
+    if (!up_edge && !_stall_reconnect_pending &&
+        (uint32_t)(now_ms - _last_status_check) <= 10000) {
       if (connected && outage().down) noteConnected(now_ms);
       return NetworkTransition::None;
     }
@@ -502,19 +613,32 @@ class WiFiNetworkLink final : public NetworkLinkBase {
   void formatDiagnostics(char* reply, size_t reply_size) const override {
     char ip6[48];
     localIPv6(ip6, sizeof(ip6));
+    portENTER_CRITICAL(&_stall_mux);
+    const uint32_t recoveries = _stall.recoveries;
+    const uint32_t last_recovery = _stall.last_recovery_ms;
+    portEXIT_CRITICAL(&_stall_mux);
+
+    char age[18] = {};
+    if (recoveries != 0) {
+      snprintf(age, sizeof(age), "/%lus ago",
+               (unsigned long)((uint32_t)(millis() - last_recovery) / 1000));
+    }
     snprintf(reply, reply_size,
              "> why:ethernet-not-enabled selected:wifi\n"
-             "wifi:state:%s ip:%s ip6:%s v6:%s",
+             "wifi:state:%s ip:%s ip6:%s v6:%s stall:%lu%s",
              statusName(),
-             localIP().toString().c_str(), ip6, Ipv6Preference::stateName());
+             localIP().toString().c_str(), ip6, Ipv6Preference::stateName(),
+             (unsigned long)recoveries, age);
   }
   void formatDns(char* reply, size_t reply_size) const override {
     formatDnsFor(reply, reply_size, WiFi.gatewayIP());
   }
-  IPAddress gatewayIP() const { return WiFi.gatewayIP(); }
+  IPAddress gatewayIP() const override { return WiFi.gatewayIP(); }
 };
 
-#if defined(NETWORK_PREFER_ETHERNET)
+#endif
+
+#if defined(NETWORK_PREFER_ETHERNET) || defined(NETWORK_ETHERNET_ONLY)
 class EthernetNetworkLink final : public NetworkLinkBase {
  public:
   enum class EventState : uint8_t {
@@ -548,12 +672,17 @@ class EthernetNetworkLink final : public NetworkLinkBase {
 
   bool begin(const char*, const char*) override {
     if (_started.load(std::memory_order_acquire)) return true;
+#ifdef NETWORK_ETHERNET_ONLY
+    if (!_event_registered) {
+      Network.onEvent([this](arduino_event_id_t event, arduino_event_info_t) {
+#else
     // DNS and WiFiClientSecure are transport-neutral sockets in this Arduino
     // core, but their hostname path still uses WiFiGeneric's event group.
     // Initialize that shared runtime without enabling or associating Wi-Fi.
     tcpipInit();
     if (!_event_registered) {
       WiFi.onEvent([this](WiFiEvent_t event, WiFiEventInfo_t) {
+#endif
         switch (event) {
           case ARDUINO_EVENT_ETH_START:
             _event_state.store(static_cast<uint8_t>(EventState::Started),
@@ -591,12 +720,26 @@ class EthernetNetworkLink final : public NetworkLinkBase {
     }
     _event_state.store(static_cast<uint8_t>(EventState::None),
                        std::memory_order_relaxed);
+#ifdef NETWORK_ETHERNET_ONLY
+    const bool started = board.startEthernet(_hostname);
+#else
     const bool started = beginConfiguredCH390(_hostname);
+#endif
     _started.store(started, std::memory_order_release);
     if (started && isConnected()) noteConnected(millis());
     return started;
   }
 
+#ifdef NETWORK_ETHERNET_ONLY
+  // Boot owns link startup so first-run WebConfig can use the DHCP lease.
+  bool isAutomatic() const override { return true; }
+  bool bootstrap(const char*, const char*, uint32_t wait_ms) override {
+    if (!begin(nullptr, nullptr)) return false;
+    const uint32_t start = millis();
+    while (!isConnected() && millis() - start < wait_ms) delay(50);
+    return isConnected();
+  }
+#else
   bool restart() {
     CH390.end();
     _started.store(false, std::memory_order_release);
@@ -605,6 +748,7 @@ class EthernetNetworkLink final : public NetworkLinkBase {
     // prolonged-down alert timer or hide a previously connected transition.
     return begin(nullptr, nullptr);
   }
+#endif
 
   NetworkTransition maintain(uint32_t now_ms, uint8_t) override {
     const bool connected = isConnected();
@@ -645,24 +789,36 @@ class EthernetNetworkLink final : public NetworkLinkBase {
     return NetworkTransition::Down;
   }
 
+#ifdef NETWORK_ETHERNET_ONLY
+  bool isConnected() const override {
+    return _started.load(std::memory_order_acquire) && ETH.connected() && ETH.hasIP();
+  }
+  IPAddress localIP() const override { return ETH.localIP(); }
+  IPAddress gatewayIP() const override { return ETH.gatewayIP(); }
+  bool resolveHost(const char* hostname, IPAddress& address) const override {
+    return Network.hostByName(hostname, address) == 1;
+  }
+#else
   bool isConnected() const override {
     return _started.load(std::memory_order_acquire) && CH390.isConnected();
   }
   IPAddress localIP() const override { return CH390.localIP(); }
-  int rssi() const override { return INT_MIN; }
+  IPAddress gatewayIP() const override { return CH390.gatewayIP(); }
   bool resolveHost(const char* hostname, IPAddress& address) const override {
     // Arduino's hostByName is a thin wrapper over the process-wide lwIP resolver;
     // DNS follows the selected esp_netif even though this entry point is named WiFi.
     return WiFi.hostByName(hostname, address);
   }
+#endif
+  int rssi() const override { return INT_MIN; }
   void formatDiagnostics(char* reply, size_t reply_size) const override {
     snprintf(reply, reply_size, "> ethernet:%s ip=%s",
              statusName(), localIP().toString().c_str());
   }
   void formatDns(char* reply, size_t reply_size) const override {
-    formatDnsFor(reply, reply_size, CH390.gatewayIP());
+    formatDnsFor(reply, reply_size, gatewayIP());
   }
-  IPAddress gatewayIP() const { return CH390.gatewayIP(); }
+#if defined(NETWORK_PREFER_ETHERNET)
 
   EventState eventState() const {
     return static_cast<EventState>(
@@ -703,8 +859,11 @@ class EthernetNetworkLink final : public NetworkLinkBase {
     }
     return "unknown";
   }
+#endif
 };
+#endif
 
+#if defined(NETWORK_PREFER_ETHERNET)
 class AutomaticNetworkLink final : public NetworkLink {
   EthernetNetworkLink _ethernet;
   WiFiNetworkLink _wifi;
@@ -1085,6 +1244,10 @@ class AutomaticNetworkLink final : public NetworkLink {
     if (selected == NetworkMedium::None) return NetworkLink::localIPv6(out, out_size);
     return selectedInterface(selected).localIPv6(out, out_size);
   }
+  IPAddress gatewayIP() const override {
+    const NetworkMedium selected = _selected.load(std::memory_order_acquire);
+    return gatewayIP(selected);
+  }
   int rssi() const override {
     const NetworkMedium selected = _selected.load(std::memory_order_acquire);
     return selected == NetworkMedium::None ? INT_MIN
@@ -1141,6 +1304,10 @@ class AutomaticNetworkLink final : public NetworkLink {
              (wifi_started && _wifi.isConnected()) ? "up" : "down",
              Ipv6Preference::stateName());
   }
+  IPAddress gatewayIP(NetworkMedium selected) const {
+    return selected == NetworkMedium::None ? IPAddress()
+                                           : selectedInterface(selected).gatewayIP();
+  }
   void formatDns(char* reply, size_t reply_size) const override {
     const NetworkMedium selected = _selected.load(std::memory_order_acquire);
     char current[64];
@@ -1149,9 +1316,7 @@ class AutomaticNetworkLink final : public NetworkLink {
     formatCurrentDnsServers(current, sizeof(current));
     _ethernet.formatLeaseDns(eth_lease, sizeof(eth_lease));
     _wifi.formatLeaseDns(wifi_lease, sizeof(wifi_lease));
-    const IPAddress gateway = selected == NetworkMedium::Ethernet ? _ethernet.gatewayIP()
-                            : selected == NetworkMedium::WiFi     ? _wifi.gatewayIP()
-                                                                  : IPAddress();
+    const IPAddress gateway = gatewayIP(selected);
     snprintf(reply, reply_size,
              "> dns:%s selected:%s gw:%s\neth-lease:%s wifi-lease:%s",
              current, NetworkPolicy::mediumName(selected),
@@ -1190,7 +1355,9 @@ class AutomaticNetworkLink final : public NetworkLink {
 }  // namespace
 
 NetworkLink& activeNetworkLink() {
-#if defined(NETWORK_PREFER_ETHERNET)
+#if defined(NETWORK_ETHERNET_ONLY)
+  static EthernetNetworkLink network;
+#elif defined(NETWORK_PREFER_ETHERNET)
   static AutomaticNetworkLink network;
 #else
   static WiFiNetworkLink network;

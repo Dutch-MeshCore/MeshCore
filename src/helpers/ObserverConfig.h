@@ -63,10 +63,18 @@ public:
   virtual bool sendAlertText(const char* text) { (void)text; return false; }
 };
 
+// Which firmware hosts the observer. Selects role-specific defaults only; the
+// /mqtt.json format is the same for every role.
+enum class ObserverRole : uint8_t {
+  Infrastructure,  // repeater, room server
+  Companion,
+};
+
 class ObserverConfig {
   mesh::MainBoard* _board;
   ObserverCallbacks* _callbacks;
   uint8_t* _ota_channel;
+  const ObserverRole _role;
   MQTTPrefs _mqtt_prefs;
   // Points at a per-command snapshot only while an observer setter is running.
   // persistObserverPrefs() uses it to undo RAM mutations when flash commit fails.
@@ -80,13 +88,18 @@ class ObserverConfig {
   // a rollback. Latched for the boot: the artifact left behind also makes every
   // later transaction fail to begin, so the condition cannot clear itself.
   bool _observer_save_indeterminate = false;
+  // SHA-256 of /mqtt.json as last committed or cleanly loaded this boot, so a
+  // save that would write identical bytes can be skipped.
+  bool _committed_valid = false;
+  uint8_t _committed_digest[32] = {};
 
   bool persistObserverPrefs(char* reply);
 
 public:
   // ota_channel: the host's persisted OTA release channel selector.
-  ObserverConfig(mesh::MainBoard* board, ObserverCallbacks* callbacks, uint8_t* ota_channel)
-      : _board(board), _callbacks(callbacks), _ota_channel(ota_channel) { }
+  ObserverConfig(mesh::MainBoard* board, ObserverCallbacks* callbacks, uint8_t* ota_channel,
+                 ObserverRole role)
+      : _board(board), _callbacks(callbacks), _ota_channel(ota_channel), _role(role) { }
 
   void loadMQTTPrefs(FILESYSTEM* fs, MQTTPrefsAtomicStore::LegacyUpgradeGate* legacy_upgrade);
   bool saveMQTTPrefs(FILESYSTEM* fs);

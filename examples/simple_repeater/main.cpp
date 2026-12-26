@@ -2,6 +2,7 @@
 #include <Mesh.h>
 
 #include "MyMesh.h"
+#include <helpers/ui/OtaDisplayStatus.h>
 #include <helpers/CrashReport.h>
 
 #ifdef DISPLAY_CLASS
@@ -135,9 +136,6 @@ void setup() {
   the_mesh.sendSelfAdvertisement(16000, false);
 #endif
 
-#if defined(NRF52_PLATFORM)
-  board.startWatchdog(NRF52_WATCHDOG_SECS);
-#endif
   board.onBootComplete();
 }
 
@@ -170,7 +168,8 @@ void loop() {
   if (len > 0 && command[len - 1] == '\r') {  // received complete line
     Serial.print('\n');
     command[len - 1] = 0;  // replace newline with C string null terminator
-    char reply[160];
+    // 3-byte reflected CLI prefix + 160-byte reply text + NUL
+    char reply[164];
     reply[0] = 0;
 #ifdef ETHERNET_ENABLED
     if (!ethernet_handle_command(command, reply)) {
@@ -187,14 +186,12 @@ void loop() {
   }
 
   board.loop();   // let the board feed its watchdog, run periodic housekeeping
-#if defined(NRF52_PLATFORM)
-  board.feedWatchdog();
-#endif
 
 #ifdef ETHERNET_ENABLED
   ethernet_loop_maintain();
   if (ethernet_read_line(ethernet_command, sizeof(ethernet_command))) {
-    char reply[160];
+    // 3-byte reflected CLI prefix + 160-byte reply text + NUL
+    char reply[164];
     reply[0] = 0;
     if (!ethernet_handle_command(ethernet_command, reply)) {
       the_mesh.handleCommand(0, ethernet_command, reply);
@@ -228,6 +225,9 @@ void loop() {
 
 #ifdef HAS_EXTERNAL_WATCHDOG
   external_watchdog.loop();
+#endif
+#if OTA_DISPLAY_FEEDBACK
+  if (OtaDisplay::busy()) return;
 #endif
   if (the_mesh.getNodePrefs()->powersaving_enabled && !the_mesh.hasPendingWork()) {
 #if defined(NRF52_PLATFORM)

@@ -31,6 +31,7 @@
 #include "helpers/bridges/ObserverBridgeControl.h"
 #define WITH_BRIDGE
 #include "helpers/esp32/WebConfigServer.h"   // defines WITH_WEBCONFIG on ESP32
+#include "helpers/WebConfigAutostartPolicy.h"
 #endif
 
 #ifdef WITH_SNMP
@@ -45,6 +46,7 @@
 #include <helpers/AlertReporter.h>
 #include <helpers/ArduinoHelpers.h>
 #include <helpers/ClientACL.h>
+#include <helpers/CliAwaitPolicy.h>
 #include <helpers/ReplyEchoGuard.h>
 #include <helpers/CommonCLI.h>
 #include <helpers/IdentityStore.h>
@@ -122,8 +124,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
 #endif
 {
   FILESYSTEM* _fs;
-  uint32_t last_millis;
-  uint64_t uptime_millis;
+  MonotonicMillis uptime;
   unsigned long next_local_advert, next_flood_advert;
   bool _logging;
 #ifdef DISPLAY_ACTIVITY_DASHBOARD
@@ -132,6 +133,27 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
   NodePrefs _prefs;
   ClientACL  acl;
   ReplyEchoGuard _reply_echo;
+#if defined(WITH_MQTT_BRIDGE) && defined(ESP_PLATFORM)
+  // One remote CLI reply held until its background job (ping / ota check) ends.
+  struct PendingCliReply {
+    bool active = false;
+    const char* poll = nullptr;
+    mesh::Identity id;
+    uint8_t secret[PUB_KEY_SIZE];
+    uint8_t out_path[MAX_PATH_SIZE];
+    uint8_t out_path_len = 0;
+    uint8_t path_hash_size = 0;
+    uint32_t sender_timestamp = 0;
+    uint32_t started_ms = 0;
+    uint32_t last_poll_ms = 0;
+    char prefix[3];
+    uint8_t prefix_len = 0;
+  } _pending_cli;
+  void pollPendingCliReply();
+#endif
+  void sendCliReply(const mesh::Identity& id, const uint8_t* secret, const uint8_t* out_path,
+                    uint8_t out_path_len, uint32_t sender_timestamp, const char* text,
+                    uint8_t path_hash_size);
   CommonCLI _cli;
   uint8_t reply_data[MAX_PACKET_PAYLOAD];
   uint8_t reply_path[MAX_PATH_SIZE];
@@ -158,7 +180,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
   BatteryGate bat_gate;               // low-battery relay suspension (state + counters)
   unsigned long next_bat_gate_check;  // battery gate: next battery reading
 
-  uint32_t getUptimeSecs() const { return (uint32_t)(uptime_millis / 1000); }
+  uint32_t getUptimeSecs() const { return (uint32_t)(uptime.getMillis() / 1000); }
   // set/get bat.gate[.cut|.resume|.status]; false when `command` is not one of them
   bool handleBatGateCommand(const char* command, char* reply);
   void formatBatGateStatus(char* reply);
@@ -198,6 +220,12 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
 #endif
 #ifdef WITH_WEBCONFIG
   WebConfigServer* _webconfig = NULL;  // heap-allocated while running, freed on stop
+  bool _wc_operator_stopped = false;    // `stop webconfig` this boot pauses autostart
+  bool _wc_autostart_retry = false;
+  bool _wc_autostart_fail_logged = false;
+  uint32_t _wc_autostart_last_attempt = 0;
+  bool ensureWebConfig();
+  void maybeAutostartWebConfig();
 #endif
 
 #if defined(WITH_MQTT_NEIGHBORS)
@@ -352,9 +380,7 @@ protected:
   void sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, uint8_t path_hash_size);
 
   // Build the DHCP hostname from the current node name and hand it to the
-  // link. Only automatic links carry one: a plain Wi-Fi observer keeps the
-  // framework default, and changing that for the existing fleet is a separate
-  // decision.
+  // link (Wi-Fi and Ethernet), so the router's lease list shows the node name.
   void applyNetworkHostname(const char* when);
 #ifdef WITH_FLEET
   // fleet jobs (see Fleet.h)
@@ -552,7 +578,7 @@ public:
 
   bool runMqttNtpDiag(char* reply, size_t reply_size, bool verbose) override {
     if (!bridge || !bridge->isRunning()) return false;
-    return bridge->ntpDiag(reply, reply_size, verbose);
+    return bridge->ntpDiag(reply, reply_size, verbose, verbose);
   }
 #endif
 

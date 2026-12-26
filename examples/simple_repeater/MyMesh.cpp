@@ -363,12 +363,18 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
     stats.n_packets_recv = radio_driver.getPacketsRecv();
     stats.n_packets_sent = radio_driver.getPacketsSent();
     stats.total_air_time_secs = getTotalAirTime() / 1000;
-    stats.total_up_time_secs = uptime_millis / 1000;
+    stats.total_up_time_secs = uptime.getMillis() / 1000;
     stats.n_sent_flood = getNumSentFlood();
     stats.n_sent_direct = getNumSentDirect();
     stats.n_recv_flood = getNumRecvFlood();
     stats.n_recv_direct = getNumRecvDirect();
     stats.err_events = _err_flags;
+#ifdef NRF52_PLATFORM
+    // add error flag for watchdog reset on nrf52 boards
+    if(board.getResetReason() & POWER_RESETREAS_DOG_Msk){
+      stats.err_events |= ERR_EVENT_WATCHDOG_RESET;
+    }
+#endif
     stats.last_snr = (int16_t)(radio_driver.getLastSNR() * 4);
     stats.n_direct_dups = std::min<uint32_t>(((SimpleMeshTables *)getTables())->getNumDirectDups(), 0xFFFF);
     stats.n_flood_dups = std::min<uint32_t>(((SimpleMeshTables *)getTables())->getNumFloodDups(), 0xFFFF);
@@ -542,6 +548,7 @@ int MyMesh::handleRequest(ClientInfo *from, uint32_t sender_timestamp, uint8_t r
         && payload_len >= 8 + (size_t)min_deltas_len) {   // declared deltas must be present
       memcpy(&from->extra.sensor.push_tag, &payload[0], 4);
       if (timeout_secs > TELEM_SUBSCRIBE_MAX_SECS) timeout_secs = TELEM_SUBSCRIBE_MAX_SECS;  // impose max
+      memcpy(&from->extra.sensor.push_tag, &payload[0], 4);
       from->extra.sensor.scope_region_id = r->id;
       from->extra.sensor.expiry_timestamp = getRTCClock()->getCurrentTime() + timeout_secs;
       from->extra.sensor.min_deltas_len = min_deltas_len;
@@ -1145,7 +1152,7 @@ void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32
   // mesh clock sync: every verified advert (signature checked by Mesh) is a
   // time sample, except shared contacts, which may be stale re-sends
   if (_mesh_clock.isEnabled() && !isShare(packet)) {
-    if (_mesh_clock.addSample(id.pub_key, timestamp, (uint32_t)(uptime_millis / 1000))) {
+    if (_mesh_clock.addSample(id.pub_key, timestamp, (uint32_t)(uptime.getMillis() / 1000))) {
       checkMeshClock();
     }
   }
@@ -1258,31 +1265,92 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
       } else {
         handleCommand(sender_timestamp, command, reply);
       }
-      int text_len = strlen(reply);
-      if (text_len > 0) {
-        uint32_t timestamp = getRTCClock()->getCurrentTimeUnique();
-        if (timestamp == sender_timestamp) {
-          // WORKAROUND: the two timestamps need to be different, in the CLI view
-          timestamp++;
-        }
-        memcpy(temp, &timestamp, 4);        // mostly an extra blob to help make packet_hash unique
-        temp[4] = (TXT_TYPE_CLI_DATA << 2); // NOTE: legacy was: TXT_TYPE_PLAIN
-        _reply_echo.note(temp, 5 + text_len);
-
-        auto reply = createDatagram(PAYLOAD_TYPE_TXT_MSG, client->id, secret, temp, 5 + text_len);
-        if (reply) {
-          if (client->out_path_len == OUT_PATH_UNKNOWN) {
-            sendFloodReply(reply, CLI_REPLY_DELAY_MILLIS, packet->getPathHashSize());
-          } else {
-            sendDirect(reply, client->out_path, client->out_path_len, CLI_REPLY_DELAY_MILLIS);
-          }
-        }
+#if defined(WITH_MQTT_BRIDGE) && defined(ESP_PLATFORM)
+      // Send the job's result instead of "started", so one command gets one final reply.
+      const char* poll = (!is_retry && !_pending_cli.active)
+                             ? CliAwaitPolicy::pollCommand(command, reply) : nullptr;
+      if (poll) {
+        _pending_cli.active = true;
+        _pending_cli.poll = poll;
+        _pending_cli.id = client->id;
+        memcpy(_pending_cli.secret, secret, PUB_KEY_SIZE);
+        memcpy(_pending_cli.out_path, client->out_path, sizeof(_pending_cli.out_path));
+        _pending_cli.out_path_len = client->out_path_len;
+        _pending_cli.path_hash_size = packet->getPathHashSize();
+        _pending_cli.sender_timestamp = sender_timestamp;
+        _pending_cli.started_ms = millis();
+        _pending_cli.last_poll_ms = _pending_cli.started_ms;
+        _pending_cli.prefix_len = CliAwaitPolicy::prefixLen(command);
+        memcpy(_pending_cli.prefix, reply, _pending_cli.prefix_len);
+        *reply = 0;
+      }
+#endif
+      if (*reply) {
+        sendCliReply(client->id, secret, client->out_path, client->out_path_len, sender_timestamp,
+                     reply, packet->getPathHashSize());
       }
     } else {
       MESH_DEBUG_PRINTLN("onPeerDataRecv: possible replay attack detected");
     }
   }
 }
+
+void MyMesh::sendCliReply(const mesh::Identity& id, const uint8_t* secret, const uint8_t* out_path,
+                          uint8_t out_path_len, uint32_t sender_timestamp, const char* text,
+                          uint8_t path_hash_size) {
+  // 5-byte datagram header + 160-byte reply text + NUL
+  uint8_t temp[169];
+  int text_len = strnlen(text, sizeof(temp) - 6);
+  if (text_len == 0) return;
+  memcpy(&temp[5], text, text_len);
+  uint32_t timestamp = getRTCClock()->getCurrentTimeUnique();
+  if (timestamp == sender_timestamp) {
+    // WORKAROUND: the two timestamps need to be different, in the CLI view
+    timestamp++;
+  }
+  memcpy(temp, &timestamp, 4);        // mostly an extra blob to help make packet_hash unique
+  temp[4] = (TXT_TYPE_CLI_DATA << 2); // NOTE: legacy was: TXT_TYPE_PLAIN
+  _reply_echo.note(temp, 5 + text_len);
+
+  auto reply = createDatagram(PAYLOAD_TYPE_TXT_MSG, id, secret, temp, 5 + text_len);
+  if (reply) {
+    if (out_path_len == OUT_PATH_UNKNOWN) {
+      sendFloodReply(reply, CLI_REPLY_DELAY_MILLIS, path_hash_size);
+    } else {
+      sendDirect(reply, out_path, out_path_len, CLI_REPLY_DELAY_MILLIS);
+    }
+  }
+}
+
+#if defined(WITH_MQTT_BRIDGE) && defined(ESP_PLATFORM)
+void MyMesh::pollPendingCliReply() {
+  if (!_pending_cli.active) return;
+  const uint32_t now = millis();
+  if (!CliAwaitPolicy::pollDue(now, _pending_cli.last_poll_ms)) return;
+  _pending_cli.last_poll_ms = now;
+  char cmd[24];
+  strncpy(cmd, _pending_cli.poll, sizeof(cmd) - 1);
+  cmd[sizeof(cmd) - 1] = 0;
+  // The reflected prefix goes back in front of the result.
+  char text[3 + 160 + 1] = {0};  // prefix + 160-byte reply + NUL
+  memcpy(text, _pending_cli.prefix, _pending_cli.prefix_len);
+  char* body = text + _pending_cli.prefix_len;
+  handleCommand(_pending_cli.sender_timestamp, cmd, body);
+  const bool expired = CliAwaitPolicy::expired(now, _pending_cli.started_ms, _pending_cli.poll);
+  // An empty reply means interactive CLI state (region load) took the poll; try again.
+  if ((body[0] == 0 || CliAwaitPolicy::stillRunning(_pending_cli.poll, body)) && !expired) {
+    return;
+  }
+  if (body[0] == 0) strcpy(body, "ERR: result unavailable; read it again");
+  _pending_cli.active = false;
+  // Prefer the client's current path: it may have been learned while the job ran.
+  const ClientInfo* client = acl.getClient(_pending_cli.id.pub_key, PUB_KEY_SIZE);
+  const uint8_t* path = client ? client->out_path : _pending_cli.out_path;
+  const uint8_t path_len = client ? client->out_path_len : _pending_cli.out_path_len;
+  sendCliReply(_pending_cli.id, _pending_cli.secret, path, path_len, _pending_cli.sender_timestamp,
+               text, _pending_cli.path_hash_size);
+}
+#endif
 
 bool MyMesh::onPeerPathRecv(mesh::Packet *packet, int sender_idx, const uint8_t *secret, uint8_t *path,
                             uint8_t path_len, uint8_t extra_type, uint8_t *extra, uint8_t extra_len) {
@@ -1310,7 +1378,7 @@ bool MyMesh::onPeerPathRecv(mesh::Packet *packet, int sender_idx, const uint8_t 
 void MyMesh::onControlDataRecv(mesh::Packet* packet) {
   uint8_t type = packet->payload[0] & 0xF0;    // just test upper 4 bits
   if (type == CTL_TYPE_NODE_DISCOVER_REQ && packet->payload_len >= 6
-      && !isHiddenNode() && discover_limiter.allow(rtc_clock.getCurrentTime())) {
+      && !_prefs.disable_fwd && !isHiddenNode() && discover_limiter.allow(rtc_clock.getCurrentTime())) {
     int i = 1;
     uint8_t  filter = packet->payload[i++];
     uint32_t tag;
@@ -1397,8 +1465,6 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
       , bridge(nullptr)
 #endif
 {
-  last_millis = 0;
-  uptime_millis = 0;
   next_local_advert = next_flood_advert = 0;
   dirty_contacts_expiry = 0;
   last_read_time = (uint32_t)(0 - SENSOR_READ_INTERVAL_SECS * 1000UL);   // first read is due at once
@@ -1518,8 +1584,7 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
 }
 
 #if defined(WITH_MQTT_BRIDGE) && defined(ESP_PLATFORM)
-// Only an automatic link carries a hostname today (see the header note). The
-// value reaches DHCP when the link next starts or reconnects: IDF 4.4 states
+// The value reaches DHCP when the link next starts or reconnects: IDF 4.4 states
 // plainly that a hostname changed after the interface is up "would only be
 // reflected once the interface restarts/reconnects", and Arduino 2.x's
 // WiFi.setHostname() does not even touch a running netif — it writes a static
@@ -1529,7 +1594,6 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
 // reasonable price for a cosmetic rename.
 void MyMesh::applyNetworkHostname(const char* when) {
   NetworkLink& link = activeNetworkLink();
-  if (!link.isAutomatic()) return;
   char network_hostname[NetworkHostname::kBufferSize];
   NetworkHostname::build(network_hostname, sizeof(network_hostname),
                          _prefs.node_name, self_id.pub_key, PUB_KEY_SIZE);
@@ -1597,8 +1661,9 @@ void MyMesh::begin(FILESYSTEM *fs) {
   NetworkLink& boot_network = activeNetworkLink();
   // Retained before any Wi-Fi start, so the first association is capped too.
   boot_network.setWifiTxPower(_cli.getObserverPrefs()->wifi_tx_power);
+  // Before any link start: Wi-Fi applies it when the STA interface comes up.
+  applyNetworkHostname("");
   if (boot_network.isAutomatic()) {
-    applyNetworkHostname("");
     MQTTPrefs* obs = _cli.getObserverPrefs();
     Serial.printf("Network: probing Ethernet for up to %lums\n",
                   (unsigned long)NETWORK_ETHERNET_BOOT_WAIT_MS);
@@ -2017,16 +2082,23 @@ bool MyMesh::handleBatGateCommand(const char* command, char* reply) {
 }
 
 #ifdef WITH_WEBCONFIG
+bool MyMesh::ensureWebConfig() {
+  if (_webconfig) return true;
+  _webconfig = new (std::nothrow) WebConfigServer(&_prefs, _cli.getObserverPrefs(), this,
+                                   self_id.pub_key, getFirmwareVer(), getBuildDate(), getRole(),
+                                   _cli.getBoard()->getManufacturerName());
+  return _webconfig != NULL;
+}
+
 bool MyMesh::startWebConfig(bool force_ap, char* reply) {
   if (_webconfig && (_webconfig->isRunning() || _webconfig->isStopping())) {
     strcpy(reply, _webconfig->isStopping() ? "Err: webconfig still stopping, retry shortly"
                                            : "Err: webconfig already running");
     return true;
   }
-  if (!_webconfig) {
-    _webconfig = new WebConfigServer(&_prefs, _cli.getObserverPrefs(), this,
-                                     self_id.pub_key, getFirmwareVer(), getBuildDate(), getRole(),
-                                     _cli.getBoard()->getManufacturerName());
+  if (!ensureWebConfig()) {
+    strcpy(reply, "Err: out of memory");
+    return true;
   }
   if (force_ap) {
     // The setup AP owns WiFi outright; refuse while the bridge holds the STA.
@@ -2046,7 +2118,47 @@ bool MyMesh::startWebConfig(bool force_ap, char* reply) {
   return true;
 }
 
+// webconfig.autostart: LAN panel on every boot, unpinned so failover and
+// stall recovery stay free. A failed start retries; an operator stop holds.
+void MyMesh::maybeAutostartWebConfig() {
+  const MQTTPrefs* obs = _cli.getObserverPrefs();
+  if (obs == NULL || !obs->webconfig_autostart) return;
+  if (!WebConfigAutostartPolicy::boardSupported()) return;  // a prefs file from a PSRAM board
+  WebConfigAutostartPolicy::Input in = {};
+  in.enabled = true;
+  in.setup_complete = mqttNetworkSetupComplete(obs);
+  in.link_connected = activeNetworkLink().isConnected();
+  in.running = _webconfig && _webconfig->isRunning();
+  in.stopping = _webconfig && _webconfig->isStopping();
+  in.operator_stopped = _wc_operator_stopped;
+  in.retry_armed = _wc_autostart_retry;
+  in.last_attempt = _wc_autostart_last_attempt;
+  const uint32_t now = millis();
+  if (!WebConfigAutostartPolicy::shouldStart(in, now)) return;
+
+  _wc_autostart_last_attempt = now;
+  char reply[160];
+  if (!ensureWebConfig()) {
+    strcpy(reply, "Err: out of memory");
+  } else if (_webconfig->startLanMode(false, reply, false /*pin_network*/)) {
+    _wc_autostart_retry = false;
+    _wc_autostart_fail_logged = false;
+    Serial.printf("WC autostart: %s\n", reply);
+    return;
+  }
+  _wc_autostart_retry = true;
+  if (!_wc_autostart_fail_logged) {
+    Serial.printf("WC autostart: %s (retrying every 30 s)\n", reply);
+    _wc_autostart_fail_logged = true;
+  }
+}
+
 bool MyMesh::stopWebConfig(char* reply) {
+  _wc_operator_stopped = true;  // also pauses an autostart still waiting to start
+  if (WebConfigServer::isRebootPending()) {
+    strcpy(reply, "Err: webconfig is rebooting the node to apply settings");
+    return true;
+  }
   if (!_webconfig || !_webconfig->isRunning()) {
     strcpy(reply, "Err: webconfig not running");
     return true;
@@ -2070,10 +2182,12 @@ void MyMesh::buildStatsJson(char* buf, size_t buf_size) {
     const int signal = network.rssi();
     if (signal != INT_MIN) snprintf(wifi_rssi, sizeof(wifi_rssi), "%d", signal);
   }
+#ifndef NETWORK_ETHERNET_ONLY
   else if (_webconfig && _webconfig->mode() == WebConfigServer::MODE_SETUP) {
     strncpy(ip, WiFi.softAPIP().toString().c_str(), sizeof(ip) - 1);
     network_medium = "wifi-ap";
   }
+#endif
   int pos = snprintf(buf, buf_size,
       "{\"uptime_s\":%lu,\"batt_mv\":%u,"
       "\"heap_free\":%lu,\"heap_min\":%lu,\"heap_max_alloc\":%lu,"
@@ -2083,7 +2197,7 @@ void MyMesh::buildStatsJson(char* buf, size_t buf_size) {
       "\"sent_flood\":%lu,\"sent_direct\":%lu,\"recv_flood\":%lu,\"recv_direct\":%lu,"
       "\"tx_queue\":%d,\"wifi_rssi\":%s,\"network_medium\":\"%s\","
       "\"ip\":\"%s\",\"ip6\":\"%s\",\"mqtt_queue\":%d,\"slots\":[",
-      (unsigned long)(uptime_millis / 1000), (unsigned)board.getBattMilliVolts(),
+      (unsigned long)(uptime.getMillis() / 1000), (unsigned)board.getBattMilliVolts(),
       (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
       (unsigned long)ESP.getMaxAllocHeap(),
       (int)_radio->getNoiseFloor(), (int)radio_driver.getLastRSSI(),
@@ -2287,7 +2401,7 @@ void MyMesh::checkMeshClock() {
 #endif
   uint32_t new_time;
   uint32_t now = getRTCClock()->getCurrentTime();
-  if (_mesh_clock.poll(now, (uint32_t)(uptime_millis / 1000), &new_time)) {
+  if (_mesh_clock.poll(now, (uint32_t)(uptime.getMillis() / 1000), &new_time)) {
     getRTCClock()->setCurrentTime(new_time);
     MESH_DEBUG_PRINTLN("mesh clock: set to %lu (was %lu)", (unsigned long)new_time, (unsigned long)now);
   }
@@ -2587,7 +2701,7 @@ void MyMesh::publishFilterStatsIfDue(uint32_t now) {
   v.origin = origin;
   v.origin_id = self_pubkey_hex;
   v.timestamp = timestamp;
-  v.uptime_secs = (uint32_t)(uptime_millis / 1000);
+  v.uptime_secs = (uint32_t)(uptime.getMillis() / 1000);
 
   // Per-boot id so an analyzer can tell a counter reset (reboot / clear stats)
   // from a genuine drop in the rate. Seeded once from the boot-time wall clock.
@@ -2739,7 +2853,7 @@ void MyMesh::publishConfigIfDue(uint32_t now) {
   v.origin = origin;
   v.origin_id = self_pubkey_hex;
   v.timestamp = timestamp;
-  v.uptime_secs = (uint32_t)(uptime_millis / 1000);
+  v.uptime_secs = (uint32_t)(uptime.getMillis() / 1000);
   static uint16_t s_cfg_boot_id = 0;
   if (s_cfg_boot_id == 0) s_cfg_boot_id = (uint16_t)((getRTCClock()->getCurrentTime() & 0xFFFF) | 1);
   v.boot_id = s_cfg_boot_id;
@@ -2757,8 +2871,7 @@ void MyMesh::publishConfigIfDue(uint32_t now) {
 void MyMesh::loop() {
   // Update before dispatching requests, including across millis() wrap.
   uint32_t now = millis();
-  uptime_millis += uint32_t(now - last_millis);
-  last_millis = now;
+  uptime.update();
 
   // Check radio FIRST to ensure we don't miss incoming packets
   // MQTT processing runs in a separate FreeRTOS task on Core 0, so we don't call bridge.loop() here
@@ -2767,6 +2880,9 @@ void MyMesh::loop() {
 
 #ifdef WITH_MQTT_BRIDGE
   _bridge_ctl.poll(*this, bridge);
+#endif
+#if defined(WITH_MQTT_BRIDGE) && defined(ESP_PLATFORM)
+  pollPendingCliReply();
 #endif
 
 #ifdef WITH_BRIDGE
@@ -2819,6 +2935,7 @@ void MyMesh::loop() {
       _webconfig = NULL;
     }
   }
+  maybeAutostartWebConfig();
 #endif
   uint32_t curr = getRTCClock()->getCurrentTime();
   if ((uint32_t)(millis() - last_read_time) >= SENSOR_READ_INTERVAL_SECS * 1000UL) {   // millis(): immune to RTC corrections
@@ -3031,7 +3148,7 @@ void MyMesh::pushSNMPStats(uint32_t now) {
     (int16_t)(radio_driver.getLastSNR() * 4),
     getNumSentFlood(), getNumSentDirect(),
     getNumRecvFlood(), getNumRecvDirect(),
-    getTotalAirTime() / 1000, uptime_millis / 1000);
+    getTotalAirTime() / 1000, uptime.getMillis() / 1000);
 
   int neighbour_count = 0;
 #if MAX_NEIGHBOURS
