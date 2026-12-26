@@ -325,6 +325,18 @@ public:
 #ifndef DMC_NO_FILTER_KEY
   const KeyRuleState& getKeys(void) const { return _keys; }
 #endif
+#ifndef DMC_NO_FILTER_AIR
+  uint32_t getAirLimit(void) const { return airLimit(); }   // tenths of a percent, 0 = none
+  uint32_t getAirDrops(void) const { return _air_drops; }
+  // Neighbours at the limit now, by the gate's own test. Mesh loop only: it expires old airtime.
+  int airOverLimit(uint32_t now) {
+    uint32_t limit_ms = airLimit() * (AIR_HOUR_MS / 1000), used;
+    uint16_t id;
+    int over = 0;
+    while (limit_ms > 0 && _air.top(over, now, &id, &used) && used >= limit_ms) over++;
+    return over;
+  }
+#endif
   bool isEnabled(void) const { return _prefs.filter_enabled; }
   int getAdvertCacheCount(void) const { return _advert.getCount(); }
   int getAdvertCacheCapacity(void) const { return _advert.getCapacity(); }

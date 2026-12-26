@@ -110,7 +110,7 @@ public:
   // 31-char names, 8 sender/text/allow rules at full length, 8 path prefixes,
   // 16 key rules, plus the battery gate, mesh clock, radio2, fleet, loop,
   // whitelist and its daily limit, unscoped hops, multipart, advert time, path
-  // first and flow blocks) is ~10.1 KB; the bound, and a 1 KB margin for the next
+  // first, made-up hops, airtime gate and flow blocks) is ~10.2 KB; the bound, and a 1 KB margin for the next
   // rules, are asserted by test_mqtt_filter_stats_json.
   static const size_t FILTER_JSON_BUFFER_SIZE = 12288;
 

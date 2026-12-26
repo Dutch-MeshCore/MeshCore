@@ -26,8 +26,8 @@ namespace FilterExport {
     return sum;
   }
 
-  // `now_ms`: the flow table's clock (millis()).
-  inline void fillRules(MQTTFilterStatsView& v, const Filter& f, uint32_t now_ms) {
+  // `now_ms`: the clock of the flow table and the airtime meter (millis()).
+  inline void fillRules(MQTTFilterStatsView& v, Filter& f, uint32_t now_ms) {
     static_assert(MQTTFilterStatsView::TYPE_COUNT == PAYLOAD_TYPE_COUNT, "view and filter cover the same payload types");
     static_assert(MQTTFilterStatsView::FLOW_CLASSES == FLOW_CLASS_COUNT, "view and limiter have the same flow classes");
     static_assert(MQTTFilterStatsView::KEY_RULES == FILTER_KEY_COUNT, "view and filter hold the same number of key rules");
@@ -112,6 +112,19 @@ namespace FilterExport {
     v.path_later = c.path_later;
 #endif
 
+#ifndef DMC_NO_FILTER_FORGED
+    v.forged_listed = (uint8_t)FilterForged::count(p.forged);
+    v.forged_run = p.forged.run;
+    v.forged_total = c.forged;
+#endif
+
+#ifndef DMC_NO_FILTER_AIR
+    v.air_gate_enabled = p.air.gate != 0;
+    v.air_gate_limit = (uint16_t)f.getAirLimit();
+    v.air_gate_over = (uint8_t)f.airOverLimit(now_ms);
+    v.air_gate_total = f.getAirDrops();
+#endif
+
 #ifndef DMC_NO_FILTER_KEY
     // full-key rules, in slot order
     const KeyRuleState& ks = f.getKeys();
@@ -131,7 +144,7 @@ namespace FilterExport {
 
   // Same rules for the SNMP filter group (.7.14 and up). A rule compiled out of the
   // build (DMC_NO_FILTER_*) leaves its fields at zero.
-  inline void fillSnmp(SNMPFilterTotals& t, const Filter& f, uint32_t now_ms) {
+  inline void fillSnmp(SNMPFilterTotals& t, Filter& f, uint32_t now_ms) {
     const Counters& c = f.getCounters();
     const FilterChecks::CheckCounters& k = f.getCheckCounters();
     const FilterPrefs& p = f.getPrefs();
@@ -191,6 +204,19 @@ namespace FilterExport {
 #ifndef DMC_NO_FILTER_PATH_FIRST
     t.path_first = p.path_first;
     t.path_later = c.path_later;
+#endif
+
+#ifndef DMC_NO_FILTER_FORGED
+    t.forged_listed = (uint8_t)FilterForged::count(p.forged);
+    t.forged_run = p.forged.run;
+    t.forged = c.forged;
+#endif
+
+#ifndef DMC_NO_FILTER_AIR
+    t.air_gate_enabled = p.air.gate != 0;
+    t.air_gate_limit = (uint16_t)f.getAirLimit();
+    t.air_gate_over = (uint8_t)f.airOverLimit(now_ms);
+    t.air_gate = f.getAirDrops();
 #endif
 
 #ifndef DMC_NO_FILTER_KEY
