@@ -3,7 +3,7 @@
 #include <string.h>
 #include "../../examples/companion_radio/CompanionRequests.h"
 
-static const CompanionClientRef A{0, 1}, B{1, 2}, C{2, 3};
+static const CompanionClientRef A{0, 1}, B{1, 2}, C{2, 3}, A2{0, 9};   // A2: the next connection on the door of A
 static const uint32_t LIMIT = CompanionRequests<4>::COMPANION_NODE_MATCH_MAX_AGE;
 
 struct RequestsTest : ::testing::Test {
@@ -298,8 +298,8 @@ TEST(Dropped, OverflowCountsForEveryNode) {
   d.add(A, 1, 0, 0, 0); d.add(B, 2, 0, 10, 10); d.add(B, 3, 0, 20, 20);
   EXPECT_TRUE(d.other(B, 7, 0, false, 30));                 // A's, node unknown by now
   EXPECT_FALSE(d.other(A, 7, 0, false, 30));
-  EXPECT_TRUE(d.own(A, 7));
-  EXPECT_FALSE(d.own(B, 7));
+  EXPECT_TRUE(d.ownDoor(A, 7));
+  EXPECT_FALSE(d.ownDoor(B, 7));
   EXPECT_FALSE(d.other(B, 7, 0, false, 120001));            // two minutes after it was asked
 }
 
@@ -308,8 +308,98 @@ TEST(Dropped, OverflowOfTwoConnectionsBlocksBoth) {
   d.add(A, 1, 0, 0, 0); d.add(B, 2, 0, 10, 10); d.add(B, 3, 0, 20, 20);
   EXPECT_TRUE(d.other(A, 7, 0, true, 30));
   EXPECT_TRUE(d.other(B, 7, 0, true, 30));
-  EXPECT_TRUE(d.own(A, 7));
+  EXPECT_TRUE(d.otherDoor(A, 7, 0, true, 30));
+  EXPECT_TRUE(d.ownDoor(A, 7));
   EXPECT_FALSE(d.other(B, 7, 0, true, 120011));             // the later of the two counts
+}
+
+TEST(Dropped, EarlierConnectionIsTheSameDoor) {
+  CompanionDropped<1> d;
+  d.add(A, 1, 0, 0, 0);
+  EXPECT_TRUE(d.other(A2, 1, 0, false, 1));
+  EXPECT_FALSE(d.otherDoor(A2, 1, 0, false, 1));
+  EXPECT_TRUE(d.otherDoor(B, 1, 0, false, 1));
+  EXPECT_TRUE(d.ownDoor(A2, 1));
+  d.add(A2, 2, 0, 2, 2); d.add(A2, 3, 0, 3, 3);             // both connections in the one for every node
+  EXPECT_FALSE(d.otherDoor(A2, 7, 0, false, 4));
+  EXPECT_TRUE(d.other(A2, 7, 0, false, 4));
+  EXPECT_TRUE(d.otherDoor(B, 7, 0, false, 4));
+}
+
+// ---- a later connection on the same door ------------------------------------
+
+TEST_F(RequestsTest, StatusWithoutTagIsForTheLaterConnection) {
+  for (RequestKind k : {RequestKind::Login, RequestKind::Status, RequestKind::Telemetry, RequestKind::Binary}) {
+    CompanionRequests<4> r;
+    r.note(A, k, 9, 4, 0);
+    r.note(A2, RequestKind::Status, 9, 5, 1);
+    auto m = r.response(9, 77, true, 2);
+    EXPECT_EQ(RequestKind::Status, m.kind); ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(A2, m.who[0]));
+
+    CompanionRequests<4> s;                                 // the same from another door
+    s.note(B, k, 9, 4, 0);
+    s.note(A2, RequestKind::Status, 9, 5, 1);
+    m = s.response(9, 77, true, 2);
+    if (k == RequestKind::Telemetry || k == RequestKind::Binary) { EXPECT_EQ(0, m.count); }
+    if (k == RequestKind::Login) { EXPECT_EQ(RequestKind::Login, m.kind); }
+  }
+}
+TEST_F(RequestsTest, DroppedRequestOfAnEarlierConnection) {
+  q.note(A, RequestKind::Binary, 9, 1, 0);
+  for (uint32_t tag = 2; tag <= 8; tag++) q.note(A, RequestKind::Binary, 4, tag, tag);
+  q.note(A2, RequestKind::Status, 9, 50, 10);
+  EXPECT_EQ(0, q.response(9, 1, true, 19).count);           // surely the answer to the dropped one
+  EXPECT_EQ(1, q.response(9, 77, true, 20).count);
+}
+TEST_F(RequestsTest, BinaryAnswerStaysWithItsConnection) {
+  q.note(A, RequestKind::Binary, 9, 4, 0);
+  q.note(A2, RequestKind::Status, 9, 5, 1);
+  auto m = q.response(9, 4, true, 2);
+  EXPECT_EQ(RequestKind::Binary, m.kind); ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(A, m.who[0]));
+  EXPECT_EQ(0, q.response(9, 4, true, 3).count);            // nor does a second copy become a status
+  EXPECT_EQ(RequestKind::Status, q.response(9, 77, true, 4).kind);
+}
+
+// ---- status is the newest request ---------------------------------------------
+
+TEST_F(RequestsTest, StatusAfterALoginWithoutAnswer) {
+  q.note(A, RequestKind::Login, 9, 0, 0);
+  q.note(A, RequestKind::Status, 9, 5, 1);
+  auto m = q.response(9, 77, true, 2);
+  EXPECT_EQ(RequestKind::Status, m.kind); ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(A, m.who[0]));
+  EXPECT_EQ(1, q.response(9, 78, false, 3).count);          // the login still waits
+}
+TEST_F(RequestsTest, OldLoginOfAnotherDoorIsNoDoubt) {
+  q.note(B, RequestKind::Login, 9, 0, 0);
+  q.note(A, RequestKind::Login, 9, 0, LIMIT);
+  q.note(A, RequestKind::Status, 9, 5, LIMIT + 1);
+  auto m = q.response(9, 77, true, LIMIT + 2);
+  EXPECT_EQ(RequestKind::Status, m.kind); ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(A, m.who[0]));
+}
+// An app that asks again gets the first answer as a status, and the second one with its tag.
+TEST_F(RequestsTest, StatusAskedTwice) {
+  for (const CompanionClientRef& second : {A, A2}) {
+    CompanionRequests<4> r;
+    r.note(A, RequestKind::Status, 9, 4, 0);
+    r.note(second, RequestKind::Status, 9, 5, 1);
+    EXPECT_EQ(RequestKind::Status, r.response(9, 4, true, 2).kind);
+    auto m = r.response(9, 5, true, 3);
+    EXPECT_EQ(RequestKind::Binary, m.kind); ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(second, m.who[0]));
+  }
+}
+// The answer of an earlier login took the place of the status; its own answer still comes.
+TEST_F(RequestsTest, StatusStillGetsItsAnswerByTag) {
+  q.note(A, RequestKind::Status, 9, 5, 0);
+  EXPECT_EQ(RequestKind::Status, q.response(9, 77, true, 1).kind);
+  EXPECT_EQ(0, q.response(9, 78, true, 2).count);
+  auto m = q.response(9, 5, true, 3);
+  EXPECT_EQ(RequestKind::Binary, m.kind); ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(A, m.who[0]));
+}
+TEST_F(RequestsTest, AnsweredStatusIsNoDoubtForAnother) {
+  q.note(A, RequestKind::Status, 9, 5, 0);
+  q.response(9, 77, true, 1);
+  q.note(B, RequestKind::Login, 9, 0, 2); q.note(B, RequestKind::Binary, 4, 6, 2);
+  EXPECT_EQ(1, q.response(9, 78, true, 3).count);
 }
 
 // ---- pushed telemetry ------------------------------------------------------
@@ -457,9 +547,7 @@ TEST_F(PushTest, FullTable) {
 
 // ---- a push with the tag of a request: its answer may not go out as a push ----
 
-struct SameTagTest : PushTest {
-  const CompanionClientRef A2{0, 3};   // the next connection on the door of A
-};
+typedef PushTest SameTagTest;
 
 TEST_F(SameTagTest, PushTakesTheRequestThenTheRealAnswerComes) {
   q.note(A, RequestKind::Binary, 9, 500, 0);

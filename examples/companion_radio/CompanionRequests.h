@@ -10,7 +10,8 @@
 
 // Who waits for which answer from the mesh: login, status, telemetry, binary and path discovery.
 // A client (target of CompanionClientRef) has EACH requests at most, the oldest makes room.
-// An answer that could be for another connection goes to nobody.
+// An answer that could be for another client goes to nobody. Without a tag that is only another target:
+// of the connections that follow each other on one target, the latest that asked gets it.
 // `node` is the first 4 bytes of the public key of the remote node, `now` a millisecond clock.
 template <int CLIENTS, int EACH = 8>
 class CompanionRequests {
@@ -109,6 +110,13 @@ public:
       if (found) {
         if (!shared) {
           bool live = isNewest(*found) && found->kind != RequestKind::PathDiscovery;
+          if (!live && found->kind == RequestKind::Status) {   // the app asked the status again
+            const Entry* newest = newestStatus(found->who.target, node);
+            if (newest) {
+              live = true;
+              _newest[found->who.target] = 0;
+            }
+          }
           m.kind = live ? found->kind : RequestKind::Binary;
           m.who[m.count++] = found->who;
         }
@@ -133,9 +141,14 @@ public:
       }
     }
 
+    // Old repeaters do not return the tag of a status request. The newest request of a client goes first.
+    bool status = false;
+    for (int c = 0; c < CLIENTS; c++) {
+      if (newestStatus(c, node)) status = true;
+    }
+    if (status && has_payload) takeByNode(RequestKind::Status, node, tag, has_payload, now, m);
     // A login belongs to the radio, so every client that logs in to this node may know the result.
-    takeByNode(RequestKind::Login, node, tag, has_payload, now, m);
-    // Old repeaters do not return the tag of a status request.
+    if (m.count == 0) takeByNode(RequestKind::Login, node, tag, has_payload, now, m);
     if (m.count == 0 && has_payload) takeByNode(RequestKind::Status, node, tag, has_payload, now, m);
     return m;
   }
@@ -166,7 +179,7 @@ private:
     uint32_t node, tag, at;
     uint32_t seq;       // order of note()
     bool old;           // stays set when the clock comes round
-    bool tag_only;      // a status that lost its match by node
+    bool tag_only;      // a status without a match by node any more
   };
   Entry _entries[CLIENTS][EACH] = {};
   uint32_t _newest[CLIENTS] = {};
@@ -235,9 +248,19 @@ private:
     }
   }
 
-  // Could this answer be for a request of another connection? `whole`: its bytes go out as they are.
+  // The status request of client c for `node`, if that is its newest request.
+  const Entry* newestStatus(int c, uint32_t node) const {
+    for (int i = 0; i < EACH; i++) {
+      const Entry& e = _entries[c][i];
+      if (e.kind == RequestKind::Status && e.node == node && !e.tag_only && isNewest(e)) return &e;
+    }
+    return nullptr;
+  }
+
+  // Could this answer be for a request of another client? `whole`: its bytes go out as they are.
   bool inDoubt(const Entry& mine, uint32_t tag, bool whole, uint32_t now) {
-    if (_dropped.other(mine.who, mine.node, tag, !whole, now)) return true;
+    if (_dropped.otherDoor(mine.who, mine.node, tag, !whole, now)) return true;
+    if (_dropped.isOthersKey(mine.who, mine.node, tag)) return true;
     for (const Done& d : _done) {   // the same answer again
       if (d.who.conn != 0 && d.node == mine.node && d.tag == tag && !sameClient(d.who, mine.who)) return true;
     }
@@ -245,8 +268,8 @@ private:
     for (int c = 0; c < CLIENTS; c++) {
       for (int i = 0; i < EACH; i++) {
         const Entry& e = _entries[c][i];
-        if (e.kind == RequestKind::None || e.kind == mine.kind || e.node != mine.node) continue;
-        if (!sameClient(e.who, mine.who) && (!e.old || e.seq > mine.seq)) return true;
+        if (e.kind == RequestKind::None || e.kind == mine.kind || e.tag_only || e.node != mine.node) continue;
+        if (e.who.target != mine.who.target && (!e.old || e.seq > mine.seq)) return true;
       }
     }
     return false;
@@ -320,7 +343,11 @@ private:
       for (int i = 0; i < EACH; i++) {
         Entry& e = _entries[c][i];
         if (e.kind != kind || e.node != node || (kind == RequestKind::Status && e.tag_only)) continue;
-        if (kind == RequestKind::Status) done(e.who, node, e.tag, now);   // its own answer may still come
+        if (kind == RequestKind::Status) {   // its own answer may still come
+          if (isNewest(e)) _newest[c] = 0;
+          e.tag_only = true;
+          continue;
+        }
         e.kind = RequestKind::None;
       }
     }

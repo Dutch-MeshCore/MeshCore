@@ -17,11 +17,11 @@ inline Bytes num(uint32_t v) { return Bytes((const char*)&v, 4); }
 inline uint32_t numAt(const Bytes& f, size_t at) { uint32_t v = 0; if (f.size() >= at + 4) memcpy(&v, &f[at], 4); return v; }
 inline Bytes keyOf(char node) { return Bytes(32, node); }
 
-// A link with a send queue of 4 frames, that hands over one per checkRecvFrame().
+// A link with a send queue of 4 frames, that hands over one (or `burst`) per checkRecvFrame().
 struct Link : public BaseSerialInterface {
   bool on = false, up = false, stuck = false;
   int session = 0;                 // counts the connections
-  size_t room = 4;
+  size_t room = 4, burst = 1;
   std::vector<Bytes> in, queue, got;
   std::function<void()> on_read;
 
@@ -38,7 +38,10 @@ struct Link : public BaseSerialInterface {
     return len;
   }
   size_t checkRecvFrame(uint8_t dest[]) override {
-    if (up && !stuck && !queue.empty()) { got.push_back(queue.front()); queue.erase(queue.begin()); }
+    for (size_t n = 0; n < burst && up && !stuck && !queue.empty(); n++) {
+      got.push_back(queue.front());
+      queue.erase(queue.begin());
+    }
     if (in.empty()) return 0;
     Bytes f = in.front();
     in.erase(in.begin());

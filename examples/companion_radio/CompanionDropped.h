@@ -4,7 +4,8 @@
 #include <helpers/CompanionClientRef.h>
 
 // Questions that lost their place in a table while their answer may still come. An answer that could
-// be for one of them is not given to another connection. `key` is what the answer repeats, 0 = nothing.
+// be for one of them is not given to another client. A door is the target of a client: the connections
+// that follow each other there. `key` is what the answer repeats, 0 = nothing.
 template <int N = 16>
 class CompanionDropped {
 public:
@@ -14,7 +15,9 @@ public:
   void add(const CompanionClientRef& who, uint32_t node, uint32_t key, uint32_t at, uint32_t now) {
     expire(now);
     if (_count == N) {   // no room: the oldest counts for every node from now on
-      if (_rest_used && !sameClient(_rest.who, _entries[0].who)) _rest.who = { -1, 0 };
+      if (_rest_used && !sameClient(_rest.who, _entries[0].who)) {
+        _rest.who = { _rest.who.target == _entries[0].who.target ? _rest.who.target : -1, 0 };
+      }
       if (!_rest_used) _rest = _entries[0];
       if ((uint32_t)(now - _entries[0].at) < (uint32_t)(now - _rest.at)) _rest.at = _entries[0].at;
       _rest_used = true;
@@ -35,15 +38,34 @@ public:
     return false;
   }
 
-  // Can an answer from `node` be for a dropped question of `who` itself?
-  bool own(const CompanionClientRef& who, uint32_t node) const {
-    if (_rest_used && (_rest.who.conn == 0 || sameClient(_rest.who, who))) return true;
+  // The same for a dropped question of another door.
+  bool otherDoor(const CompanionClientRef& who, uint32_t node, uint32_t key, bool by_key, uint32_t now) {
+    expire(now);
+    if (_rest_used && _rest.who.target != who.target) return true;
     for (int i = 0; i < _count; i++) {
-      if (_entries[i].node == node && sameClient(_entries[i].who, who)) return true;
+      const Entry& e = _entries[i];
+      if (e.node == node && e.who.target != who.target && (!by_key || e.key == key)) return true;
     }
     return false;
   }
-  // The same, only if that question had this key.
+
+  // Is this the key of a dropped question of another connection? For keys that are never used twice.
+  bool isOthersKey(const CompanionClientRef& who, uint32_t node, uint32_t key) const {
+    for (int i = 0; i < _count; i++) {
+      if (_entries[i].node == node && _entries[i].key == key && !sameClient(_entries[i].who, who)) return true;
+    }
+    return false;
+  }
+
+  // Can an answer from `node` be for a dropped question of this door?
+  bool ownDoor(const CompanionClientRef& who, uint32_t node) const {
+    if (_rest_used && (_rest.who.target == -1 || _rest.who.target == who.target)) return true;
+    for (int i = 0; i < _count; i++) {
+      if (_entries[i].node == node && _entries[i].who.target == who.target) return true;
+    }
+    return false;
+  }
+  // Can an answer from `node` with this key be for a dropped question of `who` itself?
   bool own(const CompanionClientRef& who, uint32_t node, uint32_t key) const {
     if (_rest_used && (_rest.who.conn == 0 || sameClient(_rest.who, who))) return true;
     for (int i = 0; i < _count; i++) {

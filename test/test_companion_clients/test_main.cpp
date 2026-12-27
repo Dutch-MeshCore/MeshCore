@@ -174,20 +174,27 @@ TEST_F(ClientsTest, PrefixTellsTwoAskersApart) {
   EXPECT_EQ(Texts{ "01|" }, read(phone)); EXPECT_EQ(Texts{ "02|t" }, read(tcp));
 }
 
-// The answer may belong to the question of the earlier connection, which can have been another app.
-TEST_F(ClientsTest, ConsoleAnswerAfterAReconnectIsInDoubt) {
-  ask(phone, text('r', 1, "01|ver"));                    // its answer is lost
+// The answer may be for the earlier connection. The later one gets it if it asked that node too.
+TEST_F(ClientsTest, ConsoleAnswerAfterAReconnect) {
+  ask(phone, text('r', 1, "ver"));                       // its answer is lost
   reconnect(phone);
   ask(phone, text('r', 1, "ver"));
   c.message('r', 1, "v1");
-  EXPECT_EQ(Texts{}, read(phone));
-  ask(phone, text('r', 1, "02|ver"));
-  c.message('r', 1, "02|v1");
-  EXPECT_EQ(Texts{ "02|v1" }, read(phone));              // another prefix leaves no doubt
-  c.now += 121000;
-  ask(phone, text('r', 1, "ver"));
-  c.message('r', 1, "v1");
   EXPECT_EQ(Texts{ "v1" }, read(phone));
+
+  ask(phone, text('s', 1, "01|get guest.password"));
+  reconnect(phone);
+  ask(phone, text('s', 1, "02|ver")); ask(phone, text('r', 1, "ver"));
+  c.message('s', 1, "01|secret");                        // asked nothing that fits
+  EXPECT_EQ(Texts{}, read(phone));
+}
+
+TEST_F(ClientsTest, ConsoleAnswerForTwoDoorsIsInDoubt) {
+  ask(phone, text('r', 1, "ver"));
+  reconnect(phone);
+  ask(phone, text('r', 1, "ver")); ask(tcp, text('r', 1, "ver"));
+  c.message('r', 1, "v1");
+  EXPECT_EQ(Texts{}, read(phone)); EXPECT_EQ(Texts{}, read(tcp));
 }
 
 TEST_F(ClientsTest, ChatIsNoConsoleQuestion) {
@@ -231,15 +238,25 @@ TEST_F(ClientsTest, LateAnswerGoesToTheDoorButABinaryOneToTheConnection) {
   EXPECT_EQ(Texts{}, take(phone)); EXPECT_EQ(Texts{}, take(tcp));
 }
 
-TEST_F(ClientsTest, StatusWithoutTagAfterAReconnectIsInDoubt) {
+// As old repeaters answer.
+TEST_F(ClientsTest, StatusWithoutTagAfterAReconnect) {
+  const Texts status { Bytes("\x87\0", 2) + "rrrrrrstatus" };
   ask(phone, telemetry('r'));                            // its answer is lost
   reconnect(phone);
   ask(phone, withKey(27, 'r')); phone.got.clear();
-  c.response('r', 0xD0000001u, "status");                // as old repeaters answer
-  EXPECT_EQ(Texts{}, take(phone));
-  uint32_t s = tagOf(phone, withKey(27, 'r')); phone.got.clear();
-  c.response('r', s, "status");
-  EXPECT_EQ(Texts{ Bytes("\x87\0", 2) + "rrrrrrstatus" }, take(phone));
+  c.response('r', 0xD0000001u, "status");
+  EXPECT_EQ(status, take(phone));
+  ask(phone, withKey(26, 'r'));                          // without a reconnect: a login that got no answer
+  ask(phone, withKey(27, 'r')); phone.got.clear();
+  c.response('r', 0xD0000002u, "status");
+  EXPECT_EQ(status, take(phone));
+}
+
+TEST_F(ClientsTest, StatusWithoutTagForTwoDoorsIsInDoubt) {
+  ask(tcp, binary('r')); ask(phone, withKey(27, 'r'));
+  phone.got.clear(); tcp.got.clear();
+  c.response('r', 0xD0000001u, "status");
+  EXPECT_EQ(Texts{}, take(phone)); EXPECT_EQ(Texts{}, take(tcp));
 }
 
 TEST_F(ClientsTest, PushedTelemetryFollowsTheDoor) {
@@ -373,7 +390,7 @@ TEST(ClientsThreeTest, ReadMessagesOfAChangedSlotGo) {
 struct App {
   int door;
   Link link;
-  bool waiting = false, listing = false;
+  bool waiting = false, listing = false, empty = false;
   Bytes last;                       // the command that waits for its reply
   char scope = 0;
   int count = 0, seen_at = 0;
@@ -381,11 +398,23 @@ struct App {
   std::set<Bytes> texts;            // shared messages that arrived, on any connection of this door
   std::map<int, char> slots;        // channel keys as this app last read them
   std::set<char> before, arrived;   // contact list
+  std::set<uint32_t> tags;          // of its requests, on this connection
+  std::vector<Bytes> useful;        // all it got, but no binary answer with a tag it does not know
   Bytes signing;
   Bytes me() const { return std::to_string(door) + "." + std::to_string(link.session); }
 };
 
-struct Event { uint32_t at; int kind; char node; uint32_t tag; Bytes data; };
+struct Event { uint32_t at; int kind; char node; uint32_t tag; Bytes data; char cmd; };
+
+// A question to a node's console, and who asked it.
+struct Question {
+  int door, session; char node; Bytes prefix; uint32_t at;
+  bool fits(char n, const Bytes& answer) const {
+    const Bytes p = answer[2] == '|' ? answer.substr(0, 2) : Bytes();
+    return node == n && (p.empty() || p == prefix);
+  }
+};
+
 
 struct World {
   std::mt19937 rnd;
@@ -394,17 +423,23 @@ struct World {
   std::vector<Event> due;
   std::vector<Bytes> sent;          // shared messages
   bool one_app, checking = true;
-  int answers = 0, asked = 0;
-  std::set<char> logins;            // nodes that did not answer a login yet
+  int answers = 0, asked = 0, kept = 0;
+  std::vector<Question> questions;
+  std::map<Bytes, Bytes> readers;   // console answer -> the connection that may read it, "" = none
+  int console = 0;
   Bytes reader;                     // the connection whose command runs now
 
   World(unsigned seed, int doors, bool layer) : rnd(seed), one_app(doors == 1) {
     std::vector<Link*> links;
     for (int i = 0; i < doors; i++) { apps.emplace_back(); apps.back().door = i; links.push_back(&apps.back().link); }
-    for (App& a : apps) { a.link.room = 64; a.link.on_read = [this, &a] { reader = a.me(); }; }
+    for (App& a : apps) {
+      if (one_app) a.link.burst = 64;   // a frame more or less does not shift the time of the next ones
+       a.link.room = 64;
+      a.link.on_read = [this, &a] { reader = a.me(); };
+    }
     c.reset(new Companion(layer, links));
     c->step = 40;
-    c->on_sent = [this](const Bytes& cmd, uint32_t tag) { answer(cmd, tag, "for " + reader); };
+    c->on_sent = [this](const Bytes& cmd, uint32_t tag) { answer(cmd, tag, "for " + reader + "."); };
     c->repeaters['r'] = c->repeaters['s'] = true;
     for (char k : { 'a', 'r', 's', 'd', 'e', 'f' }) c->contacts.push_back(k);
     for (App& a : apps) start(a);
@@ -414,7 +449,7 @@ struct World {
   void start(App& a) {
     a.link.connect();
     a.waiting = a.listing = false;
-    a.signing.clear(); a.slots.clear();
+    a.signing.clear(); a.slots.clear(); a.tags.clear();
     c->loop();
     send(a, version(a.door == 1 ? 2 : 14)); settle(a);
     send(a, scopeTo(a.scope = 'A' + a.door * 8 + roll(8))); settle(a);
@@ -428,8 +463,8 @@ struct World {
       if (due[i].at > c->now) { i++; continue; }
       Event e = due[i];
       due.erase(due.begin() + i);
-      if (e.kind == 0) c->message(e.node, 1, e.data);
-      else if (e.kind == 1) { if (e.data == "login") logins.erase(e.node); c->response(e.node, e.tag, e.data); }
+      if (e.kind == 0) consoleAnswer(e);
+      else if (e.kind == 1) c->response(e.node, e.tag, e.data);
       else if (e.kind == 2) c->path(e.node, e.tag, e.data);
       else c->ack(e.tag);
     }
@@ -437,10 +472,34 @@ struct World {
     for (App& a : apps) for (; a.looked < a.link.got.size(); a.looked++) check(a, a.link.got[a.looked]);
   }
 
-  void later(int kind, char node, uint32_t tag, const Bytes& data) {
+  // Who may read it: the connection that asked, or the present one of that door if it has asked too.
+  void consoleAnswer(const Event& e) {
+    const int door = e.data[e.data.find("for ") + 4] - '0';
+    const App& a = apps[door];
+    const Bytes text = e.data + std::to_string(console++);   // each one is different
+    bool other_door = false, own = false;
+    int open = 0;                      // from 17 on some lose their place, and then there is more doubt
+    for (const Question& q : questions) {
+      if (c->now - q.at > 120000) continue;
+      open++;
+      if (!q.fits(e.node, e.data)) continue;
+      if (q.door != door) other_door = true;
+      else if (q.session == a.link.session) own = true;
+    }
+    const bool present = e.data.find("for " + a.me() + ".") != Bytes::npos;
+    readers[text] = a.link.up && (present || own) ? a.me() : Bytes();
+    const int before = c->queue_len;
+    c->message(e.node, 1, text);
+    if (c->layer && a.link.up && present && !other_door && (one_app || open <= 16)) {
+      EXPECT_EQ(before + 1, c->queue_len) << text << " did not reach " << a.me();
+      kept++;
+    }
+  }
+
+  void later(int kind, char node, uint32_t tag, const Bytes& data, char cmd = 0) {
     if (roll(6) == 0) return;                                 // lost on the air
-    due.push_back({ c->now + 50 + roll(2000), kind, node, tag, data });
-    if (!one_app && kind == 1 && roll(8) == 0) due.push_back({ c->now + 50 + roll(4000), kind, node, tag, data });   // comes twice
+    due.push_back({ c->now + 50 + roll(2000), kind, node, tag, data, cmd });
+    if (!one_app && kind == 1 && roll(8) == 0) due.push_back({ c->now + 50 + roll(4000), kind, node, tag, data, cmd });   // comes twice
   }
 
   // the node will answer, and says in the answer who asked
@@ -451,37 +510,38 @@ struct World {
         if (tag) later(3, 0, tag, "");
         if (cmd[1] == 0 && !c->repeaters[cmd[7]]) break;
         Bytes t = cmd.substr(13);
+        questions.push_back({ reader[0] - '0', std::stoi(reader.substr(2)), (char)cmd[7], t[2] == '|' ? t.substr(0, 2) : Bytes(), c->now });
         later(0, cmd[7], 0, (t[2] == '|' ? t.substr(0, 3) : Bytes()) + me);
         break;
       }
-      case 26: later(1, cmd[1], 0xC0000000u + c->now, "login"); logins.insert(cmd[1]); break;   // same for every client
+      case 26: later(1, cmd[1], 0xC0000000u + c->now, "login"); break;   // same for every client
       case 27:
-        if (roll(4) || (one_app && logins.count(cmd[1]))) later(1, cmd[1], tag, me);
+        if (roll(4)) later(1, cmd[1], tag, me, 27);
         else later(1, cmd[1], 0xD0000000u + c->now, "status");                    // old repeaters: no tag
         break;
-      case 39: later(1, cmd[4], tag, me); break;
-      case 50: later(1, cmd[1], tag, me); break;
-      case 52: later(2, cmd[2], tag, me); break;
+      case 39: later(1, cmd[4], tag, me, 39); break;
+      case 50: later(1, cmd[1], tag, me, 50); break;
+      case 52: later(2, cmd[2], tag, me, 52); break;
     }
   }
 
-  bool dueFrom(char node) const {
-    for (const Event& e : due) if (e.node == node && e.kind != 0) return true;
+  // Is an answer with a tag under way from this node, other than to `but`?
+  bool dueFrom(char node, char but = 0) const {
+    for (const Event& e : due) if (e.node == node && e.cmd != 0 && e.cmd != but) return true;
     return false;
   }
 
   void act(App& a) {
     if (a.waiting || !a.link.up) return;
     const char node = "ars"[roll(3)];
-    // Where the companion without the layer errs: a login or status takes any answer of that node.
-    const bool alone = !one_app || !dueFrom(node);
     const Bytes prefix = roll(2) ? Bytes(1, '0' + roll(3)) + Bytes(1, '0' + a.count++ % 10) + "|" : Bytes();
     switch (roll(18)) {
       case 0: case 1: case 2: send(a, NEXT); break;
       case 3: send(a, text(node, 1, prefix + "get x")); break;
       case 4: send(a, text(node, 0, prefix + "hello")); break;
-      case 5: if (alone) send(a, withKey(26, node)); break;
-      case 6: if (alone) send(a, withKey(27, node)); break;
+      // Without the layer a login or status takes any answer of that node. There it is no measure.
+      case 5: if (!one_app || !dueFrom(node)) send(a, withKey(26, node)); break;
+      case 6: if (!one_app || !dueFrom(node, 27)) send(a, withKey(27, node)); break;
       case 7: send(a, telemetry(node)); break;
       case 8: send(a, binary(node)); break;
       case 9: send(a, discover(node)); break;
@@ -506,8 +566,9 @@ struct World {
 
   void check(App& a, const Bytes& f) {
     const uint8_t code = f[0];
-    const Bytes me = "for " + a.me();
-    const bool mine = f.size() >= me.size() && f.compare(f.size() - me.size(), me.size(), me) == 0;
+    if (code == 6) a.tags.insert(numAt(f, 2));
+    if (code != 0x8C || a.tags.count(numAt(f, 2))) a.useful.push_back(f);
+    const bool mine = f.find("for " + a.me() + ".") != Bytes::npos;
     const bool my_door = f.find("for " + std::to_string(a.door) + ".") != Bytes::npos;
     if (code == 3) { a.arrived.insert(f[1]); EXPECT_TRUE(a.listing); return; }
     if (code == 4) {
@@ -519,9 +580,10 @@ struct World {
       ASSERT_TRUE(a.waiting) << "reply " << (int)code << " that " << a.me() << " did not ask for";
       a.waiting = false;
       const uint8_t cmd = a.last[0];
+      a.empty = f == NO_MORE;
       if (cmd == 10 && code != 10) {
         const Bytes t = f.substr(code == 16 ? 16 : code == 7 ? 13 : code == 17 ? 11 : 8);
-        if (t.find("for ") != Bytes::npos) { EXPECT_TRUE(mine) << t << " read by " << a.me(); answers++; }
+        if (t.find("for ") != Bytes::npos) { EXPECT_TRUE(!c->layer || readers[t] == a.me()) << t << " read by " << a.me(); answers++; }
         else a.texts.insert(t);
         EXPECT_EQ(a.door == 1, code < 16);
       }
@@ -536,7 +598,7 @@ struct World {
     }
     const Bytes data = f.substr(f.size() < 6 ? 0 : code == 0x8C ? 6 : 8);
     const bool for_all = data == "login" || data == "status";
-    if (code == 0x8C) { EXPECT_TRUE(mine || for_all) << data << " at " << a.me(); answers++; }
+    if (code == 0x8C && c->layer) { EXPECT_TRUE(mine || for_all) << data << " at " << a.me(); answers++; }
     if (code == 0x87 || code == 0x8B || code == 0x8D) { EXPECT_TRUE(my_door || for_all) << data << " at " << a.me(); answers++; }
     if (code == 0x85 || code == 0x86) answers++;
   }
@@ -550,7 +612,7 @@ struct World {
   void drain(App& a) {
     for (int i = 0; i < 400; i++) {
       send(a, NEXT); settle(a);
-      if (a.link.got.back() == NO_MORE) break;
+      if (a.empty) break;
     }
   }
 };
@@ -560,7 +622,7 @@ static void expectAllRead(World& w) {
 }
 
 TEST(Simulation, TwoAppsGetTheirOwnAnswersAndEveryMessage) {
-  int answers = 0, asked = 0;
+  int answers = 0, asked = 0, kept = 0;
   for (unsigned seed = 1; seed <= 300 && !::testing::Test::HasFailure(); seed++) {
     SCOPED_TRACE("seed " + std::to_string(seed));
     World w(seed, 2, true);
@@ -577,19 +639,17 @@ TEST(Simulation, TwoAppsGetTheirOwnAnswersAndEveryMessage) {
     for (App& a : w.apps) w.drain(a);
     expectAllRead(w);
     EXPECT_EQ(0, w.c->queue_len);
-    answers += w.answers; asked += w.asked;
+    answers += w.answers; asked += w.asked; kept += w.kept;
   }
   EXPECT_GT(answers, 20000);   // the rules were really tried
   RecordProperty("answers", answers); RecordProperty("asked", asked);
-  printf("%d answers to %d requests\n", answers, asked);
+  EXPECT_GT(kept, 500);
+  printf("%d answers to %d requests, %d console answers that had to arrive\n", answers, asked, kept);
 }
 
-// Away for two minutes. Sooner, the layer does differ for one app: see
-// ConsoleAnswerAfterAReconnectIsInDoubt and StatusWithoutTagAfterAReconnectIsInDoubt.
 static void leave(World& w, App& a) {
   a.link.disconnect();
   for (int n = 0; n < 5; n++) { w.mesh(); w.step(); }
-  w.c->now += 121000;
   w.start(a);
 }
 
@@ -614,7 +674,7 @@ TEST(Simulation, OneAppSeesTheSameAsWithoutTheLayer) {
       w->drain(a);
       expectAllRead(*w);
     }
-    const auto &x = with.apps[0].link.got, &y = without.apps[0].link.got;
+    const auto &x = with.apps[0].useful, &y = without.apps[0].useful;
     for (size_t i = 0; i < x.size() && i < y.size(); i++) {
       ASSERT_EQ(y[i], x[i]) << "frame " << i << " after " << ::testing::PrintToString(x[i ? i - 1 : 0]);
     }
@@ -623,6 +683,44 @@ TEST(Simulation, OneAppSeesTheSameAsWithoutTheLayer) {
     frames += x.size();
   }
   printf("%u frames compared\n", (unsigned)frames);
+}
+
+static std::vector<Bytes> noMessages(const App& a) {
+  std::vector<Bytes> r;
+  for (const Bytes& f : a.useful) if (f[0] != 10 && f[0] != 16 && f[0] != 17 && (uint8_t)f[0] != 0x83) r.push_back(f);
+  return r;
+}
+
+// Leaves at any moment, but not during a contact list: without the layer the rest of that list goes to
+// the next connection, which has to wait for its end. Not compared: which message comes when. The layer gives a message again if it
+// got lost, and no console answer that only an earlier connection asked for. World::consoleAnswer()
+// checks that the present connection gets its own.
+TEST(Simulation, OneAppThatReconnectsWhileAnswersAreUnderWay) {
+  size_t frames = 0;
+  int kept = 0;
+  for (unsigned seed = 1; seed <= 300 && !::testing::Test::HasFailure(); seed++) {
+    SCOPED_TRACE("seed " + std::to_string(seed));
+    World with(seed, 1, true), without(seed, 1, false);
+    for (World* w : { &with, &without }) {
+      App& a = w->apps[0];
+      for (int i = 0; i < 3000; i++) {
+        if (w->roll(4) == 0) w->act(a);
+        if (w->roll(150) == 0 && !a.listing && !(a.waiting && a.last[0] == 4)) leave(*w, a);
+        w->mesh();
+        w->step();
+      }
+      w->settle(a);
+    }
+    const auto x = noMessages(with.apps[0]), y = noMessages(without.apps[0]);
+    for (size_t i = 0; i < x.size() && i < y.size(); i++) {
+      ASSERT_EQ(y[i], x[i]) << "frame " << i << " after " << ::testing::PrintToString(x[i ? i - 1 : 0]);
+    }
+    ASSERT_EQ(y.size(), x.size());
+    with.drain(with.apps[0]);
+    expectAllRead(with);
+    frames += x.size(); kept += with.kept;
+  }
+  printf("%u frames compared, %d console answers\n", (unsigned)frames, kept);
 }
 
 int main(int argc, char** argv) {

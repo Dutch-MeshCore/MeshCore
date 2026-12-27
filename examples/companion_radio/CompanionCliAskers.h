@@ -6,7 +6,8 @@
 #include "CompanionDropped.h"
 
 // Who asked a repeater's console, so that the answer goes to that connection only. An answer can
-// hold a password: if it could belong to more than one, it has no owner. A command may start with
+// hold a password: if it could belong to more than one door (target), it has no owner. Of the
+// connections on one door the latest with a question that fits gets it. A command may start with
 // two characters and '|', which the repeater repeats in its answer.
 // `node` is the first 6 bytes of the public key, `now` a millisecond clock.
 template <int N = 16>
@@ -33,24 +34,24 @@ public:
     expire(now);
     const CompanionClientRef nobody = { 0, 0 };
     bool prefixed = hasPrefix(text);
-    int found = -1;
+    int oldest = -1, latest = -1;   // of the questions that fit
     for (int i = 0; i < _count; i++) {
       const Entry& e = _entries[i];
       if (memcmp(e.node, node, sizeof(e.node)) != 0) continue;
       if (prefixed && !(e.has_prefix && e.prefix[0] == text[0] && e.prefix[1] == text[1])) continue;
-      if (found < 0) {
-        found = i;
-      } else if (!sameClient(_entries[found].who, e.who)) {
-        return nobody;
-      } else if (!prefixed && _entries[found].has_prefix && !e.has_prefix) {
-        found = i;   // an answer without a prefix is for a question without one
+      if (latest >= 0 && _entries[latest].who.target != e.who.target) return nobody;
+      if (latest >= 0 && !prefixed && e.has_prefix != _entries[latest].has_prefix) {
+        if (e.has_prefix) continue;
+        oldest = -1;   // an answer without a prefix is for a question without one
       }
+      if (oldest < 0) oldest = i;
+      latest = i;
     }
-    if (found < 0) return nobody;
-    CompanionClientRef who = _entries[found].who;
-    if (_dropped.other(who, nodeOf(node), keyOf(prefixed, text), prefixed, now)) return nobody;
-    if (_dropped.own(who, nodeOf(node))) drop(found, now);   // the answer may have been for that one
-    else removeAt(found);
+    if (latest < 0) return nobody;
+    CompanionClientRef who = _entries[latest].who;
+    if (_dropped.otherDoor(who, nodeOf(node), keyOf(prefixed, text), prefixed, now)) return nobody;
+    // answers come in the order of the questions, so the later ones stay open
+    if (!_dropped.ownDoor(who, nodeOf(node))) removeAt(oldest);
     return who;
   }
 
@@ -87,13 +88,13 @@ private:
     }
   }
 
-  // The oldest question of the connection with the most, counting the one that `asker` adds.
+  // The oldest question of the door with the most, counting the one that `asker` adds.
   int victim(const CompanionClientRef& asker) const {
     int best = 0, most = 0;
     for (int i = 0; i < _count; i++) {
-      int n = sameClient(_entries[i].who, asker) ? 1 : 0;
+      int n = _entries[i].who.target == asker.target ? 1 : 0;
       for (int j = 0; j < _count; j++) {
-        if (sameClient(_entries[i].who, _entries[j].who)) n++;
+        if (_entries[i].who.target == _entries[j].who.target) n++;
       }
       if (n > most) {
         best = i;

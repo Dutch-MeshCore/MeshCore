@@ -1,7 +1,7 @@
 #include <gtest/gtest.h>
 #include "../../examples/companion_radio/CompanionCliAskers.h"
 
-static const CompanionClientRef A{0, 1}, B{1, 2};
+static const CompanionClientRef A{0, 1}, B{1, 2}, A2{0, 9};   // A2: the next connection on the door of A
 static const uint32_t MAX_AGE = CompanionCliAskers<>::COMPANION_CLI_ANSWER_MAX_AGE;
 
 struct CliAskersTest : ::testing::Test {
@@ -68,10 +68,31 @@ TEST_F(CliAskersTest, OtherNodeDoesNotCount) {
   EXPECT_EQ(0u, a.owner(node, "v1", 1).conn);
   EXPECT_TRUE(sameClient(B, a.owner(other, "v1", 1)));
 }
-TEST_F(CliAskersTest, ReconnectedClientIsAnotherAsker) {
-  const CompanionClientRef again{0, 9};
-  a.note(A, node, "get password", 0); a.note(again, node, "ver", 0);
-  EXPECT_EQ(0u, a.owner(node, "> x", 1).conn);
+TEST_F(CliAskersTest, LaterConnectionOfTheSameDoorGetsTheAnswer) {
+  a.note(A, node, "ver", 0); a.note(A2, node, "ver", 1);
+  EXPECT_TRUE(sameClient(A2, a.owner(node, "v1", 2)));
+  EXPECT_TRUE(sameClient(A2, a.owner(node, "v1", 3)));   // the first can have been for A
+  EXPECT_EQ(0u, a.owner(node, "v1", 4).conn);
+}
+TEST_F(CliAskersTest, LaterConnectionNeedsAQuestionThatFits) {
+  uint8_t other[6] = {7};
+  a.note(A, node, "01|get password", 0); a.note(A2, other, "ver", 1); a.note(A2, node, "02|ver", 1);
+  EXPECT_TRUE(sameClient(A, a.owner(node, "01|x", 2)));
+  a.note(A, node, "get password", 3);
+  EXPECT_TRUE(sameClient(A, a.owner(node, "> x", 4)));   // A2 asked with a prefix only
+  a.note(A, node, "03|ver", 5);
+  EXPECT_TRUE(sameClient(A, a.owner(node, "x", 6)));
+}
+TEST_F(CliAskersTest, AnotherDoorKeepsItInDoubt) {
+  a.note(A, node, "ver", 0); a.note(B, node, "ver", 0); a.note(A2, node, "ver", 1);
+  EXPECT_EQ(0u, a.owner(node, "v1", 2).conn);
+}
+TEST_F(CliAskersTest, DroppedQuestionOfAnEarlierConnection) {
+  a.note(A, node, "ver", 0); fill(A, 1); a.note(A2, node, "ver", 2);
+  EXPECT_TRUE(sameClient(A2, a.owner(node, "v1", 3)));
+  EXPECT_TRUE(sameClient(A2, a.owner(node, "v1", 4)));   // the first can have been for A
+  a.note(B, node, "ver", 5);
+  EXPECT_EQ(0u, a.owner(node, "v1", 6).conn);
 }
 TEST_F(CliAskersTest, QuestionOfADepartedClientStillCounts) {
   a.note({0, 0}, node, "get password", 0); a.note(B, node, "ver", 0);
@@ -118,6 +139,14 @@ TEST(CliAskersFull, EqualShareLosesItsOwn) {
   a.note(B, n5, "ver", 0);
   EXPECT_EQ(0u, a.owner(n3, "v1", 1).conn);
   EXPECT_TRUE(sameClient(A, a.owner(n1, "v1", 1)));
+}
+
+// The leftovers of earlier connections go before the questions of the present one.
+TEST(CliAskersFull, DoorLosesItsOldest) {
+  CompanionCliAskers<3> a;
+  uint8_t n1[6] = {1}, n2[6] = {2}, n3[6] = {3}, n4[6] = {4};
+  a.note(A, n1, "ver", 0); a.note(A2, n2, "ver", 0); a.note(A2, n3, "ver", 0); a.note(A2, n4, "ver", 0);
+  EXPECT_TRUE(sameClient(A2, a.owner(n2, "v1", 1)));
 }
 
 TEST_F(CliAskersTest, AnswerToADroppedQuestionGoesToNobody) {
