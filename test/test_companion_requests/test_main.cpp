@@ -240,6 +240,24 @@ TEST_F(RequestsTest, LaterRequestOfAnotherDoorCountsAlsoIfOld) {
   q.note(B, RequestKind::Binary, 9, 51, 1);
   EXPECT_EQ(0, q.response(9, 77, true, 2 * 60 * 1000 + 10).count);
 }
+// A login result shows only a few flags, so a table that ran over does not hold it back.
+TEST_F(RequestsTest, ManyRequestsOfAnotherClientDoNotHoldBackALogin) {
+  for (uint32_t tag = 1; tag <= 60; tag++) q.note(B, RequestKind::Binary, 100 + tag, tag, tag);
+  q.note(A, RequestKind::Login, 9, 0, 100);
+  auto m = q.response(9, 12345, true, 200);
+  EXPECT_EQ(RequestKind::Login, m.kind); ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(A, m.who[0]));
+
+  q.note(A, RequestKind::Status, 9, 70, 300);              // the bytes of a status go out as they are
+  EXPECT_EQ(0, q.response(9, 12346, true, 400).count);
+}
+TEST_F(RequestsTest, AnswerToADroppedRequestIsNoLoginResult) {
+  q.note(B, RequestKind::Binary, 9, 1, 0);
+  for (uint32_t tag = 2; tag <= 12; tag++) q.note(B, RequestKind::Binary, 100 + tag, tag, tag);
+  q.note(A, RequestKind::Login, 9, 0, 100);
+  auto m = q.response(9, 1, true, 200);
+  EXPECT_EQ(RequestKind::Binary, m.kind); ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(B, m.who[0]));
+  EXPECT_EQ(RequestKind::Login, q.response(9, 12345, true, 300).kind);
+}
 TEST_F(RequestsTest, OwnDroppedRequestChangesNothing) {
   q.note(A, RequestKind::Binary, 9, 1, 0);
   for (uint32_t tag = 2; tag <= 8; tag++) q.note(A, RequestKind::Binary, 4, tag, tag);

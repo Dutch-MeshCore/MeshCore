@@ -276,7 +276,7 @@ private:
 
   // Could this answer be for a request of another client? `whole`: its bytes go out as they are.
   bool inDoubt(const Entry& mine, uint32_t tag, bool whole, uint32_t now) {
-    if (_dropped.otherDoor(mine.who, mine.node, tag, !whole, now)) return true;
+    if (whole && _dropped.otherDoor(mine.who, mine.node, tag, false, now)) return true;
     if (_dropped.isOthersKey(mine.who, mine.node, tag)) return true;
     for (const Done& d : _done) {   // the same answer again
       if (d.who.conn != 0 && d.node == mine.node && d.tag == tag && !sameClient(d.who, mine.who)) return true;
