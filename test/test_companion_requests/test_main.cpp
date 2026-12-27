@@ -1,5 +1,6 @@
 // Taken from Elektr0Vodka/meshcomod, commit d07ed8d7, MIT license
 #include <gtest/gtest.h>
+#include <string.h>
 #include "../../examples/companion_radio/CompanionRequests.h"
 
 static const CompanionClientRef A{0, 1}, B{1, 2}, C{2, 3};
@@ -267,6 +268,134 @@ TEST(Dropped, OverflowOfTwoConnectionsBlocksBoth) {
   EXPECT_TRUE(d.other(B, 7, 0, true, 30));
   EXPECT_TRUE(d.own(A, 7));
   EXPECT_FALSE(d.other(B, 7, 0, true, 120011));             // the later of the two counts
+}
+
+// ---- pushed telemetry ------------------------------------------------------
+
+struct PushTest : RequestsTest {
+  // command 50 to node 9: subscribe (type 8) or unsubscribe (type 9)
+  void command(const CompanionClientRef& who, uint32_t push_tag, uint32_t now, uint16_t secs = 3600,
+               uint8_t type = 8, uint32_t node = 9, uint8_t deltas = 3, size_t len = 45) {
+    uint8_t f[64] = {50};
+    memcpy(&f[1], &node, 4);
+    f[33] = type;
+    memcpy(&f[34], &push_tag, 4);
+    memcpy(&f[38], &secs, 2);
+    f[41] = deltas;
+    q.noteSubscription(who, f, len, now);
+  }
+  bool goesTo(const CompanionClientRef& who, uint32_t tag, uint32_t now, uint32_t node = 9) {
+    auto m = q.response(node, tag, true, now);
+    return m.kind == RequestKind::Binary && m.count == 1 && sameClient(who, m.who[0]);
+  }
+  int count(uint32_t tag, uint32_t now, uint32_t node = 9) { return q.response(node, tag, true, now).count; }
+};
+
+TEST_F(PushTest, SubscriberKeepsGettingItsPushes) {
+  q.note(A, RequestKind::Binary, 9, 5, 0);
+  command(A, 700, 0);
+  EXPECT_TRUE(goesTo(A, 5, 1));                               // the reply to the request itself
+  for (uint32_t t = 1000; t <= 3600000; t += 599000) EXPECT_TRUE(goesTo(A, 700, t)) << t;
+  EXPECT_TRUE(goesTo(A, 700, 3600000));
+  EXPECT_EQ(0, count(700, 3600000, 4));                       // another node
+}
+
+// A sensor does not cap the time the app asks for.
+TEST_F(PushTest, LastsAsLongAsTheAppAsked) {
+  command(A, 700, 0, 7200);
+  EXPECT_TRUE(goesTo(A, 700, 7200000 + LIMIT));               // margin for the way to the node and back
+  EXPECT_EQ(0, count(700, 7200000 + LIMIT + 1));
+}
+
+TEST_F(PushTest, EndedSubscriptionStaysEnded) {
+  command(A, 700, 0, 60);
+  EXPECT_EQ(0, count(700, 60000 + LIMIT + 1));
+  EXPECT_EQ(0, count(700, 10));                               // one rollover later
+}
+
+TEST_F(PushTest, TimeWorksAcrossTheClockRollover) {
+  const uint32_t at = 0xFFFFFF00u;
+  command(A, 700, at, 60);
+  EXPECT_TRUE(goesTo(A, 700, at + 30000));
+}
+
+TEST_F(PushTest, OnlyTheSubscriberGetsThem) {
+  command(A, 700, 0);
+  q.note(B, RequestKind::Status, 9, 50, 1);
+  EXPECT_TRUE(goesTo(A, 700, 2));
+  q.note(B, RequestKind::Login, 9, 0, 3);
+  EXPECT_TRUE(goesTo(A, 700, 4));
+  auto m = q.response(9, 12345, true, 5);                     // B still gets its login and status
+  EXPECT_EQ(RequestKind::Login, m.kind); ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(B, m.who[0]));
+  m = q.response(9, 50, true, 6);
+  ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(B, m.who[0]));
+}
+
+// The answer names the connection that subscribed; the caller drops it when that one is gone.
+TEST_F(PushTest, PushAfterTheSubscriberLeftIsForNoOtherClient) {
+  const CompanionClientRef again{0, 9};
+  command(A, 700, 0);
+  q.note(B, RequestKind::Status, 9, 50, 1);
+  q.note(again, RequestKind::Status, 9, 51, 1);
+  EXPECT_TRUE(goesTo(A, 700, 2));
+}
+
+TEST_F(PushTest, RenewalExtends) {
+  command(A, 700, 0, 60);
+  command(A, 700, 50000, 60);
+  EXPECT_TRUE(goesTo(A, 700, 50000 + 60000 + LIMIT));
+}
+
+// The node keeps the old tag when a renewal is lost or refused.
+TEST_F(PushTest, OldTagStillWorksAfterARenewal) {
+  command(A, 700, 0);
+  command(A, 701, 10);
+  EXPECT_TRUE(goesTo(A, 700, 20));
+  EXPECT_TRUE(goesTo(A, 701, 21));
+}
+
+TEST_F(PushTest, LaterSubscriberWithTheSameTagTakesOver) {
+  command(A, 700, 0);
+  command(B, 700, 10);
+  EXPECT_TRUE(goesTo(B, 700, 20));
+}
+
+TEST_F(PushTest, AfterUnsubscribeStillNobodyElseGetsThem) {
+  command(A, 700, 0);
+  command(B, 0, 1, 0, 9, 9, 0, 34);                           // the node has one subscription per radio
+  q.note(B, RequestKind::Status, 9, 50, 2);
+  EXPECT_TRUE(goesTo(A, 700, 3));                             // the unsubscribe can be lost
+}
+
+TEST_F(PushTest, WhatTheNodeRefusesIsNotNoted) {
+  command(A, 700, 0, 60, 8, 9, 2);
+  command(A, 701, 0, 60, 8, 9, 15);
+  command(A, 702, 0, 60, 8, 9, 3, 41);
+  command(A, 703, 0, 60, 7);
+  uint8_t other[45] = {57};
+  q.noteSubscription(A, other, sizeof(other), 0);
+  q.noteSubscription(A, other, 0, 0);
+  for (uint32_t tag : {700, 701, 702, 703, 0}) EXPECT_EQ(0, count(tag, 1, tag ? 9 : 0)) << tag;
+  command(A, 704, 0, 60, 8, 9, 14, 42);
+  EXPECT_TRUE(goesTo(A, 704, 1));
+}
+
+// Room for 16. Ended ones go first, then ones with a newer one for the node, then the oldest.
+TEST_F(PushTest, FullTable) {
+  command(A, 1, 0, 3600, 8, 1);
+  command(A, 2, 0, 3600, 8, 2);
+  command(A, 3, 0, 3600, 8, 3);
+  command(A, 4, 0, 3600, 8, 3);                               // node 3 again
+  command(A, 0, 0, 0, 9, 2, 0, 34);                           // node 2 unsubscribed
+  for (uint32_t n = 5; n <= 16; n++) command(A, n, 0, 3600, 8, n);
+  command(A, 17, 0, 3600, 8, 17);
+  EXPECT_EQ(0, count(2, 1, 2));
+  command(A, 18, 0, 3600, 8, 18);
+  EXPECT_EQ(0, count(3, 1, 3));
+  command(A, 19, 0, 3600, 8, 19);
+  EXPECT_EQ(0, count(1, 1, 1));
+  EXPECT_TRUE(goesTo(A, 4, 1, 3));
+  for (uint32_t n = 5; n <= 19; n++) EXPECT_TRUE(goesTo(A, n, 1, n)) << n;
 }
 
 int main(int argc, char** argv) {

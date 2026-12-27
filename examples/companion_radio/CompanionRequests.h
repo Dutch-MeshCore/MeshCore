@@ -1,7 +1,9 @@
 // Taken from Elektr0Vodka/meshcomod, commit d07ed8d7, MIT license
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include <helpers/CompanionClientRef.h>
 #include <helpers/CompanionFrameRules.h>
 #include "CompanionDropped.h"
@@ -45,6 +47,38 @@ public:
     _newest[who.target] = e->seq;
   }
 
+  // For command 50, after SENT. A subscription makes the node push telemetry with a tag that the app
+  // chose, so those answers have no request. They are for the subscriber.
+  void noteSubscription(const CompanionClientRef& who, const uint8_t* frame, size_t len, uint32_t now) {
+    age(now);
+    if (len < 34 || frame[0] != 50) return;
+    uint32_t node, tag;
+    memcpy(&node, &frame[1], 4);
+
+    if (frame[33] == 9) {   // unsubscribe. Pushes that still come stay with the subscriber
+      for (int i = 0; i < PUSHES; i++) {
+        if (_pushes[i].node == node) _pushes[i].ended = true;
+      }
+      return;
+    }
+    // what the node accepts: 3 to 14 bytes of minimum changes
+    if (frame[33] != 8 || len < 42 || frame[41] < 3 || frame[41] > 14) return;
+    memcpy(&tag, &frame[34], 4);
+    uint16_t secs;
+    memcpy(&secs, &frame[38], 2);
+
+    Push& p = pushPlace(node, tag);
+    p.who = who;
+    p.node = node;
+    p.tag = tag;
+    p.at = now;
+    // as long as the app asked, a sensor does not cap it. Some margin for the way there and back
+    p.lasts = secs * 1000UL + COMPANION_NODE_MATCH_MAX_AGE;
+    p.seq = ++_seq;
+    p.used = true;
+    p.ended = false;
+  }
+
   // A login, status, telemetry or binary answer from `node`. Removes the requests it answers.
   Match response(uint32_t node, uint32_t tag, bool has_payload, uint32_t now) {
     age(now);
@@ -77,6 +111,17 @@ public:
         }
         found->kind = RequestKind::None;
         done(found->who, node, tag);
+        return m;
+      }
+    }
+
+    // Pushed telemetry. Stays noted, more will come.
+    if (has_payload) {
+      for (int i = 0; i < PUSHES; i++) {
+        const Push& p = _pushes[i];
+        if (!p.used || p.node != node || p.tag != tag) continue;
+        m.kind = RequestKind::Binary;
+        m.who[m.count++] = p.who;
         return m;
       }
     }
@@ -118,6 +163,39 @@ private:
   uint32_t _seq = 0;
   CompanionDropped<> _dropped;
 
+  static const int PUSHES = 16;
+  struct Push {
+    CompanionClientRef who;
+    uint32_t node, tag, at, lasts, seq;
+    bool used, ended;
+  };
+  Push _pushes[PUSHES] = {};
+
+  bool hasNewer(const Push& old) const {
+    for (int i = 0; i < PUSHES; i++) {
+      if (_pushes[i].used && _pushes[i].node == old.node && _pushes[i].seq > old.seq) return true;
+    }
+    return false;
+  }
+
+  // The place of this node and tag, else a free one, else the oldest: of the ended ones, then of
+  // those with a newer one for their node, then of all.
+  Push& pushPlace(uint32_t node, uint32_t tag) {
+    for (int i = 0; i < PUSHES; i++) {
+      if (_pushes[i].used && _pushes[i].node == node && _pushes[i].tag == tag) return _pushes[i];
+    }
+    int best = 0, best_rank = 4;
+    for (int i = 0; i < PUSHES; i++) {
+      const Push& p = _pushes[i];
+      int rank = !p.used ? 0 : p.ended ? 1 : hasNewer(p) ? 2 : 3;
+      if (rank < best_rank || (rank == best_rank && p.seq < _pushes[best].seq)) {
+        best = i;
+        best_rank = rank;
+      }
+    }
+    return _pushes[best];
+  }
+
   static const int DONE = 16;
   struct Done { CompanionClientRef who; uint32_t node, tag; };
   Done _done[DONE] = {};   // the last answered tags, so a second copy goes to nobody else
@@ -152,6 +230,9 @@ private:
   bool isNewest(const Entry& e) const { return e.seq == _newest[e.who.target]; }
 
   void age(uint32_t now) {
+    for (int i = 0; i < PUSHES; i++) {
+      if ((uint32_t)(now - _pushes[i].at) > _pushes[i].lasts) _pushes[i].used = false;
+    }
     for (int c = 0; c < CLIENTS; c++) {
       for (int i = 0; i < EACH; i++) {
         Entry& e = _entries[c][i];
