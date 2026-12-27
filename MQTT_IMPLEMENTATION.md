@@ -469,9 +469,12 @@ Observer builds update themselves from the release manifest on ota.dutchmeshcore
 | `ota branch beta` | Follow beta (alias `dev`) |
 | `ota branch poll` | Follow the repeater polling channel on supported boards |
 | `ota branch default` | Follow the channel this build came from |
-| `start ota` | Serve a manual upload page (ElegantOTA) on the node's IP, or a `MeshCore-OTA` hotspot when offline. Stops after 15 minutes idle |
+| `start ota` | Serve a manual upload page (ElegantOTA) on the node's IP, or a `MeshCore-OTA` hotspot when offline. Log in as `admin` with the admin password. Closes 15 minutes after the last `start ota`, unless an upload runs |
 | `start ota ap` | Always use the `MeshCore-OTA` hotspot, e.g. on networks with client isolation |
-| `stop ota` | Stop the manual upload page |
+| `stop ota` | Stop the manual upload page and end its logins. Refused while an upload runs |
+
+The upload page needs an admin password and uses plain HTTP: open it only on a network you
+trust, and run `stop ota` when you are done. See [the CLI reference](docs/cli_commands.md#start-an-over-the-air-ota-firmware-update).
 
 Older builds need a normal update on their current channel to pick up `ota branch poll`.
 
