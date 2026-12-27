@@ -822,8 +822,9 @@ void WebConfigServer::dispatchRequest(AsyncWebServerRequest* req, RequestHandler
     case WebConfigRequest::Outcome::Allow:
       break;
     case WebConfigRequest::Outcome::RedirectHome: {
-      // IPv4 only, on both cores: localIP() hands out IPv6 addresses on ESP-IDF 5.
-      IPAddress ip(req->client()->getLocalAddress());
+      // 0 for an IPv6 connection. localIP() and getLocalAddress() do not check the
+      // address type and can return part of an IPv6 address.
+      IPAddress ip(req->client()->getLocalAddress4().addr);
       if (ip == IPAddress()) ip = activeNetworkLink().localIP();  // IPv6 connection
       if (!(ip == IPAddress())) {
         req->redirect(String("http://") + ip.toString() + "/");

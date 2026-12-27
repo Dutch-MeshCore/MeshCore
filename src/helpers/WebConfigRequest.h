@@ -110,9 +110,11 @@ inline bool originMatches(const char* origin, const char* host) {
 template <class Headers>
 Outcome check(const Headers& headers, bool get, const char* path) {
   const char* host = uniqueHeader(headers, "Host");
+  // The library gives the route "/" every path that starts with "//" too.
+  const bool page = !strcmp(path, "/") || !strncmp(path, "//", 2);
   if (!isLocalHost(host)) {
     if (!strncmp(path, "/api/", 5)) return Outcome::WrongHost;
-    if (!strcmp(path, "/")) return get ? Outcome::RedirectHome : Outcome::WrongHost;
+    if (page) return get ? Outcome::RedirectHome : Outcome::WrongHost;
     return Outcome::Allow;  // among them the captive portal checks of phones
   }
   if (get) return Outcome::Allow;

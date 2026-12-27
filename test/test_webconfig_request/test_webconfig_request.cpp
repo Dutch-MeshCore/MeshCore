@@ -50,6 +50,15 @@ TEST(WebConfigRequest, CaptivePortalChecksPass) {
   EXPECT_EQ(Outcome::Allow, get("www.msftconnecttest.com", "/connecttest.txt"));
   EXPECT_EQ(Outcome::RedirectHome, get("neverssl.com", "/"));
 }
+// The library gives the route "/" every path that starts with "//" too.
+TEST(WebConfigRequest, DoubleSlashIsThePage) {
+  for (const char* p : {"//", "//x", "//api/status"}) {
+    EXPECT_EQ(Outcome::RedirectHome, get("example.com", p)) << p;
+    EXPECT_EQ(Outcome::WrongHost, check(Headers{{"Host", "example.com"}}, false, p)) << p;
+    EXPECT_EQ(Outcome::Allow, get("192.168.1.42", p)) << p;
+    EXPECT_EQ(Outcome::Allow, get("node.lan", p)) << p;
+  }
+}
 TEST(WebConfigRequest, ScriptsWithoutOriginWork) {
   EXPECT_EQ(Outcome::Allow, post("192.168.1.42", nullptr));
 }
