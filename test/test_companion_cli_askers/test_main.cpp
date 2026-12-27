@@ -7,8 +7,8 @@ static const uint32_t MAX_AGE = CompanionCliAskers<>::COMPANION_CLI_ANSWER_MAX_A
 struct CliAskersTest : ::testing::Test {
   CompanionCliAskers<> a;
   uint8_t node[6] = {1, 2, 3, 4, 5, 6};
-  void fill(CompanionClientRef w, uint32_t now) {   // 16 questions to other nodes
-    for (int i = 0; i < 16; i++) { uint8_t n[6] = {(uint8_t)(20 + i)}; a.note(w, n, "ver", now); }
+  void fill(CompanionClientRef w, uint32_t now) {   // 32 questions to other nodes
+    for (int i = 0; i < 32; i++) { uint8_t n[6] = {(uint8_t)(20 + i)}; a.note(w, n, "ver", now); }
   }
 };
 
@@ -59,11 +59,23 @@ TEST_F(CliAskersTest, SamePrefixTwiceFromOneClient) {
   EXPECT_TRUE(sameClient(A, a.owner(node, "01|y", 1)));
   EXPECT_EQ(0u, a.owner(node, "01|z", 1).conn);
 }
-// An answer with a prefix that no open question has is not given to somebody else.
-TEST_F(CliAskersTest, UnknownPrefixGoesToNobody) {
-  a.note(B, node, "ver", 0);
-  EXPECT_EQ(0u, a.owner(node, "07|secret", 1).conn);
-  EXPECT_TRUE(sameClient(B, a.owner(node, "v1", 1)));
+// A text can look like it has a prefix: the name "|NL| North" comes as "> |NL| North".
+TEST_F(CliAskersTest, PrefixThatNobodyAskedWithIsNone) {
+  a.note(B, node, "get name", 0);
+  EXPECT_TRUE(sameClient(B, a.owner(node, "> |", 1)));
+  a.note(A, node, "ver", 2); a.note(B, node, "get name", 2);
+  EXPECT_EQ(0u, a.owner(node, "> |", 3).conn);
+}
+TEST_F(CliAskersTest, PrefixOfADroppedQuestionIsOne) {
+  a.note(A, node, "07|get password", 0); fill(A, 1); a.note(B, node, "ver", 2);
+  EXPECT_EQ(0u, a.owner(node, "07|secret", 3).conn);
+  a.note(B, node, "get name", MAX_AGE + 9);
+  EXPECT_TRUE(sameClient(B, a.owner(node, "07|x", MAX_AGE + 10)));   // forgotten by then
+}
+TEST_F(CliAskersTest, RemembersThirtyTwoQuestions) {
+  a.note(A, node, "ver", 0);
+  for (int i = 0; i < 31; i++) { uint8_t n[6] = {(uint8_t)(20 + i)}; a.note(A, n, "ver", 0); }
+  EXPECT_TRUE(sameClient(A, a.owner(node, "v1", 1)));
 }
 TEST_F(CliAskersTest, AnswerWithoutPrefixConsidersEveryOpenQuestion) {
   a.note(A, node, "01|ver", 0); a.note(B, node, "ver", 0);

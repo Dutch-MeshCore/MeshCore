@@ -68,7 +68,8 @@ public:
   }
 
   // Is this surely the key of a dropped question?
-  bool isKey(uint32_t node, uint32_t key) const {
+  bool isKey(uint32_t node, uint32_t key, uint32_t now) {
+    expire(now);
     for (int i = 0; i < _count; i++) {
       if (_entries[i].node == node && _entries[i].key == key) return true;
     }

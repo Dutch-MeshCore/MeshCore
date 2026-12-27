@@ -240,11 +240,11 @@ private:
 
   // Is it the tag of a request that was answered or dropped?
   // Accepted: not known any more if the next app of the door sent 24 requests and a status within two minutes.
-  bool isKnownTag(uint32_t node, uint32_t tag, uint32_t now) const {
+  bool isKnownTag(uint32_t node, uint32_t tag, uint32_t now) {
     for (const Done& d : _done) {
       if (isDone(d, node, tag, now)) return true;
     }
-    return _dropped.isKey(node, tag);
+    return _dropped.isKey(node, tag, now);
   }
 
   // Could this be a (second) answer to a request that had the same tag as the push?

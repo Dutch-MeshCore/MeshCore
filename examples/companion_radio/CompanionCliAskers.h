@@ -8,9 +8,10 @@
 // Who asked a repeater's console, so that the answer goes to that connection only. An answer can
 // hold a password: if it could belong to more than one door (target), it has no owner. Of the
 // connections on one door the latest with a question that fits gets it. A command may start with
-// two characters and '|', which the repeater repeats in its answer.
+// two characters and '|', which the repeater repeats in its answer. What looks like a prefix but was in
+// no question is just text.
 // `node` is the first 6 bytes of the public key, `now` a millisecond clock.
-template <int N = 16>
+template <int N = 32>
 class CompanionCliAskers {
 public:
   // A question older than this no longer counts.
@@ -42,7 +43,7 @@ public:
   CompanionClientRef owner(const uint8_t* node, const char* text, uint32_t now) {
     expire(now);
     const CompanionClientRef nobody = { 0, 0 };
-    bool prefixed = hasPrefix(text);
+    const bool prefixed = hasPrefix(text) && isAskedWith(node, text, now);
     int oldest = -1, latest = -1;   // of the questions that fit
     for (int i = 0; i < _count; i++) {
       const Entry& e = _entries[i];
@@ -81,6 +82,14 @@ private:
     _dropped.add(d.who, nodeOf(d.node), keyOf(d.has_prefix, d.prefix), d.at, now);
     removeAt(i);
   }
+  bool isAskedWith(const uint8_t* node, const char* prefix, uint32_t now) {
+    for (int i = 0; i < _count; i++) {
+      const Entry& e = _entries[i];
+      if (memcmp(e.node, node, sizeof(e.node)) == 0 && e.has_prefix && e.prefix[0] == prefix[0] && e.prefix[1] == prefix[1]) return true;
+    }
+    return _dropped.isKey(nodeOf(node), keyOf(true, prefix), now);
+  }
+
   static uint32_t nodeOf(const uint8_t* n) { uint32_t v; memcpy(&v, n, 4); return v; }
   static uint32_t keyOf(bool has, const char* p) { return has ? 0x10000u | (uint8_t)p[0] << 8 | (uint8_t)p[1] : 0; }
 

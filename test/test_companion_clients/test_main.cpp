@@ -194,6 +194,12 @@ TEST_F(ClientsTest, ConsoleAnswerOfAPersonsRadio) {
   EXPECT_EQ(Texts{ "status please" }, read(tcp));
 }
 
+TEST_F(ClientsTest, NameWithABarIsNoPrefix) {
+  ask(phone, text('r', 1, "get name"));
+  c.message('r', 1, "> |NL| North");
+  EXPECT_EQ(Texts{ "> |NL| North" }, read(phone)); EXPECT_EQ(Texts{}, read(tcp));
+}
+
 TEST_F(ClientsTest, PrefixTellsTwoAskersApart) {
   ask(phone, text('r', 1, "  01|ver")); ask(tcp, text('r', 1, "02|ver"));
   c.message('r', 1, "01|"); c.message('r', 1, "02|t");
