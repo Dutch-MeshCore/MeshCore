@@ -385,9 +385,9 @@ class PollKeyRng : public mesh::RNG {
   void random(uint8_t* dest, size_t sz) override {
 #ifdef NETWORK_ETHERNET_ONLY
     // No Wi-Fi/BT radio ever runs here, so esp_fill_random needs the SAR ADC entropy source.
+    // It stays on, as at startup: the login of the settings and update pages needs it too.
     bootloader_random_enable();
     esp_fill_random(dest, sz);
-    bootloader_random_disable();
 #else
     esp_fill_random(dest, sz);
 #endif

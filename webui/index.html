@@ -476,7 +476,7 @@ body.tab-cli{padding-bottom:0}
       </div>
       <div class="sw"><span><b>SNMP agent</b><i>Restart required</i></span>
         <span class="tgl"><input type="checkbox" data-k="snmp"><u></u></span></div>
-      <div class="f"><label>SNMP community</label><input type="text" data-k="snmp.community" maxlength="23" autocapitalize="off"></div>
+      <div class="f"><label>SNMP community</label><input type="password" data-k="snmp.community" maxlength="23" autocomplete="new-password"></div>
     </div>
   </div>
 
@@ -763,6 +763,18 @@ function setEl(el,v){
   if(el.type==="checkbox")el.checked=(v==="on");
   else el.value=v;
 }
+// A stored secret shows as SENTINEL. Editing has to replace that text, or the
+// mask characters are saved as part of the new value.
+function unmask(v){v=v.replace(SENTINEL,"");return/^\**$/.test(v)?"":v}
+function selectMask(ev){
+  var el=ev.target;
+  if(el.type==="password"&&el.value===SENTINEL)el.select();
+}
+document.addEventListener("focusin",selectMask);
+document.addEventListener("click",selectMask);   // a click would drop the selection
+document.addEventListener("beforeinput",function(ev){
+  var el=ev.target;el.wasMask=el.type==="password"&&el.value===SENTINEL;
+});
 function radioCombo(){
   var p={};$$("[data-rg]").forEach(function(el){p[el.dataset.rg]=el.value});
   return p.freq+","+p.bw+","+p.sf+","+p.cr;
@@ -806,6 +818,7 @@ function afHint(){
 }
 document.addEventListener("input",function(ev){
   var el=ev.target;
+  if(el.wasMask){el.wasMask=false;el.value=unmask(el.value)}
   if(el.dataset.k){
     // keep duplicate fields (wizard vs app share keys) in sync
     $$('[data-k="'+el.dataset.k+'"]').forEach(function(o){if(o!==el)setEl(o,elVal(el))});

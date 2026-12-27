@@ -29,5 +29,6 @@ Keep the families separate in the flasher and OTA manifests.
 
 For an existing installation with matching bootloader and partitions, use
 `start ota` and upload only the matching `firmware.bin` via HTTP at `/update`.
+Log in as `admin` with the admin password, and run `stop ota` when you are done.
 Stop WebConfig first to release port 80. The 16 MB layout has two 0x640000-byte
 OTA slots at 0x10000 and 0x650000 and 0x360000 bytes of SPIFFS at 0xc90000.

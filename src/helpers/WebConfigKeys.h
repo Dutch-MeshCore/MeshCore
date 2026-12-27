@@ -99,6 +99,7 @@ static inline bool wcIsValidReadOnlyPassword(const char* value) {
 static inline bool wcIsSecretKey(const char* key) {
   if (strcmp(key, "wifi.pwd") == 0) return true;
   if (strcmp(key, "ro.password") == 0) return true;
+  if (strcmp(key, "snmp.community") == 0) return true;
   if (wcIsSlotKeyPrefix(key)
       && (strcmp(&key[6], "password") == 0 || strcmp(&key[6], "token") == 0)) return true;
   return false;
@@ -119,12 +120,17 @@ static inline bool wcIsSecretReadCommand(const char* cmd) {
   if (strncmp(cmd, "get ", 4) != 0) return false;
   const char* key = cmd + 4;
   while (*key == ' ') key++;
-  if (strcmp(key, "prv.key") == 0) return true;         // this node's identity
-  if (strcmp(key, "guest.password") == 0) return true;
-  if (strcmp(key, "ro.password") == 0) return true;
-  if (strcmp(key, "alert.psk") == 0) return true;
-  if (strcmp(key, "bridge.secret") == 0) return true;
-  return wcIsSecretKey(key);   // wifi.pwd, ro.password, mqttN.password, mqttN.token
+
+  // Secret names are matched by prefix.
+  auto startsWith = [](const char* s, const char* name) { return strncmp(s, name, strlen(name)) == 0; };
+  static const char* const SECRET_NAMES[] = {
+    "prv.key",          // this node's identity
+    "guest.password", "ro.password", "alert.psk", "bridge.secret", "wifi.pwd", "snmp.community",
+  };
+  for (size_t i = 0; i < sizeof(SECRET_NAMES) / sizeof(SECRET_NAMES[0]); i++) {
+    if (startsWith(key, SECRET_NAMES[i])) return true;
+  }
+  return wcIsSlotKeyPrefix(key) && (startsWith(&key[6], "password") || startsWith(&key[6], "token"));
 }
 
 // The CLI accepts an optional "xx|" prefix, meant for the companion app: it is

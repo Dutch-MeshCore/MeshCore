@@ -2,6 +2,7 @@
 // (src/helpers/WebConfigKeys.h). These parse attacker-supplied POST keys, so
 // coverage of the length-guard and boundary cases matters for safety.
 #include <gtest/gtest.h>
+#include <string>
 #include "helpers/WebConfigKeys.h"
 
 // ---- allowlist ------------------------------------------------------------
@@ -137,10 +138,12 @@ TEST(WebConfigKeys, NonSecretKeysNotFlagged) {
 TEST(WebConfigKeys, EverySecretKeyIsAlsoAllowed) {
   // A secret key must be one the portal can actually set, or the masking is moot.
   const char* secrets[] = {"wifi.pwd", "ro.password", "mqtt1.password", "mqtt1.token",
-                           "mqtt6.password", "mqtt6.token"};
+                           "mqtt6.password", "mqtt6.token", "snmp.community"};
   for (const char* k : secrets) {
     EXPECT_TRUE(wcIsSecretKey(k)) << k;
     EXPECT_TRUE(wcIsAllowedSetKey(k)) << k;
+    const std::string read = std::string("get ") + k;
+    EXPECT_TRUE(wcIsSecretReadCommand(read.c_str())) << read;
   }
 }
 
@@ -157,11 +160,31 @@ TEST(WebConfigKeys, MasksEverySecretReadTheCliCanReach) {
     "get ro.password",
     "get alert.psk",
     "get bridge.secret",
+    "get snmp.community",
     "get mqtt1.password", "get mqtt1.token",
     "get mqtt6.password", "get mqtt6.token",
     "get  wifi.pwd",         // extra space after the verb
   };
   for (const char* c : masked) EXPECT_TRUE(wcIsSecretReadCommand(c)) << c;
+}
+
+// Secret names are matched by prefix.
+TEST(WebConfigKeys, MasksSecretReadsWithExtraCharacters) {
+  const char* names[] = {"prv.key", "wifi.pwd", "guest.password", "ro.password", "alert.psk", "bridge.secret",
+                         "snmp.community", "mqtt1.password", "mqtt1.token", "mqtt6.password", "mqtt6.token"};
+  for (const char* n : names) {
+    for (const char* extra : {"x", " ", " x", ".", "\t"}) {
+      const std::string c = std::string("get ") + n + extra;
+      EXPECT_TRUE(wcIsSecretReadCommand(c.c_str())) << c;
+    }
+  }
+}
+
+TEST(WebConfigKeys, DoesNotMaskNamesThatOnlyLookAlike) {
+  for (const char* c : {"get snmp", "get snmp.status", "get alert", "get alert.region", "get wifi.status",
+                        "get bridge.enabled", "get mqtt1.topic", "get mqtt1.preset", "get prv", "get mqtt7.password"}) {
+    EXPECT_FALSE(wcIsSecretReadCommand(c)) << c;
+  }
 }
 
 TEST(WebConfigKeys, DoesNotMaskReadsThatCarryNoSecret) {

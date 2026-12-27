@@ -7,6 +7,7 @@
 #include "AdvertDataHelpers.h"
 #include "AlertReporter.h"  // for alertReporterBannedChannelMatch()
 #include "MQTTPrefsAtomicStore.h"
+#include "esp32/OtaPageLogin.h"
 #include <RTClib.h>
 #include <Utils.h>
 #include <new>
@@ -505,6 +506,8 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
       if (command[9] == ' ' && !force_ap) {
         strcpy(reply, "ERR: usage start ota [ap]");
       } else {
+        static_assert(sizeof(NodePrefs::password) <= OtaPageLogin::PasswordSize, "the update page needs the whole password");
+        _board->setOTAPassword(_prefs->password);
         reply[0] = 0;
         if (!_board->startOTAUpdate(_prefs->node_name, reply, force_ap) &&
             reply[0] == 0) {

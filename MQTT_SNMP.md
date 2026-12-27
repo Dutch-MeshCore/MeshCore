@@ -29,6 +29,8 @@ snmpwalk -v2c -c public <device-ip> 1.3.6.1.4.1.99999
 | `get snmp.community` | Show SNMP community string |
 | `set snmp.community <string>` | Set community string (restart required, default: `public`) |
 
+The settings page and its CLI tab hide the community name. The serial console still shows it.
+
 ## OID Reference
 
 All OIDs are under the private enterprise subtree `1.3.6.1.4.1.99999` (`.iso.org.dod.internet.private.enterprises.99999`).
