@@ -72,6 +72,10 @@ TEST_F(CliAskersTest, PrefixOfADroppedQuestionIsOne) {
   a.note(B, node, "get name", MAX_AGE + 9);
   EXPECT_TRUE(sameClient(B, a.owner(node, "07|x", MAX_AGE + 10)));   // forgotten by then
 }
+TEST_F(CliAskersTest, PrefixOfADroppedQuestionOfAnEarlierConnection) {
+  a.note(A, node, "07|get password", 0); fill(A, 1); a.note(A2, node, "ver", 2);
+  EXPECT_EQ(0u, a.owner(node, "07|secret", 3).conn);
+}
 TEST_F(CliAskersTest, RemembersThirtyTwoQuestions) {
   a.note(A, node, "ver", 0);
   for (int i = 0; i < 31; i++) { uint8_t n[6] = {(uint8_t)(20 + i)}; a.note(A, n, "ver", 0); }

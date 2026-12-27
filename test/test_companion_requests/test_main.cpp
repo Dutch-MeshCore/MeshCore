@@ -235,6 +235,11 @@ TEST_F(RequestsTest, DroppedRequestDoesNotEndAnotherClientsLogin) {
   m = q.response(9, 12345, true, 21);
   EXPECT_EQ(RequestKind::Login, m.kind); ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(B, m.who[0]));
 }
+TEST_F(RequestsTest, LaterRequestOfAnotherDoorCountsAlsoIfOld) {
+  q.note(A, RequestKind::Status, 9, 50, 0);
+  q.note(B, RequestKind::Binary, 9, 51, 1);
+  EXPECT_EQ(0, q.response(9, 77, true, 2 * 60 * 1000 + 10).count);
+}
 TEST_F(RequestsTest, OwnDroppedRequestChangesNothing) {
   q.note(A, RequestKind::Binary, 9, 1, 0);
   for (uint32_t tag = 2; tag <= 8; tag++) q.note(A, RequestKind::Binary, 4, tag, tag);

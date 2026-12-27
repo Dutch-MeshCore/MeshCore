@@ -1,11 +1,20 @@
 #pragma once
 
 #define DMC_COMPANION_CLIENTS   // the native build has no interfaces of its own
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <string>
 #include <vector>
+#include <helpers/CompanionClientRouter.h>
+
+// Counts the memory for signing, also what CompanionClients.h frees.
+inline int g_sign_buffers = 0;
+inline void* newSignBuffer(size_t n) { g_sign_buffers++; return malloc(n); }
+inline void freeSignBuffer(void* p) { if (p) g_sign_buffers--; free(p); }
+#define free freeSignBuffer
 #include "../../examples/companion_radio/CompanionClients.h"
+#undef free
 
 // A small copy of the companion for the tests: the fields, checkSerialInterface() and the answers of
 // examples/companion_radio/MyMesh.cpp, with the hooks at the same places. Without `layer` it is the
@@ -18,10 +27,13 @@ inline uint32_t numAt(const Bytes& f, size_t at) { uint32_t v = 0; if (f.size() 
 inline Bytes keyOf(char node) { return Bytes(32, node); }
 
 // A link with a send queue of 4 frames, that hands over one (or `burst`) per checkRecvFrame().
+// With `gap` it is like Bluetooth: so many millis between two frames, and busy in between.
 struct Link : public BaseSerialInterface {
   bool on = false, up = false, stuck = false;
   int session = 0;                 // counts the connections
   size_t room = 4, burst = 1;
+  uint32_t gap = 0, last_write = 0;
+  const uint32_t* now = nullptr;
   std::vector<Bytes> in, queue, got;
   std::function<void()> on_read;
 
@@ -31,14 +43,15 @@ struct Link : public BaseSerialInterface {
   void disable() override { on = false; }
   bool isEnabled() const override { return on; }
   bool isConnected() const override { return up; }
-  bool isWriteBusy() const override { return false; }
+  bool isWriteBusy() const override { return gap && *now < last_write + gap; }
   size_t writeFrame(const uint8_t src[], size_t len) override {
     if (!up || queue.size() >= room) return 0;
     queue.push_back(Bytes((const char*)src, len));
     return len;
   }
   size_t checkRecvFrame(uint8_t dest[]) override {
-    for (size_t n = 0; n < burst && up && !stuck && !queue.empty(); n++) {
+    for (size_t n = 0; n < burst && up && !stuck && !queue.empty() && !isWriteBusy(); n++) {
+      if (gap) last_write = *now;
       got.push_back(queue.front());
       queue.erase(queue.begin());
     }
@@ -63,7 +76,7 @@ struct Companion {
   CompanionClientRouter router;
   MultiSerialInterface plain;
   BaseSerialInterface* serial;
-  uint32_t now = 1000, next_tag = 1, step = 5;
+  uint32_t now = 1000, last_tag = 0, last_ack = 0xA0000000u, step = 5;
   std::function<void(const Bytes&, uint32_t)> on_sent;   // a command went out over the mesh
 
   // the fields of MyMesh
@@ -90,13 +103,18 @@ struct Companion {
 
   explicit Companion(bool with_layer, std::vector<Link*> links) : layer(with_layer) {
     for (Link* l : links) {
+      l->now = &now;
       if (layer) router.addInterface(InterfaceType::WiFi, l);
       else plain.addInterface(InterfaceType::WiFi, l);
     }
     serial = layer ? (BaseSerialInterface*)&router : &plain;
     serial->enable();
   }
-  ~Companion() { free(sign_data); }
+  ~Companion() { freeSignBuffer(sign_data); }
+
+  // Tags are clock seconds, used once each. The clock of every node is the same here.
+  static uint32_t clock(uint32_t ms) { return 1700000000u + ms / 1000; }
+  uint32_t newTag() { return last_tag = std::max(last_tag + 1, clock(now)); }
 
   // ---- what the layer asks of the companion
   void load(const CompanionClientState& s) {
@@ -187,7 +205,7 @@ struct Companion {
       case 31: w(cmd[1] < 4 ? Bytes("\x12") + Bytes(1, cmd[1]) + Bytes(32, 'n') + Bytes(16, channels[cmd[1]]) : missing); break;
       case 32: if (cmd[1] < 4) channels[cmd[1]] = cmd[34]; w(cmd[1] < 4 ? ok : missing); break;
       case 3: w(cmd[2] < 4 && channels[cmd[2]] == cmd[7] ? ok : Bytes("\x01\x63")); break;   // test only: 99 = wrong key
-      case 33: free(sign_data); sign_data = (uint8_t*)malloc(8192); sign_len = 0; w(Bytes("\x13")); break;
+      case 33: freeSignBuffer(sign_data); sign_data = (uint8_t*)newSignBuffer(8192); sign_len = 0; w(Bytes("\x13")); break;
       case 34:
         if (!sign_data) { w(Bytes("\x01\x04")); break; }
         memcpy(&sign_data[sign_len], &cmd[1], len - 1); sign_len += len - 1;
@@ -195,15 +213,15 @@ struct Companion {
       case 35:
         if (!sign_data) { w(Bytes("\x01\x04")); break; }
         w(Bytes("\x14") + Bytes((char*)sign_data, sign_len));   // test only: the data in place of a signature
-        free(sign_data); sign_data = nullptr;
+        freeSignBuffer(sign_data); sign_data = nullptr;
         break;
       case 54: memset(scope, cmd[2], 16); unscoped = cmd[1] == 1; w(ok); break;
-      case 2: sent(cmd[1] == 0 ? next_tag++ : 0, f); break;
+      case 2: sent(cmd[1] == 0 ? ++last_ack : 0, f); break;
       case 26: clearPending(); memcpy(&pending_login, &cmd[1], 4); sent(pending_login, f); break;
-      case 27: clearPending(); memcpy(&pending_status, &cmd[1], 4); sent(next_tag++, f); break;
-      case 39: clearPending(); pending_telemetry = next_tag; sent(next_tag++, f); break;
-      case 50: clearPending(); pending_req = next_tag; sent(next_tag++, f); break;
-      case 52: clearPending(); pending_discovery = next_tag; sent(next_tag++, f); break;
+      case 27: clearPending(); memcpy(&pending_status, &cmd[1], 4); sent(newTag(), f); break;
+      case 39: clearPending(); pending_telemetry = newTag(); sent(last_tag, f); break;
+      case 50: clearPending(); pending_req = newTag(); sent(last_tag, f); break;
+      case 52: clearPending(); pending_discovery = newTag(); sent(last_tag, f); break;
       case 36: sent(numAt(f, 1), f); break;
       default: w(Bytes("\x01\x01"));
     }

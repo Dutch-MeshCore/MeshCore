@@ -82,6 +82,7 @@ private:
     _dropped.add(d.who, nodeOf(d.node), keyOf(d.has_prefix, d.prefix), d.at, now);
     removeAt(i);
   }
+
   bool isAskedWith(const uint8_t* node, const char* prefix, uint32_t now) {
     for (int i = 0; i < _count; i++) {
       const Entry& e = _entries[i];
