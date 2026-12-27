@@ -1034,6 +1034,8 @@ Refer to the node's manual for the correct settings to use.
 
 **Note:** `|` characters are translated to newlines
 
+**Note:** An app gets the firmware version, node name and owner info in one answer of at most 163 bytes. If they are longer together, the end of the owner info is left out of the answer. `get owner.info` shows the whole text.
+
 **Note:** Requires firmware 1.12+
 
 ---
