@@ -8,7 +8,8 @@ PAGE = (ROOT / "webui" / "index.html").read_text(encoding="utf-8")
 CSS = re.sub(r"/\*.*?\*/", "", PAGE.split("<style>")[1].split("</style>")[0], flags=re.S)
 
 # shell/tokens.css of the Branding repository, industrial light and dark.
-# --knob has no token.
+# --knob has no token. --in-line is darker (light) or lighter (dark) than the token
+# --border-strong, so that the edge of a control reaches 3:1.
 COLOURS = {
     "--bg": ("#f3f5f1", "#0b0f11"),
     "--card": ("#ffffff", "#11171a"),
@@ -18,7 +19,7 @@ COLOURS = {
     "--faint": ("#64706b", "#7a8580"),
     "--line": ("#dde3dc", "#222a2e"),
     "--in-bg": ("#ffffff", "#0e1316"),
-    "--in-line": ("#c6cfc6", "#323c41"),
+    "--in-line": ("#858f89", "#5b6667"),
     "--acc": ("#3e6b1c", "#cfe6a3"),
     "--acc-ink": ("#ffffff", "#0b0f11"),
     "--pri": ("#0b0f11", "#f4f6f6"),
@@ -123,6 +124,23 @@ class LookTest(unittest.TestCase):
         focus = "input:focus,select:focus{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}"
         self.assertIn(focus, CSS)
         self.assertGreater(CSS.index(focus), CSS.index("input.dirty,select.dirty{"))
+
+    def test_edges_of_controls(self):
+        """3:1 for inputs, selects, secondary buttons and switches that are off."""
+        self.assertIn("border:1px solid var(--in-line);border-radius:4px;outline:none}", CSS)
+        self.assertRegex(CSS, r"button\.btn\.sec\{[^}]*border-color:var\(--in-line\)")
+        self.assertRegex(CSS, r"\.tgl u\{[^}]*background:var\(--in-line\)")
+        self.assertRegex(CSS, r"\.tgl u:before\{[^}]*background:var\(--knob\)")
+        for mode, colours in (("light", LIGHT), ("dark", DARK)):
+            for beside in ("--in-bg", "--card", "--bg", "--knob"):
+                with self.subTest("%s: --in-line beside %s" % (mode, beside)):
+                    self.assertGreaterEqual(ratio(rgb(colours["--in-line"]), rgb(colours[beside])), 3)
+
+    def test_changed_field_differs_by_shape(self):
+        """In light, amber and the grey edge differ too little in brightness."""
+        bar = r"\{border-color:var\(--warn\);box-shadow:inset 3px 0 0 var\(--warn\)\}"
+        self.assertRegex(CSS, r"input\.dirty,select\.dirty" + bar)
+        self.assertRegex(CSS, r"\.f\.dirty \.pkg" + bar)
 
     def test_wordmark(self):
         header = PAGE.split("<header>")[1].split("</header>")[0]

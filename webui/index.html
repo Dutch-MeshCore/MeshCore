@@ -6,17 +6,17 @@
 <title>DMC node settings</title>
 <style>
 :root{
-  /* colours and fonts: shell/tokens.css of the DMC Branding repository */
+  /* colours and fonts: shell/tokens.css of the DMC Branding repository; --in-line is stronger, for 3:1 at the edge of a control */
   color-scheme:light dark; accent-color:var(--acc);
   --bg:#f3f5f1; --card:#ffffff; --chip:#eef2ec; --ink:#12171a; --mut:#5c6863; --faint:#64706b;
-  --line:#dde3dc; --in-bg:#ffffff; --in-line:#c6cfc6; --acc:#3e6b1c; --acc-ink:#ffffff;
+  --line:#dde3dc; --in-bg:#ffffff; --in-line:#858f89; --acc:#3e6b1c; --acc-ink:#ffffff;
   --pri:#0b0f11; --pri-ink:#f4f6f6; --ok:#2f7d3a; --warn:#8a6a12; --err:#a8382a; --knob:#ffffff; --shadow:none;
   --sans:'IBM Plex Sans','Segoe UI',system-ui,-apple-system,Roboto,sans-serif;
   --mono:'IBM Plex Mono',ui-monospace,Consolas,'Fira Mono',monospace;
 }
 @media (prefers-color-scheme:dark){:root{
   --bg:#0b0f11; --card:#11171a; --chip:#151c1f; --ink:#eef1ef; --mut:#9aa5a0; --faint:#7a8580;
-  --line:#222a2e; --in-bg:#0e1316; --in-line:#323c41; --acc:#cfe6a3; --acc-ink:#0b0f11;
+  --line:#222a2e; --in-bg:#0e1316; --in-line:#5b6667; --acc:#cfe6a3; --acc-ink:#0b0f11;
   --pri:#f4f6f6; --pri-ink:#0b0f11; --ok:#9fd49a; --warn:#e6c86e; --err:#f5a99f; --knob:#eef1ef; --shadow:none;
 }}
 *{box-sizing:border-box;margin:0}
@@ -52,12 +52,12 @@ main{max-width:640px;margin:0 auto;padding:16px}
 input[type=text],input[type=password],input[type=number],input[type=email],select{
   width:100%;padding:8px 10px;font:inherit;font-size:16px;color:var(--ink);background:var(--in-bg);
   border:1px solid var(--in-line);border-radius:4px;outline:none}  /* >=16px: stops iOS zoom-on-focus (sideways-scroll in captive sheet) */
-input.dirty,select.dirty{border-color:var(--warn)}
+input.dirty,select.dirty{border-color:var(--warn);box-shadow:inset 3px 0 0 var(--warn)}
 input:focus,select:focus{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}  /* after .dirty, so a changed field shows it too */
 /* packet-type allowlist: auto-fit so six slots stay readable on a phone */
 .pkg{display:grid;grid-template-columns:repeat(auto-fill,minmax(122px,1fr));gap:2px 8px;
   border:1px solid var(--in-line);border-radius:4px;padding:8px;background:var(--in-bg)}
-.f.dirty .pkg{border-color:var(--warn)}
+.f.dirty .pkg{border-color:var(--warn);box-shadow:inset 3px 0 0 var(--warn)}
 .pk{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:400;margin:0;
   min-height:26px;cursor:pointer}
 .pk input{width:15px;height:15px;margin:0;flex:none}
