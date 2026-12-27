@@ -38,6 +38,12 @@ Lade selbst eine Binary über den Browser hoch (ElegantOTA):
   `MeshCore-OTA`-Hotspot aufgebaut.
 - `start ota ap`: immer über einen Hotspot.
 
+Die Seite verlangt eine Anmeldung: Benutzer `admin` und das Admin-Passwort. Ändere zuerst das
+Werkspasswort und nimm ein langes Passwort nur mit einfachen ASCII-Zeichen. Wer im selben
+Netzwerk oder Hotspot mithört, kann eine abgefangene Anmeldung wiederverwenden, bis die Seite
+schließt oder bis zum nächsten `start ota`. Gib deshalb `stop ota` ein, wenn du fertig bist.
+Die Seite schließt auch 15 Minuten nach `start ota`.
+
 ### OTA über einen Update-Kanal (Observer/MQTT-Boards)
 
 WiFi-Observer-Builds können eine Build vom Update-Server holen und sich selbst flashen,
@@ -56,5 +62,5 @@ Diese `ota`-Befehle sind nur auf Observer-Builds verfügbar.
 
 ## Hinweise
 
-- Ein selbstsigniertes HTTPS-Zertifikat ist normal; der Browser warnt davor.
+- Das Panel nutzt einfaches HTTP; öffne es nur in einem Netzwerk, dem du vertraust.
 - Schalte das Panel aus, wenn du fertig bist, um Speicher für MQTT freizugeben.

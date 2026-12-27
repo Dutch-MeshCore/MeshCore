@@ -66,6 +66,7 @@ public:
   virtual void setGpio(uint32_t values) {}
   virtual uint8_t getStartupReason() const = 0;
   virtual bool getBootloaderVersion(char* version, size_t max_len) { return false; }
+  virtual void setOTAPassword(const char* password) { }   // of the update page, before startOTAUpdate()
   // Retain the legacy two-argument hook for RP2040 boards while allowing
   // observer-capable boards to request a forced access point.
   virtual bool startOTAUpdate(const char* id, char reply[]) { return false; }   // not supported
