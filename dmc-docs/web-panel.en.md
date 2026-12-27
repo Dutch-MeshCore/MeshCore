@@ -34,8 +34,9 @@ differs from what the node receives, so also to a local name such as `http://nod
 `request from another site` (error 403), or your browser is sent to the IP address of the node.
 
 With a port forward on your router, a public name such as `node.example.com:8080` leads to the
-IP address of the node in your own network. That address does not open from outside. Use your
-public IP address with the port instead of the name.
+IP address of the node in your own network. That address does not open from outside.
+The panel uses plain HTTP, so do not open it to the internet. From outside, use a VPN to your
+own network.
 
 The panel cannot be shown inside another website, for example in a frame on a dashboard.
 

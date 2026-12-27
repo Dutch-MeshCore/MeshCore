@@ -36,8 +36,9 @@ inloggen met `request from another site` (fout 403), of stuurt de node je browse
 zijn IP-adres.
 
 Bij een doorgestuurde poort op je router leidt een publieke naam zoals `node.example.com:8080`
-naar het IP-adres van de node in je eigen netwerk. Dat adres opent niet van buitenaf. Gebruik
-dan je publieke IP-adres met de poort in plaats van de naam.
+naar het IP-adres van de node in je eigen netwerk. Dat adres opent niet van buitenaf. Het
+paneel gebruikt gewoon HTTP, dus zet het niet open naar het internet. Gebruik van buitenaf een
+VPN naar je eigen netwerk.
 
 Het paneel kan niet binnen een andere website worden getoond, bijvoorbeeld in een frame op
 een dashboard.

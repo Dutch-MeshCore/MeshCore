@@ -38,7 +38,8 @@ der Node leitet deinen Browser zu seiner IP-Adresse weiter.
 
 Bei einer Portweiterleitung im Router führt ein öffentlicher Name wie `node.example.com:8080`
 zur IP-Adresse des Nodes in deinem eigenen Netzwerk. Diese Adresse öffnet sich nicht von
-außen. Verwende dann deine öffentliche IP-Adresse mit dem Port statt des Namens.
+außen. Das Panel verwendet einfaches HTTP, also öffne es nicht zum Internet. Nutze von außen
+ein VPN in dein eigenes Netzwerk.
 
 Das Panel lässt sich nicht innerhalb einer anderen Website anzeigen, zum Beispiel in einem
 Frame auf einem Dashboard.
