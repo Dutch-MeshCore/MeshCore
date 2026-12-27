@@ -18,7 +18,7 @@ class WebConfigRoutesTest(unittest.TestCase):
     # "//..." as "/" because the library hands those to the "/" route.
     def test_every_route_is_the_page_or_api(self):
         paths = re.findall(r'_server->on\("([^"]*)"', function_body("registerRoutes"))
-        self.assertGreaterEqual(len(paths), 14)
+        self.assertGreaterEqual(len(paths), 15)
         for path in paths:
             self.assertTrue(path == "/" or path.startswith("/api/"), path)
 
@@ -71,6 +71,21 @@ class WebConfigRoutesTest(unittest.TestCase):
         redirect = self.case("RedirectHome")
         self.assertIn("IPAddress ip(req->client()->getLocalAddress4().addr);", redirect)
         self.assertEqual(redirect.count("req->client()"), 1)
+
+    def test_neighbours_answers_after_the_login(self):
+        body = function_body("handleNeighbours")
+        first_use = body.index("_neighbours")
+        for refusal in ("if (_mode == MODE_OFF) { req->send(503); return; }",
+                        "req->send(403,", "if (!checkAuth(req)) { req->send(401,"):
+            self.assertEqual(body.count(refusal), 1, refusal)
+            self.assertLess(body.index(refusal), first_use, refusal)
+
+    # It is still being sent when `stop webconfig` has freed the session.
+    def test_the_answer_does_not_need_the_session(self):
+        body = function_body("handleNeighbours")
+        calls = re.findall(r'beginChunkedResponse\(\s*"application/json",\s*\[([^\]]*)\]', body)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual([capture.strip() for capture in calls[0].split(",")], ["snapshot", "writer"])
 
 
 if __name__ == "__main__":
