@@ -108,7 +108,8 @@ public:
       }
       if (found) {
         if (!shared) {
-          m.kind = isNewest(*found) ? found->kind : RequestKind::Binary;
+          bool live = isNewest(*found) && found->kind != RequestKind::PathDiscovery;
+          m.kind = live ? found->kind : RequestKind::Binary;
           m.who[m.count++] = found->who;
         }
         found->kind = RequestKind::None;
@@ -139,20 +140,23 @@ public:
     return m;
   }
 
-  // A path discovery answer. False if nobody, or more than one client, sent this tag.
+  // A path discovery answer. False if nobody, or more than one client, sent this tag, or if it is not
+  // the client's newest request. Then it is an ordinary answer, for response().
   bool discovery(uint32_t tag, CompanionClientRef& who) {
-    bool found = false, shared = false;
+    Entry* found = nullptr;
     for (int c = 0; c < CLIENTS; c++) {
       for (int i = 0; i < EACH; i++) {
         Entry& e = _entries[c][i];
         if (e.kind != RequestKind::PathDiscovery || e.tag != tag) continue;
-        if (found && !sameClient(who, e.who)) shared = true;
-        who = e.who;
-        found = true;
-        e.kind = RequestKind::None;
+        if (found && !sameClient(found->who, e.who)) return false;
+        if (!found || e.seq > found->seq) found = &e;
       }
     }
-    return found && !shared;
+    if (!found || !isNewest(*found)) return false;
+    who = found->who;
+    done(who, found->node, tag, found->at);
+    found->kind = RequestKind::None;
+    return true;
   }
 
 private:
@@ -249,7 +253,8 @@ private:
   }
 
   static bool byTag(RequestKind kind) {
-    return kind == RequestKind::Status || kind == RequestKind::Telemetry || kind == RequestKind::Binary;
+    return kind == RequestKind::Status || kind == RequestKind::Telemetry || kind == RequestKind::Binary
+        || kind == RequestKind::PathDiscovery;
   }
 
   bool isNewest(const Entry& e) const { return e.seq == _newest[e.who.target]; }

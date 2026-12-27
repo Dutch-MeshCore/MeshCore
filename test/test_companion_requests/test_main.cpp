@@ -63,11 +63,29 @@ TEST_F(RequestsTest, DiscoveryNeedsKindAndTag) {
   q.note(A, RequestKind::Binary, 9, 42, 0);
   EXPECT_FALSE(q.discovery(42, r));
   q.note(B, RequestKind::PathDiscovery, 9, 43, 0);
-  EXPECT_EQ(0, q.response(9, 43, true, 1).count);
+  EXPECT_EQ(0, q.response(4, 43, true, 1).count);
   EXPECT_FALSE(q.discovery(41, r));
   ASSERT_TRUE(q.discovery(43, r));
   EXPECT_TRUE(sameClient(B, r));
   EXPECT_FALSE(q.discovery(43, r));
+}
+
+// As with the other kinds: the frame of its own only for the newest request of a client.
+TEST_F(RequestsTest, EarlierDiscoveryIsAnsweredAsBinary) {
+  q.note(A, RequestKind::PathDiscovery, 9, 5, 0);
+  q.note(B, RequestKind::Status, 9, 6, 1);                  // of another client: changes nothing
+  CompanionClientRef who;
+  q.note(A, RequestKind::Status, 4, 7, 2);
+  EXPECT_FALSE(q.discovery(5, who));
+  auto m = q.response(9, 5, true, 3);
+  EXPECT_EQ(RequestKind::Binary, m.kind); ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(A, m.who[0]));
+  EXPECT_EQ(0, q.response(9, 5, true, 4).count);            // and not the status of B
+
+  q.note(A, RequestKind::PathDiscovery, 9, 8, 5);
+  q.note(A, RequestKind::Status, 4, 9, 6);
+  q.note(B, RequestKind::PathDiscovery, 9, 8, 7);
+  EXPECT_FALSE(q.discovery(8, who));                        // two clients: nobody
+  EXPECT_EQ(0, q.response(9, 8, true, 8).count);
 }
 
 TEST_F(RequestsTest, OldLoginStillMatchesWhenAlone) {
