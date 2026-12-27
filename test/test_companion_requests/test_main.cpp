@@ -201,11 +201,10 @@ TEST_F(RequestsTest, ReconnectedClientDoesNotChangeTheOwner) {
   ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(again, m.who[0]));
 }
 
-TEST_F(RequestsTest, ClientLosesOnlyItsOwnOldest) {
+TEST_F(RequestsTest, MoreRequestsThanPlaces) {
   q.note(B, RequestKind::Binary, 9, 100, 0);
   for (uint32_t tag = 1; tag <= 9; tag++) q.note(A, RequestKind::Binary, 9, tag, 0);
-  EXPECT_EQ(0, q.response(9, 1, true, 1).count);
-  for (uint32_t tag = 2; tag <= 9; tag++) EXPECT_EQ(1, q.response(9, tag, true, 1).count) << tag;
+  for (uint32_t tag = 1; tag <= 9; tag++) EXPECT_EQ(1, q.response(9, tag, true, 1).count) << tag;
   EXPECT_EQ(1, q.response(9, 100, true, 1).count);
 }
 
@@ -220,18 +219,20 @@ TEST_F(RequestsTest, OtherKindsAndUnknownClientsAreNotNoted) {
   EXPECT_EQ(RequestKind::Binary, q.response(9, 2, true, 1).kind);
 }
 
-TEST_F(RequestsTest, AnswerToADroppedRequestGoesToNobody) {
+TEST_F(RequestsTest, AnswerToADroppedRequestGoesToItsAskerOnly) {
   q.note(B, RequestKind::Status, 9, 50, 0);
   for (uint32_t tag = 1; tag <= 9; tag++) q.note(A, RequestKind::Binary, 9, tag, tag);
-  EXPECT_EQ(0, q.response(9, 1, true, 20).count);
-  auto m = q.response(9, 50, true, 21);                    // B still gets its own answer
+  auto m = q.response(9, 1, true, 20);
+  EXPECT_EQ(RequestKind::Binary, m.kind); ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(A, m.who[0]));
+  m = q.response(9, 50, true, 21);                    // B still gets its own answer
   EXPECT_EQ(RequestKind::Status, m.kind); ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(B, m.who[0]));
 }
 TEST_F(RequestsTest, DroppedRequestDoesNotEndAnotherClientsLogin) {
   q.note(B, RequestKind::Login, 9, 0, 0);
   for (uint32_t tag = 1; tag <= 9; tag++) q.note(A, RequestKind::Binary, 9, tag, tag);
-  EXPECT_EQ(0, q.response(9, 1, true, 20).count);
-  auto m = q.response(9, 12345, true, 21);
+  auto m = q.response(9, 1, true, 20);
+  EXPECT_EQ(RequestKind::Binary, m.kind); ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(A, m.who[0]));
+  m = q.response(9, 12345, true, 21);
   EXPECT_EQ(RequestKind::Login, m.kind); ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(B, m.who[0]));
 }
 TEST_F(RequestsTest, OwnDroppedRequestChangesNothing) {
@@ -348,7 +349,8 @@ TEST_F(RequestsTest, DroppedRequestOfAnEarlierConnection) {
   q.note(A, RequestKind::Binary, 9, 1, 0);
   for (uint32_t tag = 2; tag <= 8; tag++) q.note(A, RequestKind::Binary, 4, tag, tag);
   q.note(A2, RequestKind::Status, 9, 50, 10);
-  EXPECT_EQ(0, q.response(9, 1, true, 19).count);           // surely the answer to the dropped one
+  auto m = q.response(9, 1, true, 19);              // surely the answer to the dropped one
+  EXPECT_EQ(RequestKind::Binary, m.kind); ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(A, m.who[0]));
   EXPECT_EQ(1, q.response(9, 77, true, 20).count);
 }
 TEST_F(RequestsTest, BinaryAnswerStaysWithItsConnection) {

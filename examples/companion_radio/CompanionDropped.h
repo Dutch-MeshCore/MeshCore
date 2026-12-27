@@ -67,6 +67,19 @@ public:
     return false;
   }
 
+  // Who asked the dropped question with this key? False if nobody, or more than one client.
+  bool asker(uint32_t node, uint32_t key, uint32_t now, CompanionClientRef& who) {
+    expire(now);
+    bool found = false;
+    for (int i = 0; i < _count; i++) {
+      if (_entries[i].node != node || _entries[i].key != key) continue;
+      if (found && !sameClient(who, _entries[i].who)) return false;
+      who = _entries[i].who;
+      found = true;
+    }
+    return found;
+  }
+
   // Is this surely the key of a dropped question?
   bool isKey(uint32_t node, uint32_t key, uint32_t now) {
     expire(now);

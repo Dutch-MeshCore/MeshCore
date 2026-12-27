@@ -152,6 +152,12 @@ public:
     // A login belongs to the radio, so every client that logs in to this node may know the result.
     if (m.count == 0) takeByNode(RequestKind::Login, node, tag, has_payload, now, m);
     if (m.count == 0 && has_payload) takeByNode(RequestKind::Status, node, tag, has_payload, now, m);
+    // The request lost its place, but its tag still tells whose it was.
+    if (m.count == 0 && has_payload && _dropped.asker(node, tag, now, m.who[0])) {
+      m.kind = RequestKind::Binary;
+      m.count = 1;
+      m.maybe_binary = false;
+    }
     return m;
   }
 
@@ -317,6 +323,7 @@ private:
     return false;
   }
 
+  // If two targets wait for the status of an old node, both get the first answer: it holds no secret.
   void takeByNode(RequestKind kind, uint32_t node, uint32_t tag, bool has_payload, uint32_t now, Match& m) {
     // first decide, then remove: a request that goes must still count as the newer one
     bool lost[CLIENTS][EACH];
