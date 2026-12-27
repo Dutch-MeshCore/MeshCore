@@ -437,6 +437,67 @@ TEST_F(PushTest, FullTable) {
   for (uint32_t n = 5; n <= 19; n++) EXPECT_TRUE(goesTo(A, n, 1, n)) << n;
 }
 
+// ---- a push with the tag of a request: its answer may not go out as a push ----
+
+struct SameTagTest : PushTest {
+  const CompanionClientRef A2{0, 3};   // the next connection on the door of A
+};
+
+TEST_F(SameTagTest, PushTakesTheRequestThenTheRealAnswerComes) {
+  q.note(A, RequestKind::Binary, 9, 500, 0);
+  command(B, 500, 1);
+  q.response(9, 500, true, 3);
+  EXPECT_EQ(0, q.response(9, 500, true, 4).count);
+}
+
+TEST_F(SameTagTest, DroppedRequestOfAnother) {
+  q.note(A, RequestKind::Binary, 9, 500, 0);
+  command(B, 500, 1);
+  for (int i = 0; i < 8; i++) q.note(A, RequestKind::Binary, 9, 600 + i, 2 + i);
+  EXPECT_EQ(0, q.response(9, 500, true, 20).count);
+}
+
+TEST_F(SameTagTest, SecondCopyAfterUnsubscribe) {
+  command(A, 500, 0);
+  command(A, 0, 1, 3600, 9);
+  q.note(B, RequestKind::Binary, 9, 500, 2);
+  auto m = q.response(9, 500, true, 3);
+  ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(B, m.who[0]));
+  EXPECT_EQ(0, q.response(9, 500, true, 4).count);
+}
+
+TEST_F(SameTagTest, OwnRequestOnlyToTheConnection) {
+  q.note(A, RequestKind::Binary, 9, 500, 0);
+  command(A, 500, 1);
+  q.response(9, 500, true, 2);
+  auto m = q.response(9, 500, true, 3);
+  ASSERT_EQ(1, m.count); EXPECT_FALSE(m.push);
+  m = q.response(9, 500, true, 200000);
+  ASSERT_EQ(1, m.count); EXPECT_TRUE(m.push);
+}
+
+TEST_F(SameTagTest, EarlierConnectionOnTheSameDoor) {
+  q.note(A, RequestKind::Binary, 9, 500, 0);
+  q.response(9, 500, true, 1);
+  command(A2, 500, 2);
+  EXPECT_EQ(0, q.response(9, 500, true, 3).count);
+}
+
+TEST_F(SameTagTest, ExpiredRecord) {
+  command(A, 500, 0);
+  EXPECT_EQ(0, q.response(9, 500, true, 3600000u + 120001u).count);
+}
+
+TEST_F(SameTagTest, NormalPush) {
+  q.note(A, RequestKind::Binary, 9, 7, 0);
+  command(A, 500, 0);
+  q.response(9, 7, true, 1);
+  for (int i = 0; i < 40; i++) {
+    auto m = q.response(9, 500, true, 60000 * (i + 1));
+    ASSERT_EQ(1, m.count); EXPECT_TRUE(m.push);
+  }
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

@@ -22,7 +22,7 @@ public:
     RequestKind kind;   // None = nobody waits. Binary also for a request that is not the client's newest
     int count;
     CompanionClientRef who[CLIENTS];
-    bool push;          // pushed telemetry: for the door of who[0], also after a reconnect
+    bool push;          // surely pushed telemetry: for the door of who[0], also after a reconnect
   };
 
   void note(const CompanionClientRef& who, RequestKind kind, uint32_t node, uint32_t tag, uint32_t now) {
@@ -112,7 +112,7 @@ public:
           m.who[m.count++] = found->who;
         }
         found->kind = RequestKind::None;
-        done(found->who, node, tag);
+        done(found->who, node, tag, now);
         return m;
       }
     }
@@ -122,9 +122,12 @@ public:
       for (int i = 0; i < PUSHES; i++) {
         const Push& p = _pushes[i];
         if (!p.used || p.node != node || p.tag != tag) continue;
+        bool mine, others;
+        sameTag(p, now, mine, others);
+        if (others) return m;
         m.kind = RequestKind::Binary;
         m.who[m.count++] = p.who;
-        m.push = true;
+        m.push = !mine;   // in doubt for the connection only
         return m;
       }
     }
@@ -199,14 +202,33 @@ private:
     return _pushes[best];
   }
 
-  static const int DONE = 16;
-  struct Done { CompanionClientRef who; uint32_t node, tag; };
+  static const int DONE = 32;
+  struct Done {
+    CompanionClientRef who;
+    uint32_t node, tag, at;
+  };
   Done _done[DONE] = {};   // the last answered tags, so a second copy goes to nobody else
   int _next_done = 0;
 
-  void done(const CompanionClientRef& who, uint32_t node, uint32_t tag) {
-    _done[_next_done] = { who, node, tag };
+  void done(const CompanionClientRef& who, uint32_t node, uint32_t tag, uint32_t now) {
+    _done[_next_done] = { who, node, tag, now };
     _next_done = (_next_done + 1) % DONE;
+  }
+
+  static bool isDone(const Done& d, uint32_t node, uint32_t tag, uint32_t now) {
+    return d.who.conn != 0 && d.node == node && d.tag == tag && (uint32_t)(now - d.at) <= COMPANION_NODE_MATCH_MAX_AGE;
+  }
+
+  // Could this be a (second) answer to a request that had the same tag as the push?
+  // mine: to one of this connection, others: to one of another.
+  void sameTag(const Push& p, uint32_t now, bool& mine, bool& others) {
+    others = _dropped.other(p.who, p.node, p.tag, true, now);
+    mine = _dropped.own(p.who, p.node, p.tag);
+    for (const Done& d : _done) {
+      if (!isDone(d, p.node, p.tag, now)) continue;
+      if (sameClient(d.who, p.who)) mine = true;
+      else others = true;
+    }
   }
 
   // Could this answer be for a request of another connection? `whole`: its bytes go out as they are.
@@ -289,11 +311,11 @@ private:
     for (int c = 0; c < CLIENTS; c++) {
       if (!latest[c]) continue;
       m.who[m.count++] = latest[c]->who;
-      done(latest[c]->who, node, tag);   // a second copy goes to nobody else
+      done(latest[c]->who, node, tag, now);   // a second copy goes to nobody else
       for (int i = 0; i < EACH; i++) {
         Entry& e = _entries[c][i];
         if (e.kind != kind || e.node != node || (kind == RequestKind::Status && e.tag_only)) continue;
-        if (kind == RequestKind::Status) done(e.who, node, e.tag);   // its own answer may still come
+        if (kind == RequestKind::Status) done(e.who, node, e.tag, now);   // its own answer may still come
         e.kind = RequestKind::None;
       }
     }

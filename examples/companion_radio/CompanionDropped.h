@@ -43,6 +43,14 @@ public:
     }
     return false;
   }
+  // The same, only if that question had this key.
+  bool own(const CompanionClientRef& who, uint32_t node, uint32_t key) const {
+    if (_rest_used && (_rest.who.conn == 0 || sameClient(_rest.who, who))) return true;
+    for (int i = 0; i < _count; i++) {
+      if (_entries[i].node == node && _entries[i].key == key && sameClient(_entries[i].who, who)) return true;
+    }
+    return false;
+  }
 
 private:
   struct Entry { CompanionClientRef who; uint32_t node, key, at; };
