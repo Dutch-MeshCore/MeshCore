@@ -1,0 +1,114 @@
+#include <gtest/gtest.h>
+#include "../../examples/companion_radio/CompanionCliAskers.h"
+
+static const CompanionClientRef A{0, 1}, B{1, 2};
+static const uint32_t MAX_AGE = CompanionCliAskers<>::COMPANION_CLI_ANSWER_MAX_AGE;
+
+struct CliAskersTest : ::testing::Test {
+  CompanionCliAskers<> a;
+  uint8_t node[6] = {1, 2, 3, 4, 5, 6};
+};
+
+TEST_F(CliAskersTest, PrefixFindsTheAsker) {
+  a.note(A, node, "01|get name", 0); a.note(B, node, "02|ver", 0);
+  EXPECT_TRUE(sameClient(B, a.owner(node, "02|v1", 1)));
+  EXPECT_TRUE(sameClient(A, a.owner(node, "01|x", 1)));
+  EXPECT_EQ(0u, a.owner(node, "01|x", 1).conn);        // answered already
+}
+TEST_F(CliAskersTest, AmbiguousAnswerGoesToNobody) {
+  a.note(A, node, "get name", 0); a.note(B, node, "ver", 0);
+  EXPECT_EQ(0u, a.owner(node, "> x", 1).conn);
+  EXPECT_EQ(0u, a.owner(node, "> y", 1).conn);         // and stays so for the next one
+}
+TEST_F(CliAskersTest, FullTableKeepsTheOtherClientsQuestion) {
+  a.note(A, node, "ver", 0);
+  for (int i = 0; i < 20; i++) a.note(B, node, "ver", 1);
+  EXPECT_EQ(0u, a.owner(node, "v1", 2).conn);
+}
+TEST_F(CliAskersTest, OldQuestionHasNoOwner) {
+  a.note(A, node, "ver", 0);
+  EXPECT_EQ(0u, a.owner(node, "v1", MAX_AGE + 1).conn);
+}
+TEST_F(CliAskersTest, OneAskerNeedsNoPrefix) {
+  a.note(A, node, "ver", 0); a.note(A, node, "get name", 0);
+  EXPECT_TRUE(sameClient(A, a.owner(node, "v1", 1)));
+  EXPECT_TRUE(sameClient(A, a.owner(node, "> x", 1)));
+}
+
+TEST_F(CliAskersTest, TwoAskersWithTheSamePrefix) {
+  a.note(A, node, "01|get password", 0); a.note(B, node, "01|ver", 0);
+  EXPECT_EQ(0u, a.owner(node, "01|x", 1).conn);
+  EXPECT_EQ(0u, a.owner(node, "01|y", 1).conn);
+}
+TEST_F(CliAskersTest, SamePrefixTwiceFromOneClient) {
+  a.note(A, node, "01|ver", 0); a.note(A, node, "01|get name", 0);
+  EXPECT_TRUE(sameClient(A, a.owner(node, "01|x", 1)));
+  EXPECT_TRUE(sameClient(A, a.owner(node, "01|y", 1)));
+  EXPECT_EQ(0u, a.owner(node, "01|z", 1).conn);
+}
+// An answer with a prefix that no open question has is not given to somebody else.
+TEST_F(CliAskersTest, UnknownPrefixGoesToNobody) {
+  a.note(B, node, "ver", 0);
+  EXPECT_EQ(0u, a.owner(node, "07|secret", 1).conn);
+  EXPECT_TRUE(sameClient(B, a.owner(node, "v1", 1)));
+}
+TEST_F(CliAskersTest, AnswerWithoutPrefixConsidersEveryOpenQuestion) {
+  a.note(A, node, "01|ver", 0); a.note(B, node, "ver", 0);
+  EXPECT_EQ(0u, a.owner(node, "v1", 1).conn);
+  EXPECT_TRUE(sameClient(A, a.owner(node, "01|v1", 1)));
+  EXPECT_TRUE(sameClient(B, a.owner(node, "v1", 1)));
+}
+TEST_F(CliAskersTest, OtherNodeDoesNotCount) {
+  uint8_t other[6] = {1, 2, 3, 4, 5, 7};
+  a.note(A, node, "ver", 0); a.note(B, other, "ver", 0);
+  EXPECT_TRUE(sameClient(A, a.owner(node, "v1", 1)));
+  EXPECT_EQ(0u, a.owner(node, "v1", 1).conn);
+  EXPECT_TRUE(sameClient(B, a.owner(other, "v1", 1)));
+}
+TEST_F(CliAskersTest, ReconnectedClientIsAnotherAsker) {
+  const CompanionClientRef again{0, 9};
+  a.note(A, node, "get password", 0); a.note(again, node, "ver", 0);
+  EXPECT_EQ(0u, a.owner(node, "> x", 1).conn);
+}
+TEST_F(CliAskersTest, QuestionOfADepartedClientStillCounts) {
+  a.note({0, 0}, node, "get password", 0); a.note(B, node, "ver", 0);
+  EXPECT_EQ(0u, a.owner(node, "> x", 1).conn);
+}
+TEST_F(CliAskersTest, ShortTextsHaveNoPrefix) {
+  a.note(A, node, "", 0); a.note(A, node, "a", 0); a.note(A, node, "ab", 0);
+  EXPECT_TRUE(sameClient(A, a.owner(node, "", 1)));
+  EXPECT_TRUE(sameClient(A, a.owner(node, "|", 1)));
+}
+TEST_F(CliAskersTest, LimitAndClockRollover) {
+  const uint32_t at = 0xFFFFFF00u;
+  a.note(A, node, "ver", at); a.note(A, node, "ver", at);
+  EXPECT_TRUE(sameClient(A, a.owner(node, "v1", at + 500)));    // after the rollover
+  EXPECT_TRUE(sameClient(A, a.owner(node, "v1", at + MAX_AGE)));
+  a.note(A, node, "ver", at);
+  EXPECT_EQ(0u, a.owner(node, "v1", at + MAX_AGE + 1).conn);
+  EXPECT_EQ(0u, a.owner(node, "v1", at + 1).conn);              // gone for good
+}
+
+TEST(CliAskersFull, ClientWithTheMostLosesItsOldest) {
+  CompanionCliAskers<4> a;
+  uint8_t n1[6] = {1}, n2[6] = {2}, n3[6] = {3}, n4[6] = {4}, n5[6] = {5};
+  a.note(A, n1, "ver", 0); a.note(B, n2, "ver", 0); a.note(B, n3, "ver", 0); a.note(B, n4, "ver", 0);
+  a.note(A, n5, "ver", 0);                                  // B has the most
+  EXPECT_EQ(0u, a.owner(n2, "v1", 1).conn);
+  EXPECT_TRUE(sameClient(A, a.owner(n1, "v1", 1)));
+  EXPECT_TRUE(sameClient(B, a.owner(n3, "v1", 1)));
+}
+
+TEST(CliAskersFull, EqualShareLosesItsOwn) {
+  CompanionCliAskers<4> a;
+  uint8_t n1[6] = {1}, n2[6] = {2}, n3[6] = {3}, n4[6] = {4}, n5[6] = {5};
+  a.note(A, n1, "ver", 0); a.note(A, n2, "ver", 0); a.note(B, n3, "ver", 0); a.note(B, n4, "ver", 0);
+  a.note(B, n5, "ver", 0);
+  EXPECT_EQ(0u, a.owner(n3, "v1", 1).conn);
+  EXPECT_TRUE(sameClient(A, a.owner(n1, "v1", 1)));
+}
+
+int main(int argc, char** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}
