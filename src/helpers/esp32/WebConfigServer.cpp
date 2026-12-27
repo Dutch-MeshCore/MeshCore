@@ -22,6 +22,7 @@
 #include <helpers/WifiPowerSavePolicy.h>
 #include <helpers/bridges/MQTTBridge.h>
 
+#include "EntropyGuard.h"
 #include "HttpPort80Lease.h"
 
 #include "WebConfigHtml.h"
@@ -30,41 +31,10 @@
 // so an untouched password field never overwrites the stored value.
 static const char SECRET_SENTINEL[] = "********";
 
-// P4 keeps its SAR ADC entropy source enabled at application startup.
-#ifndef CONFIG_IDF_TARGET_ESP32P4
-// The ESP hardware RNG has a continuous entropy source only while an RF block
-// is running. Ethernet LAN mode deliberately keeps Wi-Fi and Bluetooth down,
-// so briefly start an unassociated station while creating login secrets. The
-// bootloader RNG helper is intentionally not used here: ESP-IDF limits it to
-// early boot, before normal RF/ADC/I2S operation begins.
-class WebConfigEntropyGuard {
-  wifi_mode_t _previous_mode;
-  bool _started_wifi;
-  bool _ready;
-
- public:
-  WebConfigEntropyGuard()
-      : _previous_mode(WiFi.getMode()), _started_wifi(false), _ready(true) {
-    if (_previous_mode == WIFI_MODE_NULL) {
-      _ready = WiFi.mode(WIFI_MODE_STA);
-      _started_wifi = _ready;
-    }
-  }
-
-  ~WebConfigEntropyGuard() {
-    if (_started_wifi) WiFi.mode(_previous_mode);
-  }
-
-  bool ready() const { return _ready; }
-};
-#endif
-
 static bool fillRandomBytes(uint8_t* output, size_t byte_count) {
   if (!output || byte_count == 0) return false;
-#ifndef CONFIG_IDF_TARGET_ESP32P4
-  WebConfigEntropyGuard entropy;
+  EntropyGuard entropy;
   if (!entropy.ready()) return false;
-#endif
 
   esp_fill_random(output, byte_count);
   return true;
