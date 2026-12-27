@@ -48,6 +48,7 @@ void SerialEthernetInterface::onClientConnected() {
   _state = RECV_STATE_IDLE;
   _frame_len = 0;
   _rx_len = 0;
+  send_queue_len = 0;   // DMC: a queued frame belongs to one connection
 }
 
 size_t SerialEthernetInterface::checkRecvFrame(uint8_t dest[]) {

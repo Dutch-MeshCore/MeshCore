@@ -86,6 +86,8 @@ void CH390EthernetInterface::loop() {
       }
       client = newClient;
       onClientConnected();
+      _isConnected = false;   // DMC: one pass without a connection shows that the client was replaced
+      return;
     }
   }
 

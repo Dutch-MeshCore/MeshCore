@@ -66,7 +66,10 @@ size_t SerialWifiInterface::checkRecvFrame(uint8_t dest[]) {
 
     // forget received frame header
     resetReceivedFrameHeader();
-    
+
+    // DMC: a queued frame belongs to one connection, and one pass without a connection shows the change
+    clearBuffers();
+    return 0;
   }
 
   if (client.connected()) {
