@@ -98,7 +98,11 @@ contact twice. No contact is skipped.
 The radio keeps up to 256 messages for the apps. An app that was away gets the
 messages it has not read when it comes back.
 
-Text from another person's radio is always an ordinary message for both apps.
+Text from another person's radio is an ordinary message for both apps. One
+exception: if an app sent that radio a command, the answer is shown only in that
+app. The radio cannot tell such an answer from a command that the person sends
+to you, so a command that comes while an app waits for the answer is also shown
+only in that app. If just one app is connected, it always gets the text.
 
 When the memory is full, the radio drops the oldest message of the first group
 that is not empty:

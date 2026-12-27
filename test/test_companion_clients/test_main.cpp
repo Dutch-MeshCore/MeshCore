@@ -135,7 +135,7 @@ TEST_F(ClientsTest, WhatIsAConsoleQuestionAndWhatIsAnAnswer) {
     { 'r', 1, 1, false }, { 'r', 3, 1, false }, { 'r', 0, 1, false },   // a repeater also runs plain text
     { 'r', 0, 0, false }, { 'r', 1, 0, false },                         // and older ones answer with it
     { 'o', 1, 1, false }, { 'o', 3, 1, false },                         // room server, sensor
-    { 'a', 1, 1, true },  { 'a', 3, 1, true },                          // a person's radio
+    { 'a', 1, 1, false }, { 'a', 3, 1, false }, { 'a', 0, 1, true },    // a person's radio
     { 'a', 0, 0, true },  { 'a', 1, 0, true }, { 'a', 0, 2, true }, { 'a', 0, 3, true },   // ordinary messages
   };
   for (const auto& t : cases) {
@@ -179,10 +179,57 @@ TEST_F(ClientsTest, CommandFromAPersonIsAnOrdinaryMessage) {
   EXPECT_EQ(Texts{}, read(phone)); EXPECT_EQ(Texts{}, read(tcp));
 }
 
-TEST_F(ClientsTest, AnswerOfAPersonIsAnOrdinaryMessageToo) {
-  ask(phone, text('a', 1, "ver"));
-  c.message('a', 1, "v1");
-  EXPECT_EQ(Texts{ "v1" }, read(phone)); EXPECT_EQ(Texts{ "v1" }, read(tcp));
+// But a person's radio can also answer a console: "get wifi.pwd", if it allows that.
+TEST_F(ClientsTest, ConsoleAnswerOfAPersonsRadio) {
+  ask(phone, text('a', 3, "get wifi.pwd"));
+  c.message('a', 1, "> secret");
+  EXPECT_EQ(Texts{ "> secret" }, read(phone)); EXPECT_EQ(Texts{}, read(tcp));
+
+  ask(phone, text('a', 3, "get wifi.pwd")); ask(tcp, text('a', 3, "ver"));
+  c.message('a', 1, "> secret");                         // in doubt
+  EXPECT_EQ(Texts{}, read(phone)); EXPECT_EQ(Texts{}, read(tcp));
+
+  c.now += 121000;
+  ask(phone, text('a', 3, "get wifi.pwd"));
+  reconnect(phone);
+  c.message('a', 1, "> secret");
+  EXPECT_EQ(Texts{}, read(phone)); EXPECT_EQ(Texts{}, read(tcp));
+
+  c.now += 121000;
+  c.message('a', 1, "status please");
+  EXPECT_EQ(Texts{ "status please" }, read(phone)); EXPECT_EQ(Texts{ "status please" }, read(tcp));
+}
+
+// The same text can be a command of that person. An app that is alone gets it in any case, as without the layer.
+TEST_F(ClientsTest, OneClientGetsEveryTextOfAPerson) {
+  for (int i = 0; i < 4; i++) ask(tcp, text('a', 1, "ver"));
+  tcp.disconnect(); run();
+  c.message('a', 1, "one");                              // the other one asked, but it left
+  EXPECT_EQ(Texts{ "one" }, read(phone));
+
+  ask(phone, text('a', 1, "07|ver"));
+  reconnect(phone);
+  c.message('a', 1, "one"); c.message('a', 1, "two");    // an earlier connection asked
+  EXPECT_EQ((Texts{ "one", "two" }), read(phone));
+
+  ask(phone, text('a', 1, "ver"));                       // in doubt with the one that left
+  c.message('a', 1, "one"); c.message('a', 1, "two");
+  EXPECT_EQ((Texts{ "one", "two" }), read(phone));
+
+  for (int i = 0; i < 60; i++) ask(phone, text('a' + i % 5, 1, "ver"));
+  phone.got.clear();
+  c.message('b', 1, "one"); c.message('h', 1, "two");    // more questions than can be remembered
+  EXPECT_EQ((Texts{ "one", "two" }), read(phone));
+
+  tcp.connect(); run();
+  EXPECT_EQ(Texts{}, read(tcp));                         // each could have been an answer
+}
+
+TEST_F(ClientsTest, OneClientDoesNotGetTheRepeaterAnswerOfAnother) {
+  ask(tcp, text('r', 1, "get password"));
+  tcp.disconnect(); run();
+  c.message('r', 1, "secret");
+  EXPECT_EQ(Texts{}, read(phone));
 }
 
 TEST_F(ClientsTest, NameWithABarIsNoPrefix) {
@@ -523,7 +570,8 @@ struct World {
   std::unique_ptr<Companion> c;
   std::vector<Event> due;
   std::vector<Bytes> sent;          // shared messages
-  bool one_app, checking = true;
+  bool one_app;
+  bool own_accord = false;          // the person also sends texts of type 1 that answer nothing
   int answers = 0, asked = 0, kept = 0;
   std::vector<Question> questions;
   std::map<Bytes, Bytes> readers;   // console answer -> the connection that may read it, "" = none
@@ -541,7 +589,7 @@ struct World {
     c.reset(new Companion(layer, links));
     c->step = 40;
     c->on_sent = [this](const Bytes& cmd, uint32_t tag) { answer(cmd, tag, "for " + reader + "."); };
-    c->repeaters['r'] = c->repeaters['s'] = c->servers['a'] = true;
+    c->repeaters['r'] = c->repeaters['s'] = true;           // 'a' is a person
     for (char k : { 'a', 'r', 's', 'd', 'e', 'f' }) c->contacts.push_back(k);
     for (App& a : apps) start(a);
   }
@@ -577,6 +625,7 @@ struct World {
   }
 
   // Who may read it: the connection that asked, or the present one of that door if it has asked too.
+  // From a person also an app that is alone.
   void consoleAnswer(const Event& e) {
     const int door = e.data[e.data.find("for ") + 4] - '0';
     const App& a = apps[door];
@@ -592,12 +641,18 @@ struct World {
     }
     const bool present = e.data.find("for " + a.me() + ".") != Bytes::npos;
     readers[text] = a.link.up && (present || own) ? a.me() : Bytes();
+    const App* alone = nullptr;
+    int up = 0;
+    for (const App& o : apps) if (o.link.up) { alone = &o; up++; }
+    const bool for_alone = up == 1 && e.node == 'a';
+    if (for_alone) readers[text] = alone->me();
     const int before = c->queue_len;
     c->message(e.node, 1, text);
     if (c->layer && a.link.up && present && !other_door && (one_app || open <= 32)) {
       EXPECT_EQ(before + 1, c->queue_len) << text << " did not reach " << a.me();
       kept++;
     }
+    if (c->layer && for_alone) { EXPECT_EQ(before + 1, c->queue_len) << text << " did not reach " << alone->me(); }
   }
 
   void later(int kind, char node, uint32_t tag, const Bytes& data, char cmd = 0) {
@@ -719,7 +774,8 @@ struct World {
     if (roll(12) || sent.size() >= 200) return;
     Bytes t = "msg " + std::to_string(sent.size());
     sent.push_back(t);
-    if (roll(2)) c->channelMessage(roll(4), t); else c->message('a', roll(2) * 2, t);
+    if (roll(2)) c->channelMessage(roll(4), t);
+    else c->message('a', own_accord && apps[0].link.up ? roll(3) : roll(2) * 2, t);
   }
   void drain(App& a) {
     for (int i = 0; i < 400; i++) {
@@ -772,6 +828,7 @@ TEST(Simulation, OneAppSeesTheSameAsWithoutTheLayer) {
     World with(seed, 1, true), without(seed, 1, false);
     for (World* w : { &with, &without }) {
       App& a = w->apps[0];
+      w->own_accord = true;
       for (int i = 0; i < 3000; i++) {
         if (w->roll(4) == 0) w->act(a);
         if (w->roll(500) == 0 && !a.waiting() && !a.listing) {   // leaves when nothing is under way

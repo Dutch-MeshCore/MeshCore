@@ -57,6 +57,16 @@ public:
     return false;
   }
 
+  // Can an answer from `node` be for a dropped question?
+  bool isAsked(uint32_t node, uint32_t now) {
+    expire(now);
+    if (_rest_used) return true;
+    for (int i = 0; i < _count; i++) {
+      if (_entries[i].node == node) return true;
+    }
+    return false;
+  }
+
   // Who asked the dropped question with this key? False if nobody, or more than one client.
   bool asker(uint32_t node, uint32_t key, uint32_t now, CompanionClientRef& who) {
     expire(now);
