@@ -102,6 +102,15 @@ TEST(CliAskersFull, ClientWithTheMostLosesItsOldest) {
   EXPECT_TRUE(sameClient(B, a.owner(n3, "v1", 1)));
 }
 
+// A question that is too old takes no place, so nobody else loses one for it.
+TEST(CliAskersFull, OldQuestionsMakeRoomFirst) {
+  CompanionCliAskers<2> a;
+  uint8_t n1[6] = {1}, n2[6] = {2}, n3[6] = {3};
+  a.note(B, n1, "ver", 0);
+  a.note(A, n2, "ver", MAX_AGE + 1); a.note(A, n3, "ver", MAX_AGE + 1);
+  EXPECT_TRUE(sameClient(A, a.owner(n2, "v1", MAX_AGE + 2)));
+}
+
 TEST(CliAskersFull, EqualShareLosesItsOwn) {
   CompanionCliAskers<4> a;
   uint8_t n1[6] = {1}, n2[6] = {2}, n3[6] = {3}, n4[6] = {4}, n5[6] = {5};

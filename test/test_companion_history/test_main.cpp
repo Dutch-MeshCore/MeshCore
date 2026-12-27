@@ -9,7 +9,7 @@ struct Frame {
 };
 
 struct HistoryTest : ::testing::Test {
-  Frame frames[4];
+  Frame frames[4] = {};
   CompanionHistory<Frame, 4> h{frames};
   uint8_t b[64];
 
@@ -20,7 +20,7 @@ struct HistoryTest : ::testing::Test {
   }
   void channel(uint8_t code, uint8_t slot, uint8_t id) {
     uint8_t f[6] = {code, 0, 0, 0, slot, id};
-    if (code == 8) f[1] = slot;
+    if (code == 8) { f[1] = slot; f[4] = 0xEE; }   // the old format has the slot in byte 1
     h.add(f, sizeof(f));
   }
   int get(int reader) {
@@ -128,10 +128,30 @@ TEST_F(HistoryTest, OtherClientReadsBetweenTakeAndTaken) {
 
 TEST_F(HistoryTest, ForgetChannelRemovesReadMessagesOfThatSlot) {
   channel(17, 3, 1); channel(27, 3, 2); channel(17, 4, 3); channel(17, 3, 4);
-  get(0); get(0); get(0);                      // 4 stays unread
+  get(0); get(0); get(0);                      // 4 stays unread, only client 0 is known
   h.forgetChannel(3);
   EXPECT_EQ(2, h.count());
   EXPECT_EQ(3, get(1)); EXPECT_EQ(4, get(1));
+}
+
+TEST_F(HistoryTest, ForgetChannelKeepsWhatOneClientHasNotRead) {
+  get(0); get(1);
+  channel(17, 3, 1); channel(17, 3, 2);
+  get(0); get(0); get(1);                      // client 1 has not read 2
+  h.forgetChannel(3);
+  EXPECT_EQ(1, h.count());
+  EXPECT_EQ(2, get(1));
+  h.forgetChannel(3);                          // now both have it
+  EXPECT_EQ(0, h.count());
+}
+
+TEST_F(HistoryTest, FrameWithoutASlotByteIsNoMessageOfASlot) {
+  channel(17, 0, 1); get(0); h.forgetChannel(0);
+  EXPECT_EQ(0, h.count());
+  const uint8_t shorter[4] = {17, 0, 0, 0};    // the place still holds slot 0 behind it
+  h.add(shorter, sizeof(shorter)); get(0);
+  h.forgetChannel(0);
+  EXPECT_EQ(1, h.count());
 }
 
 TEST_F(HistoryTest, ForgetChannelKnowsTheOldFormatAndLeavesDirectOnes) {
@@ -151,6 +171,19 @@ TEST_F(HistoryTest, BadReaderAndBadLengthAreRefused) {
   EXPECT_EQ(0, h.take(-1, b)); EXPECT_EQ(0, h.take(8, b));
   h.taken(-1, true); h.taken(8, true); h.forgetPrivate(8);
   EXPECT_EQ(1, h.unread());
+}
+
+TEST_F(HistoryTest, ReadByAllGoesBeforeAChannelMessageOneHasNotRead) {
+  get(0); get(1);
+  add('d', 1); get(0); get(1);
+  add('c', 2); get(0);
+  add('d', 3); add('d', 4); add('d', 5);                    // 1 goes, not 2
+  EXPECT_EQ(2, get(1));
+}
+TEST(CompanionMessage, FrameTooShortForTheOldFormatStays) {
+  uint8_t f[] = {16, 40, 0};
+  EXPECT_EQ(3, companionMessageForVersion(f, 3, 0));
+  EXPECT_EQ(16, f[0]);
 }
 
 TEST(CompanionMessage, OldAppGetsTheOldFormat) {

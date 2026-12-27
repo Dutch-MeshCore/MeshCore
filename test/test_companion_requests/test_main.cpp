@@ -46,6 +46,12 @@ TEST_F(RequestsTest, StatusWithoutTagStillMatchesByNode) {
   EXPECT_EQ(RequestKind::Status, m.kind); EXPECT_EQ(1, m.count);
 }
 
+TEST_F(RequestsTest, AnswerWithoutPayloadIsNotMatchedByTag) {
+  q.note(A, RequestKind::Binary, 9, 7, 0);
+  EXPECT_EQ(0, q.response(9, 7, false, 1).count);
+  EXPECT_EQ(1, q.response(9, 7, true, 2).count);
+}
+
 TEST_F(RequestsTest, SameTagFromAnotherNodeDoesNotMatch) {
   q.note(A, RequestKind::Binary, 9, 7, 0);
   auto m = q.response(4, 7, true, 1);

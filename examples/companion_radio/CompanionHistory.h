@@ -81,10 +81,11 @@ public:
     }
   }
 
-  // The slot got another key: what was read of the old channel goes.
+  // The slot got another key: what every known client has read of the old channel goes.
+  // A message that one of them has not read stays.
   void forgetChannel(uint8_t slot) {
     for (int i = _count - 1; i >= 0; i--) {
-      if ((_flags[i] & READ) && slotOf(_frames[i]) == slot) removeAt(i);
+      if (readByAll(i) && slotOf(_frames[i]) == slot) removeAt(i);
     }
   }
 
@@ -102,6 +103,8 @@ private:
 
   static bool isReader(int r) { return r >= 0 && r < READERS; }
 
+  bool readByAll(int i) const { return (_flags[i] & READ) && !(_waits[i] & _known); }
+
   static int slotOf(const Frame& f) {
     if (!f.isChannelMsg()) return -1;
     int at = f.buf[0] == 8 ? 1 : 4;
@@ -115,7 +118,7 @@ private:
     for (int i = 0; i < _count; i++) {
       int rank = (_flags[i] & READ) ? 1 : 3;
       if (!_frames[i].isChannelMsg()) rank++;
-      if ((_flags[i] & READ) && !(_waits[i] & _known)) rank = 0;
+      if (readByAll(i)) rank = 0;
       if (rank < best_rank) {
         best = i;
         best_rank = rank;
