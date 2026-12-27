@@ -3,51 +3,60 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-<title>MeshCore Config</title>
+<title>DMC node settings</title>
 <style>
 :root{
-  --bg:#f4f6f8; --card:#fff; --ink:#1a2330; --mut:#66738a; --line:#e2e7ee;
-  --acc:#1f6bd0; --acc-ink:#fff; --ok:#13703f; --err:#b52f2f; --warn:#855600;
-  --chip:#eef2f7; --in-bg:#fff; --in-line:#c8d2de; --shadow:0 1px 3px rgba(16,28,45,.08);
+  /* colours and fonts: shell/tokens.css of the DMC Branding repository */
+  color-scheme:light dark; accent-color:var(--acc);
+  --bg:#f3f5f1; --card:#ffffff; --chip:#eef2ec; --ink:#12171a; --mut:#5c6863; --faint:#64706b;
+  --line:#dde3dc; --in-bg:#ffffff; --in-line:#c6cfc6; --acc:#3e6b1c; --acc-ink:#ffffff;
+  --pri:#0b0f11; --pri-ink:#f4f6f6; --ok:#2f7d3a; --warn:#8a6a12; --err:#a8382a; --knob:#ffffff; --shadow:none;
+  --sans:'IBM Plex Sans','Segoe UI',system-ui,-apple-system,Roboto,sans-serif;
+  --mono:'IBM Plex Mono',ui-monospace,Consolas,'Fira Mono',monospace;
 }
 @media (prefers-color-scheme:dark){:root{
-  --bg:#10151c; --card:#1a212b; --ink:#e6ebf2; --mut:#8b98ab; --line:#2a3442;
-  --acc:#569cf2; --acc-ink:#0b1622; --ok:#1d9d5f; --err:#f07a7a; --warn:#c8871a; --chip:#232d3a; --in-bg:#141a22; --in-line:#3a4656; --shadow:0 1px 3px rgba(0,0,0,.4);
+  --bg:#0b0f11; --card:#11171a; --chip:#151c1f; --ink:#eef1ef; --mut:#9aa5a0; --faint:#7a8580;
+  --line:#222a2e; --in-bg:#0e1316; --in-line:#323c41; --acc:#cfe6a3; --acc-ink:#0b0f11;
+  --pri:#f4f6f6; --pri-ink:#0b0f11; --ok:#9fd49a; --warn:#e6c86e; --err:#f5a99f; --knob:#eef1ef; --shadow:none;
 }}
 *{box-sizing:border-box;margin:0}
 html{-webkit-text-size-adjust:100%}
-body{font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);padding-bottom:90px;overflow-x:hidden}
+body{font:15px/1.45 var(--sans);background:var(--bg);color:var(--ink);padding-bottom:90px;overflow-x:hidden}
 h1{font-size:17px;font-weight:650}
-h2{font-size:14px;font-weight:650;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);margin:22px 0 10px}
+h2,.tabs button,button.btn,.pill,.badge,.tile i,.sp-head{font:600 12px/1.45 var(--mono);text-transform:uppercase;letter-spacing:.08em}
+/* --chip and --card are close together in the dark, so an edge marks these */
+.tabs,.badge,.tile,.note,.cli-tip kbd{box-shadow:inset 0 0 0 1px var(--line)}
+h2{color:var(--mut);margin:22px 0 10px}
 h2:first-child{margin-top:0}
 a{color:var(--acc)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 header{display:flex;align-items:center;gap:10px;padding:12px 16px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:10}
-header svg{flex:none}
+header .wm{flex:none;font:600 20px/1 var(--mono);letter-spacing:-.02em}
+.wm i{font-style:normal;font-weight:400;color:var(--faint)}
 .hmeta{min-width:0}
 .hmeta div{font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.badge{margin-left:auto;flex:none;font-size:11px;font-weight:650;padding:3px 9px;border-radius:99px;background:var(--chip);color:var(--mut)}
-.badge.setup{background:#f3e8d3;color:#8a5c00}
-.hicon{flex:none;margin-left:8px;padding:3px 8px;border:1px solid var(--in-line);border-radius:7px;
+.badge{margin-left:auto;flex:none;padding:3px 9px;border-radius:99px;background:var(--chip);color:var(--mut)}
+.badge.setup{background:color-mix(in srgb,var(--warn) 8%,transparent);color:var(--warn)}
+.hicon{flex:none;margin-left:8px;padding:3px 8px;border:1px solid var(--in-line);border-radius:4px;
   background:var(--in-bg);color:var(--mut);cursor:pointer;line-height:1.3;
-  font:700 12px/1.3 ui-monospace,Menlo,Consolas,monospace}
+  font:700 12px/1.3 var(--mono)}
 .hicon:hover{color:var(--acc);border-color:var(--acc)}
-@media (prefers-color-scheme:dark){.badge.setup{background:#3a2f14;color:#e0b45c}}
 main{max-width:640px;margin:0 auto;padding:16px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;box-shadow:var(--shadow);margin-bottom:14px}
-.tabs{display:flex;gap:4px;background:var(--chip);padding:4px;border-radius:10px;margin-bottom:14px}
-.tabs button{flex:1;border:0;background:none;color:var(--mut);font:inherit;font-size:13.5px;font-weight:600;padding:7px 4px;border-radius:7px;cursor:pointer}
-.tabs button.on{background:var(--card);color:var(--ink);box-shadow:var(--shadow)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;box-shadow:var(--shadow);margin-bottom:14px}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;background:var(--chip);padding:4px;border-radius:8px;margin-bottom:14px}
+.tabs button{flex:1;border:0;background:none;color:var(--mut);padding:9px 4px;border-radius:4px;cursor:pointer}
+.tabs button.on{background:var(--card);color:var(--ink);box-shadow:inset 0 0 0 1px var(--in-line)}
 .f{margin-bottom:13px}
 .f label{display:block;font-size:12.5px;font-weight:600;margin-bottom:4px}
 .f .hint{font-size:12px;color:var(--mut);margin-top:3px}
 input[type=text],input[type=password],input[type=number],input[type=email],select{
   width:100%;padding:8px 10px;font:inherit;font-size:16px;color:var(--ink);background:var(--in-bg);
-  border:1px solid var(--in-line);border-radius:8px;outline:none}  /* >=16px: stops iOS zoom-on-focus (sideways-scroll in captive sheet) */
+  border:1px solid var(--in-line);border-radius:4px;outline:none}  /* >=16px: stops iOS zoom-on-focus (sideways-scroll in captive sheet) */
 input:focus,select:focus{border-color:var(--acc);box-shadow:0 0 0 2px color-mix(in srgb,var(--acc) 25%,transparent)}
 input.dirty,select.dirty{border-color:var(--warn)}
 /* packet-type allowlist: auto-fit so six slots stay readable on a phone */
 .pkg{display:grid;grid-template-columns:repeat(auto-fill,minmax(122px,1fr));gap:2px 8px;
-  border:1px solid var(--in-line);border-radius:8px;padding:8px;background:var(--in-bg)}
+  border:1px solid var(--in-line);border-radius:4px;padding:8px;background:var(--in-bg)}
 .f.dirty .pkg{border-color:var(--warn)}
 .pk{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:400;margin:0;
   min-height:26px;cursor:pointer}
@@ -64,33 +73,34 @@ input.dirty,select.dirty{border-color:var(--warn)}
 .tgl{position:relative;width:42px;height:24px;flex:none}
 .tgl input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
 .tgl u{position:absolute;inset:0;background:var(--in-line);border-radius:99px;transition:.15s;pointer-events:none}
-.tgl u:before{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;background:#fff;border-radius:50%;transition:.15s}
+.tgl u:before{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;background:var(--knob);border-radius:50%;transition:.15s}
+.tgl input:focus-visible+u{outline:2px solid var(--acc);outline-offset:2px}
 .tgl input:checked+u{background:var(--acc)}
 .tgl input:checked+u:before{background:var(--acc-ink)}
 .tgl input:checked+u:before{left:21px}
-button.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;font:inherit;font-size:14px;font-weight:650;
-  padding:9px 16px;border-radius:9px;cursor:pointer;background:var(--acc);color:var(--acc-ink)}
-button.btn.sec{background:var(--chip);color:var(--ink)}
+button.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--pri);
+  padding:10px 16px;border-radius:4px;cursor:pointer;background:var(--pri);color:var(--pri-ink)}
+button.btn.sec{background:var(--card);color:var(--ink);border-color:var(--in-line)}
 button.btn:disabled{opacity:.5;cursor:default}
-button.btn.sm{font-size:12.5px;padding:6px 10px}
+button.btn.sm{padding:6px 10px}
 .chip{display:inline-block;font-size:11px;font-weight:650;padding:2px 8px;border-radius:99px;margin-left:6px;vertical-align:1px}
-.chip.ok{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}
-.chip.err{background:color-mix(in srgb,var(--err) 15%,transparent);color:var(--err)}
+.chip.ok{background:color-mix(in srgb,var(--ok) 8%,transparent);color:var(--ok)}
+.chip.err{background:color-mix(in srgb,var(--err) 8%,transparent);color:var(--err)}
 .savebar{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--card);border-top:1px solid var(--line);
   padding:10px 16px calc(10px + env(safe-area-inset-bottom));display:none;align-items:center;gap:12px}
 .savebar.show{display:flex}
 .savebar b{font-size:13.5px}
 .savebar .sp{flex:1}
-.slot{border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px}
+.slot{border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:10px}
 .slot .st{display:flex;align-items:center;gap:8px;margin-bottom:10px}
 .slot .st b{font-size:13.5px}
-.pill{font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--chip);color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
-.pill.ok{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}
-.pill.fail,.pill.disc{background:color-mix(in srgb,var(--err) 15%,transparent);color:var(--err)}
-.pill.wait{background:color-mix(in srgb,var(--warn) 15%,transparent);color:var(--warn)}
+.pill{padding:2px 8px;border-radius:99px;background:var(--chip);color:var(--mut)}
+.pill.ok{background:color-mix(in srgb,var(--ok) 8%,transparent);color:var(--ok)}
+.pill.fail,.pill.disc{background:color-mix(in srgb,var(--err) 8%,transparent);color:var(--err)}
+.pill.wait{background:color-mix(in srgb,var(--warn) 8%,transparent);color:var(--warn)}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
-.tile{background:var(--chip);border-radius:10px;padding:10px 12px}
-.tile i{font-style:normal;display:block;font-size:11px;font-weight:650;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.tile{background:var(--chip);border-radius:4px;padding:10px 12px}
+.tile i{display:block;color:var(--mut)}
 .tile b{font-size:18px;font-weight:650}
 .tile s{text-decoration:none;font-size:12px;color:var(--mut)}
 canvas{width:100%;height:56px;display:block}
@@ -103,14 +113,14 @@ canvas{width:100%;height:56px;display:block}
    blur(), and when the keyboard is up iOS scrolls fixed overlays offscreen to
    keep the focused field visible. A panel in normal flow directly under the
    SSID field sits in that guaranteed-visible zone instead. */
-.scanpanel{border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:var(--shadow);margin:-2px 0 13px}
-.scanpanel .sp-head{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:650;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);padding:10px 12px 4px}
+.scanpanel{border:1px solid var(--line);border-radius:8px;background:var(--card);box-shadow:var(--shadow);margin:-2px 0 13px}
+.scanpanel .sp-head{display:flex;align-items:center;gap:6px;color:var(--mut);padding:10px 12px 4px}
 .scanpanel #scan-list{max-height:45vh;overflow:auto;padding:0 8px 6px}
 .steps{display:flex;gap:6px;margin-bottom:16px}
 .steps i{flex:1;height:4px;border-radius:2px;background:var(--line)}
 .steps i.on{background:var(--acc)}
 .toast{position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:40;background:var(--ink);color:var(--bg);
-  font-size:13.5px;font-weight:600;padding:9px 16px;border-radius:9px;opacity:0;transition:.25s;pointer-events:none;max-width:90vw}
+  font-size:13.5px;font-weight:600;padding:9px 16px;border-radius:4px;opacity:0;transition:.25s;pointer-events:none;max-width:90vw}
 .toast.show{opacity:1}
 .overlay{position:fixed;inset:0;z-index:50;background:var(--bg);display:none;align-items:center;justify-content:center;text-align:center;padding:24px}
 .overlay.show{display:flex}
@@ -122,18 +132,20 @@ canvas{width:100%;height:56px;display:block}
 .kv i{font-style:normal;color:var(--mut)}
 .kv b{font-weight:600;text-align:right;overflow:hidden;text-overflow:ellipsis}
 .hide{display:none!important}
-.note{font-size:12.5px;color:var(--mut);background:var(--chip);border-radius:8px;padding:9px 11px;margin-bottom:13px}
+.note{font-size:12.5px;color:var(--mut);background:var(--chip);border-radius:4px;padding:9px 11px;margin-bottom:13px}
 
 /* ---------------- CLI terminal ----------------
    Deliberately not themed: a console reads as a console in either colour
    scheme, and the reply colours below are tuned against this one background. */
-.term{--tf:#d7e0ea;--tdim:#7d8a9c;--tacc:#58a6ff;--tgrn:#57c26e;--terr:#ff7b72;--twarn:#e3b341;
-  background:#0b0e12;color:var(--tf);border:1px solid #202832;border-radius:12px;
-  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+.term{--tbg:#0b0f11;--tbar:#11171a;--tline:#222a2e;--tbtn:#323c41;--tsel:#1c2427;
+  --tf:#eef1ef;--tdim:#9aa5a0;--tacc:#cfe6a3;--tgrn:#9fd49a;--terr:#f5a99f;--twarn:#e6c86e;
+  color-scheme:dark;background:var(--tbg);color:var(--tf);border:1px solid var(--tline);border-radius:8px;
+  font-family:var(--mono);
   font-size:13px;line-height:1.5;display:flex;flex-direction:column;overflow:hidden;
   /* generous by design: cliFit() clamps this down to the room actually left
      below the tabs, so the terminal fills the screen without scrolling it */
   height:78vh;min-height:240px}
+.term :focus-visible{outline-color:var(--tacc)}
 /* >=16px stops iOS zooming the page when the prompt takes focus (same reason the
    form inputs are 16px) — and on a phone 16px mono is the readable size anyway. */
 @media(pointer:coarse){.term{font-size:16px}}
@@ -142,18 +154,18 @@ canvas{width:100%;height:56px;display:block}
    the reservation there would only add dead space below the terminal. */
 body.tab-cli{padding-bottom:0}
 .term-hd{display:flex;align-items:center;gap:8px;flex:none;padding:6px 10px;
-  background:#11161d;border-bottom:1px solid #202832;font-size:.82em;color:var(--tdim)}
+  background:var(--tbar);border-bottom:1px solid var(--tline);font-size:.82em;color:var(--tdim)}
 .term-hd .sp{flex:1}
-.term-hd button{flex:none;background:none;border:1px solid #2a333f;border-radius:5px;
+.term-hd button{flex:none;background:none;border:1px solid var(--tbtn);border-radius:4px;
   color:var(--tdim);font:inherit;padding:1px 8px;cursor:pointer}
-.term-hd button:hover{color:var(--tf);border-color:#3d4a5a}
+.term-hd button:hover{color:var(--tf);border-color:var(--tdim)}
 .term-out{flex:1;overflow-y:auto;overflow-x:hidden;padding:10px;-webkit-overflow-scrolling:touch}
 .term-out>div{white-space:pre-wrap;word-break:break-word}
-.term-out .cmd{color:#fff}
+.term-out .cmd{color:var(--tf)}
 .term-out .cmd:before{content:"> ";color:var(--tgrn)}
 /* A reply is green because it succeeded; red is reserved for a node that said
    no. Anything else reads every `get` as a failure. */
-.term-out .rep{color:#7ee787}
+.term-out .rep{color:var(--tgrn)}
 .term-out .err{color:var(--terr)}
 .term-out .sys{color:var(--tdim)}
 .term-out .gap{height:.55em}
@@ -163,54 +175,50 @@ body.tab-cli{padding-bottom:0}
 /* --sugmax is set from the terminal's own height (see cliFit) so the list can
    never be taller than the box it hangs inside and lose rows off the top */
 .term-sug{position:absolute;left:0;right:0;bottom:0;max-height:var(--sugmax,44vh);overflow-y:auto;
-  background:#0e131a;border-top:1px solid #202832;box-shadow:0 -10px 24px rgba(0,0,0,.55)}
+  background:var(--tbar);border-top:1px solid var(--tbtn)}
 .sg{display:flex;gap:10px;align-items:baseline;padding:5px 10px;cursor:pointer}
-.sg b{flex:none;font-weight:500;color:#cfe3ff;white-space:pre}
+.sg b{flex:none;font-weight:500;color:var(--tf);white-space:pre}
 .sg b u{color:var(--tacc);font-weight:700;text-decoration:none}
 .sg i{min-width:0;font-style:normal;font-size:.84em;color:var(--tdim);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sg.on{background:#1e2b3a;box-shadow:inset 3px 0 0 var(--tacc)}
-.sg.on b{color:#fff}
-.sg.on i{color:#8b9bad}
+.sg.on{background:var(--tsel);box-shadow:inset 3px 0 0 var(--tacc)}
 .term-line{display:flex;align-items:center;gap:8px;flex:none;padding:8px 10px;
-  background:#0e131a;border-top:1px solid #202832}
+  background:var(--tbar);border-top:1px solid var(--tline)}
+.term-line:focus-within{border-top-color:var(--tacc)}
 .term-ps{flex:none;color:var(--tgrn)}
-#term-in{flex:1;min-width:0;padding:0;border:0;border-radius:0;background:none;color:#fff;
+#term-in{flex:1;min-width:0;padding:0;border:0;border-radius:0;background:none;color:var(--tf);
   font:inherit;outline:none;caret-color:var(--tgrn)}
 #term-in:focus{border:0;box-shadow:none}
-#term-in::placeholder{color:#7d8a9c}
+#term-in::placeholder{color:var(--tdim)}
 #term-in:disabled{color:var(--tdim)}
-.term-go{flex:none;padding:2px 10px;border:1px solid #2a333f;border-radius:6px;
+.term-go{flex:none;padding:2px 10px;border:1px solid var(--tbtn);border-radius:4px;
   background:none;color:var(--tdim);font:inherit;cursor:pointer}
-.term-go:hover{color:var(--tgrn);border-color:#3d4a5a}
+.term-go:hover{color:var(--tgrn);border-color:var(--tdim)}
 .term-go:disabled{opacity:.4;cursor:default}
 /* pasted-sequence confirmation, rendered in the scrollback rather than as a
    modal so it reads as part of the session (and behaves on a phone) */
-.term-cfm{border:1px solid #2a333f;border-left:3px solid var(--twarn);border-radius:8px;
-  background:#12181f;padding:8px 10px;margin:6px 0}
+.term-cfm{border:1px solid var(--tbtn);border-left:3px solid var(--twarn);border-radius:4px;
+  background:var(--tbar);padding:8px 10px;margin:6px 0}
 .term-cfm .h{color:var(--twarn);margin-bottom:5px}
 /* --n is the width of the "12  " gutter: hang the wrap so a long command's
    continuation lines up under the command, not under its number */
-.term-cfm .ln{color:#a9b7c6;white-space:pre-wrap;word-break:break-word;
+.term-cfm .ln{color:var(--tf);white-space:pre-wrap;word-break:break-word;
   padding-left:var(--n,3ch);text-indent:calc(-1 * var(--n,3ch))}
 .term-cfm .ln s{text-decoration:none;color:var(--tdim)}
 .term-cfm .w{color:var(--twarn);margin-top:5px;font-size:.9em}
 .term-cfm .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
-.term-cfm button{border:1px solid #2a333f;border-radius:6px;background:#1b2530;color:var(--tf);
+.term-cfm button{border:1px solid var(--tbtn);border-radius:4px;background:var(--tsel);color:var(--tf);
   font:inherit;padding:4px 12px;cursor:pointer}
-.term-cfm button.go{background:#1d3b28;border-color:#2f6b45;color:#8fe0a5}
+.term-cfm button.go{border-color:var(--tgrn);color:var(--tgrn)}
 .term-cfm button:disabled{opacity:.45;cursor:default}
 .cli-tip{font-size:12px;color:var(--mut);margin-top:9px;display:flex;gap:12px;flex-wrap:wrap}
-.cli-tip kbd{font:inherit;font-family:ui-monospace,Menlo,monospace;background:var(--chip);
+.cli-tip kbd{font:inherit;font-family:var(--mono);background:var(--chip);
   border-radius:4px;padding:0 4px}
 </style>
 </head>
 <body>
 <header>
-  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--acc)" stroke-width="2" stroke-linecap="round">
-    <circle cx="12" cy="12" r="2.2" fill="var(--acc)" stroke="none"/>
-    <path d="M7.7 7.7a6 6 0 0 0 0 8.6M16.3 7.7a6 6 0 0 1 0 8.6M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2"/>
-  </svg>
+  <span class="wm" role="img" aria-label="DutchMeshCore"><i>#</i>dmc</span>
   <div class="hmeta">
     <h1 id="h-name">MeshCore</h1>
     <div id="h-sub">connecting&hellip;</div>
@@ -572,7 +580,7 @@ body.tab-cli{padding-bottom:0}
 <div class="overlay" id="exit-ov">
   <div style="max-width:420px;text-align:left">
     <h1 style="margin-bottom:12px;text-align:center">Continue in your browser</h1>
-    <ol style="font-size:15px;line-height:1.9;padding-left:22px;color:var(--fg)">
+    <ol style="font-size:15px;line-height:1.9;padding-left:22px;color:var(--ink)">
       <li>Tap <b>Done</b> (or <b>Cancel</b>) in the corner of this window.<br>
         <span style="font-size:13px;color:var(--mut)">If asked, choose <b>Use Without Internet</b> / <b>Stay connected</b>.</span></li>
       <li>Open Safari or Chrome on this device.</li>
@@ -1256,7 +1264,7 @@ function spark(cv,data){
   if(data.length<2)return;
   var mn=Math.min.apply(null,data),mx=Math.max.apply(null,data);
   if(mx===mn){mx+=1;mn-=1}
-  g.strokeStyle=getComputedStyle(document.documentElement).getPropertyValue("--acc").trim()||"#2b7de9";
+  g.strokeStyle=getComputedStyle(document.documentElement).getPropertyValue("--acc").trim()||"#cfe6a3";
   g.lineWidth=2;g.lineJoin="round";g.beginPath();
   data.forEach(function(v,i){
     var x=i/(data.length-1)*(w-4)+2,y=h-4-(v-mn)/(mx-mn)*(h-10);

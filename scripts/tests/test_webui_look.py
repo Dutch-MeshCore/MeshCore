@@ -1,0 +1,121 @@
+import re
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+PAGE = (ROOT / "webui" / "index.html").read_text(encoding="utf-8")
+CSS = re.sub(r"/\*.*?\*/", "", PAGE.split("<style>")[1].split("</style>")[0], flags=re.S)
+
+# shell/tokens.css of the Branding repository, industrial light and dark.
+# --knob has no token.
+COLOURS = {
+    "--bg": ("#f3f5f1", "#0b0f11"),
+    "--card": ("#ffffff", "#11171a"),
+    "--chip": ("#eef2ec", "#151c1f"),
+    "--ink": ("#12171a", "#eef1ef"),
+    "--mut": ("#5c6863", "#9aa5a0"),
+    "--faint": ("#64706b", "#7a8580"),
+    "--line": ("#dde3dc", "#222a2e"),
+    "--in-bg": ("#ffffff", "#0e1316"),
+    "--in-line": ("#c6cfc6", "#323c41"),
+    "--acc": ("#3e6b1c", "#cfe6a3"),
+    "--acc-ink": ("#ffffff", "#0b0f11"),
+    "--pri": ("#0b0f11", "#f4f6f6"),
+    "--pri-ink": ("#f4f6f6", "#0b0f11"),
+    "--ok": ("#2f7d3a", "#9fd49a"),
+    "--warn": ("#8a6a12", "#e6c86e"),
+    "--err": ("#a8382a", "#f5a99f"),
+    "--knob": ("#ffffff", "#eef1ef"),
+    "--shadow": ("none", "none"),
+}
+FONTS = {"--sans", "--mono"}
+TERMINAL = {
+    "--tbg": "#0b0f11", "--tbar": "#11171a", "--tline": "#222a2e", "--tbtn": "#323c41",
+    "--tsel": "#1c2427", "--tf": "#eef1ef", "--tdim": "#9aa5a0", "--tacc": "#cfe6a3",
+    "--tgrn": "#9fd49a", "--terr": "#f5a99f", "--twarn": "#e6c86e",
+}
+
+DARK_RULE = r"@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}\s*\}"
+LIGHT_RULE = r":root\s*\{([^}]*)\}"
+TERM_RULE = r"\.term\s*\{([^}]*)\}"
+VARIABLE = r"(--[\w-]+)\s*:\s*([^;}]+?)\s*(?:;|$)"
+
+
+def variables(rule, css):
+    match = re.search(rule, css)
+    return dict(re.findall(VARIABLE, match.group(1))) if match else {}
+
+
+DARK = variables(DARK_RULE, CSS)
+LIGHT = variables(LIGHT_RULE, re.sub(DARK_RULE, "", CSS))
+TERM = variables(TERM_RULE, CSS)
+
+
+def rgb(colour):
+    return [int(colour[i:i + 2], 16) for i in (1, 3, 5)]
+
+
+def mix(colour, base, part):
+    return [part * a + (1 - part) * b for a, b in zip(rgb(colour), rgb(base))]
+
+
+def luminance(channels):
+    parts = [c / 255 for c in channels]
+    parts = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in parts]
+    return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+
+
+def ratio(one, two):
+    high, low = sorted((luminance(one), luminance(two)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+class LookTest(unittest.TestCase):
+    def test_colours_are_the_dmc_tokens(self):
+        light = {name: value for name, value in LIGHT.items() if name not in FONTS}
+        self.assertEqual(light, {name: pair[0] for name, pair in COLOURS.items()})
+        self.assertEqual(DARK, {name: pair[1] for name, pair in COLOURS.items()})
+        self.assertEqual(TERM, TERMINAL)
+
+    def test_hex_only_in_variable_blocks(self):
+        rest = re.sub(LIGHT_RULE, "", re.sub(DARK_RULE, "", CSS))
+        rest = re.sub(TERM_RULE, lambda m: re.sub(VARIABLE, "", m.group(1)), rest)
+        self.assertEqual(re.findall(r"#[0-9a-fA-F]{3,8}\b", rest), [])
+
+    def test_every_variable_exists(self):
+        defined = set(re.findall(r"(?<![\w-])(--[\w-]+)\s*:", CSS))
+        used = set(re.findall(r"var\(\s*(--[\w-]+)\s*\)", PAGE))
+        self.assertEqual(used - defined, set())
+
+    def test_contrast(self):
+        pairs = []
+        for mode, colours in (("light", LIGHT), ("dark", DARK)):
+            def add(ink, base, name):
+                pairs.append(("%s: %s" % (mode, name), rgb(colours[ink]), base))
+            for ink in ("--ink", "--mut", "--faint", "--acc", "--err"):
+                for base in ("--bg", "--card", "--chip"):
+                    add(ink, rgb(colours[base]), "%s on %s" % (ink, base))
+            for ink in ("--ok", "--warn"):
+                add(ink, rgb(colours["--card"]), "%s on --card" % ink)
+            for ink in ("--ok", "--warn", "--err"):
+                add(ink, mix(colours[ink], colours["--card"], 0.08), "%s on its own tint" % ink)
+            add("--acc-ink", rgb(colours["--acc"]), "--acc-ink on --acc")
+            add("--pri-ink", rgb(colours["--pri"]), "--pri-ink on --pri")
+        for ink in ("--tf", "--tdim", "--tacc", "--tgrn", "--terr", "--twarn"):
+            pairs.append(("terminal: %s" % ink, rgb(TERM[ink]), rgb(TERM["--tbg"])))
+        for name, ink, base in pairs:
+            with self.subTest(name):
+                self.assertGreaterEqual(ratio(ink, base), 4.5)
+
+    def test_wordmark(self):
+        header = PAGE.split("<header>")[1].split("</header>")[0]
+        self.assertIn('<span class="wm" role="img" aria-label="DutchMeshCore"><i>#</i>dmc</span>', header)
+        self.assertNotIn("<svg", header)
+
+    def test_no_font_files(self):
+        self.assertNotIn("@font-face", PAGE)
+
+
+if __name__ == "__main__":
+    unittest.main()
