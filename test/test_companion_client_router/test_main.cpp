@@ -137,6 +137,7 @@ TEST(ParseCommand, OtherCommandsAreNoRequest) {
 struct FakeInterface : public BaseSerialInterface {
   bool on = false, con = true, busy = false;
   size_t room = 100;   // frames that still fit in the send queue
+  bool connects_on_read = false;   // reports the connection with its first frame
   std::vector<std::string> in, out;
 
   void enable() override { on = true; }
@@ -151,6 +152,7 @@ struct FakeInterface : public BaseSerialInterface {
   }
   size_t checkRecvFrame(uint8_t dest[]) override {
     if (in.empty()) return 0;
+    if (connects_on_read) con = true;
     std::string f = in.front();
     in.erase(in.begin());
     memcpy(dest, f.data(), f.size());
@@ -252,6 +254,25 @@ TEST_F(RouterTest, NewConnectionGetsANewId) {
   EXPECT_EQ(0u, r.client(CompanionClientRouter::MAX_CLIENTS).conn);
 }
 
+// The new client on a door is not the old one, also when the other door has a frame in that round.
+TEST_F(RouterTest, ReplacedWhileTheOtherClientHasAFrame) {
+  CompanionClientRef old = r.client(1);
+  tcp.con = false; phone.in = {"a"};
+  EXPECT_EQ(0, r.poll(b, len));
+  tcp.con = true; r.poll(b, len);
+  EXPECT_NE(0u, r.client(1).conn);
+  EXPECT_NE(old.conn, r.client(1).conn);
+}
+
+TEST_F(RouterTest, ConnectionThatComesWithItsFirstFrame) {
+  tcp.con = false; EXPECT_EQ(-1, r.poll(b, len));
+  tcp.connects_on_read = true; tcp.in = {"a"};
+  ASSERT_EQ(1, r.poll(b, len));
+  r.begin(1, len); w(std::string("\0", 1)); r.end();
+  EXPECT_FALSE(r.failed());
+  EXPECT_EQ(1u, tcp.out.size());
+}
+
 TEST_F(RouterTest, CanTakeNeedsAConnectionThatIsNotBusy) {
   EXPECT_TRUE(r.canTake(0));
   phone.busy = true; EXPECT_FALSE(r.canTake(0)); EXPECT_TRUE(r.canTake(1));
@@ -306,6 +327,16 @@ TEST_F(RouterTest, OwnIgnoresWhatHasNoOwner) {
   r.own(FrameTo::Asker, tagOf(7), 0);
   w(confirmed(7));
   w("\x82");   // too short to hold a tag
+  EXPECT_EQ(2u, phone.out.size()); EXPECT_EQ(2u, tcp.out.size());
+}
+
+// The buffer holds the tag, but the frame ends before it does.
+TEST_F(RouterTest, TagOutsideTheFrameIsNotRead) {
+  r.own(FrameTo::AckOwner, tagOf(7), 0);
+  r.own(FrameTo::TraceOwner, tagOf(7), 0);
+  const std::string ack = confirmed(7), path = trace(7);
+  r.writeFrame((const uint8_t*)ack.data(), 4);
+  r.writeFrame((const uint8_t*)path.data(), 7);
   EXPECT_EQ(2u, phone.out.size()); EXPECT_EQ(2u, tcp.out.size());
 }
 
@@ -388,6 +419,11 @@ TEST_F(RouterTest, RemembersTheReply) {
   EXPECT_EQ(6, r.reply()); EXPECT_EQ(0x01020304u, r.sentTag()); EXPECT_FALSE(r.failed());
   r.begin(1, 1); w(std::string("\0", 1)); r.end();
   EXPECT_EQ(0, r.reply()); EXPECT_EQ(0u, r.sentTag());
+}
+
+TEST_F(RouterTest, OnlyASentReplyHasATag) {
+  r.begin(1, 1); w(std::string(10, '\x09')); r.end();
+  EXPECT_EQ(9, r.reply()); EXPECT_EQ(0u, r.sentTag());
 }
 
 // The command ran, so what it did still counts when its reply does not fit.
