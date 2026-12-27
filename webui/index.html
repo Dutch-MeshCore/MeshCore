@@ -155,7 +155,7 @@ canvas{width:100%;height:56px;display:block}
 .nb-list{list-style:none;padding:0}
 .nb-row{display:grid;grid-template-columns:16px 1fr auto;gap:1px 9px;align-items:center;width:100%;border:0;
   border-top:1px solid var(--line);background:none;color:var(--ink);font:inherit;text-align:left;padding:9px 6px;cursor:pointer;outline-offset:-2px}
-.nb-row bdi{font-weight:600;overflow-wrap:anywhere}
+.nb-row bdi{font-weight:600;min-width:0;overflow-wrap:anywhere}
 .nb-snr{white-space:nowrap}
 .nb-facts{grid-column:2/-1;font-size:12.5px;color:var(--mut)}
 .nb-row[aria-pressed=true]{background:var(--chip);box-shadow:inset 3px 0 0 var(--acc)}
@@ -641,7 +641,7 @@ body.tab-cli{padding-bottom:0}
 <script>
 "use strict";
 var SENTINEL="********";
-var st={mode:"",authed:false,cfg:null,orig:{},dirty:{},presets:[],nslots:6,boardCmds:[],statsTimer:0,statsOn:false,statsInflight:false,hist:{heap:[],noise:[]},scanTarget:"",scanTimer:0};
+var st={mode:"",authed:false,logins:0,cfg:null,orig:{},dirty:{},presets:[],nslots:6,boardCmds:[],statsTimer:0,statsOn:false,statsInflight:false,hist:{heap:[],noise:[]},scanTarget:"",scanTimer:0};
 
 function $(s){return document.querySelector(s)}
 function $$(s){return Array.prototype.slice.call(document.querySelectorAll(s))}
@@ -662,7 +662,8 @@ function shortVer(){
 
 // While a save holds the node's config lock it answers 503 with Retry-After
 // (no other 503 carries that header). The request never ran, so resend it,
-// POSTs included, without spending the caller's own retry budget.
+// POSTs included, without spending the caller's own retry budget. A caller that
+// may lose interest passes wanted(), so nothing is sent for a closed tab.
 var API_BUSY_WAIT_MS=60000;
 function api(path,opts){
   opts=opts||{};
@@ -676,17 +677,22 @@ function api(path,opts){
       var ctl=new AbortController();o.signal=ctl.signal;
       setTimeout(function(){ctl.abort()},o.timeout);
     }
+    var login=st.logins;
     return fetch(path,o).then(function(r){
       if(r.status===503&&r.headers.get("Retry-After")&&Date.now()<busyUntil){
-        return new Promise(function(res){setTimeout(res,1000)}).then(attempt);
+        return new Promise(function(res){setTimeout(res,1000)}).then(function(){
+          if(o.wanted&&!o.wanted())throw new Error("stopped");
+          return attempt();
+        });
       }
-      return apiReply(r);
+      return apiReply(r,login);
     });
   }
   return attempt();
 }
-function apiReply(r){
-    if(r.status===401){showLogin();throw new Error("auth")}
+function apiReply(r,login){
+    // A late 401 from before the present login says nothing about this one.
+    if(r.status===401){if(login===st.logins)showLogin();throw new Error("auth")}
     // An error response need not carry JSON — a bare 404 from handleNotFound
     // has an empty body. Letting the parse failure escape would strip the HTTP
     // status off the error and leave callers unable to tell "no such endpoint"
@@ -760,7 +766,7 @@ $("#login-form").addEventListener("submit",function(ev){
   .then(function(r){return r.json().then(function(j){return{s:r.status,j:j}})})
   .then(function(x){
     btn.disabled=false;
-    if(x.s===200){st.authed=true;$("#login-pwd").value="";enterApp()}
+    if(x.s===200){st.authed=true;st.logins++;$("#login-pwd").value="";enterApp()}
     else $("#login-err").textContent=x.j.error||"login failed";
   }).catch(function(){btn.disabled=false;$("#login-err").textContent="connection error"});
 });
@@ -1253,7 +1259,7 @@ function pollStats(){
   // and pressure both the browser and the ESP32.
   if(st.statsInflight)return;
   st.statsInflight=true;
-  api("/api/stats",{timeout:5000}).then(function(s){
+  api("/api/stats",{timeout:5000,wanted:function(){return st.statsOn}}).then(function(s){
     if(s.state==="pending"){$("#stats-age").textContent="collecting…";return}
     $("#stats-age").textContent="";
     var kb=Math.round(s.heap_free/1024);

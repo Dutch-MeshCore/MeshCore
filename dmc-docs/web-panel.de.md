@@ -54,16 +54,18 @@ CLI bereitstellt.
 Der Tab **Neighbours** zeigt die Repeater, die der Node direkt gehört hat, also ohne
 Zwischenstation. Zu jedem Nachbarn siehst du den Namen, den Anfang des Schlüssels, Entfernung und
 Richtung, das Signal (SNR) und wie lange es her ist, dass der Node ihn gehört hat. Name und
-Position stammen aus dem Advert des Nachbarn selbst. Die Liste wird alle 10 Sekunden
-aktualisiert, solange der Tab offen ist.
+Position stammen aus dem Advert des Nachbarn selbst. Ein höherer SNR ist besser: 5 dB ist ein
+stärkeres Signal als -10 dB. Die Liste wird alle 10 Sekunden aktualisiert, solange der Tab offen
+ist. Hast du eine Zeile der Liste gewählt, bleibt die Reihenfolge gleich, bis du woanders tippst.
 
 Über der Liste steht eine Karte ohne Hintergrund: dein Node in der Mitte, Ringe für die
 Entfernung und Norden oben. Die Karte funktioniert auch ohne Internet. Tippe auf einen Punkt oder
 auf eine Zeile der Liste, um einen Nachbarn hervorzuheben. Liegen Nachbarn zu dicht beieinander,
 schiebt die Karte ihre Punkte auseinander und zeichnet eine Linie zum echten Ort.
 
-- **Du siehst keine Karte**: Der Node kennt seine eigene Position nicht. Trage im Tab **Radio** den
-  Breiten- und Längengrad ein (`Latitude` und `Longitude`) und speichere.
+- **Du siehst keine Karte**: Der Node kennt seine eigene Position nicht, oder er hat noch keinen
+  Nachbarn mit einer Position gehört, zum Beispiel kurz nach einem Neustart. Deine eigene Position
+  trägst du im Tab **Radio** ein (`Latitude` und `Longitude`); speichere danach.
 - **no position**: Der Nachbar sendet keine Position mit, oder der Node hat noch kein Advert von
   ihm gehört. Er steht in der Liste, aber nicht auf der Karte.
 - **position unlikely**: Laut seinem Advert ist der Nachbar mehr als 200 km entfernt. So weit

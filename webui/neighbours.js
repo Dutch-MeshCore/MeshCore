@@ -20,11 +20,15 @@ function nbScale(km){
   while(i<8&&km>steps[i]*4)i++;
   return{step:steps[i],rings:Math.max(1,Math.ceil(km/steps[i]))};
 }
+// Spaces and signs that only steer the writing direction show nothing.
+function nbShows(name){
+  return/[^\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u180b-\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\uffa0]/.test(name);
+}
 function nbPlace(data){
   var seen={},near=[],max=0,mid=NB_BOX/2;
   var items=data.list.map(function(n){
     var c=seen[n.key]=(seen[n.key]||0)+1;
-    var it={id:n.key+(c>1?"/"+c:""),key:n.key,name:n.name,snr:n.snr4/4,age:n.age,km:null,dir:"",
+    var it={id:n.key+(c>1?"/"+c:""),key:n.key,name:nbShows(n.name)?n.name:"",snr:n.snr4/4,age:n.age,km:null,dir:"",
       state:!data.self?"noself":n.pos?"map":"none"};
     if(it.state==="map"){
       var o=nbOffset(data.self,n.pos);
@@ -120,17 +124,29 @@ function nbSide(p){
   return side;
 }
 function nbMap(p){
-  var box=$("#nb-map"),by={},mid=NB_BOX/2,moved=false;
+  var box=$("#nb-map"),by={},moved=false;
   p.items.forEach(function(it){by[it.id]=it});
   // Ages change with every answer, the map hardly ever does.
-  var now=JSON.stringify([p.self,p.items.length>0,p.step,p.rings,nb.sel,p.dots.map(function(d){
+  var there=p.self&&p.dots.length>0,now=JSON.stringify([p.self,p.items.length>0,p.step,p.rings,nb.sel,p.dots.map(function(d){
     return[d,nbKind(by[d.id].snr),by[d.id].name];
   })]);
   if(now===nb.drawn)return;
   nb.drawn=now;box.textContent="";
   if(!p.self)nbAdd(box,"p",{"class":"note"},"Set the latitude and longitude of this node on the Radio tab to see the map.");
-  if(!p.self||!p.items.length)return;
-
+  if(there)moved=nbDraw(box,p,by);
+  if(!p.items.length)return;
+  // The rows of the list have the same marks, so also without a map
+  var key=nbAdd(box,"div",{"class":"nb-key"});
+  ["SNR 0 dB or higher","-10 to 0 dB","below -10 dB","this node"].forEach(function(text,kind){
+    if(kind===3&&!there)return;
+    var s=nbAdd(key,"span");
+    nbIcon(s,kind);nbAdd(s,"span",{},text);
+  });
+  if(moved)nbAdd(key,"span",{},"A line leads from a moved dot to its real place.");
+}
+// Draws the map, and tells whether a dot was moved.
+function nbDraw(box,p,by){
+  var mid=NB_BOX/2,moved=false;
   var svg=nbAdd(box,"svg",{"class":"nb-svg",viewBox:"0 0 "+NB_BOX+" "+NB_BOX,role:"img",
     "aria-label":"Map with "+p.dots.length+" neighbour"+(p.dots.length===1?"":"s")+" around this node. The list below has the same facts."});
   var side=nbSide(p);
@@ -152,28 +168,27 @@ function nbMap(p){
     if(on)nbAdd(g,"circle",{"class":"nb-halo",cx:d.x,cy:d.y,r:13});
     nbMark(g,nbKind(by[d.id].snr),d.x,d.y,on?10:7);
     if(!on)return;
-    // Above or below the dot: where it covers fewer dots, or else away from the
-    // middle. 9 units is a wide letter.
-    var name=by[d.id].name||by[d.id].key,half=Math.min(name.length*4.5,mid);
+    var name=by[d.id].name||by[d.id].key,e=nbAdd(g,"text",{"class":"nb-name"},name);
+    // Too long for the map: cut it, but never in the middle of a sign.
+    while(name&&e.getComputedTextLength()>NB_BOX-12){
+      name=name.slice(0,-1).replace(/[\ud800-\udbff]$|\s+$/,"");
+      e.textContent=name+"…";
+    }
+    var half=e.getComputedTextLength()/2+6;
+    // Above or below the dot: where it covers fewer dots, or else away from the middle
     var x=Math.min(Math.max(d.x,half),NB_BOX-half);
     function covers(y){
       return(y<9||y>NB_BOX-9?99:0)+p.dots.filter(function(o){return Math.abs(o.x-x)<half+7&&Math.abs(o.y-y)<16}).length;
     }
     var more=covers(d.y-24)-covers(d.y+24),up=more?more<0:d.y<mid;
-    nbAdd(g,"text",{"class":"nb-name",x:x,y:d.y+(up?-19:29)},name);
+    e.setAttribute("x",x);e.setAttribute("y",d.y+(up?-19:29));
   });
   svg.addEventListener("click",function(ev){
     var b=svg.getBoundingClientRect(),k=NB_BOX/b.width;
     var id=nbNearest(p.dots,(ev.clientX-b.left)*k,(ev.clientY-b.top)*k);
     if(id)nbSelect(id);
   });
-
-  var key=nbAdd(box,"div",{"class":"nb-key"});
-  ["SNR 0 dB or higher","-10 to 0 dB","below -10 dB","this node"].forEach(function(text,kind){
-    var s=nbAdd(key,"span");
-    nbIcon(s,kind);nbAdd(s,"span",{},text);
-  });
-  if(moved)nbAdd(key,"span",{},"A line leads from a moved dot to its real place.");
+  return moved;
 }
 
 function nbRow(it){
@@ -191,19 +206,21 @@ function nbRow(it){
   nbText(r.name,it.name||it.key);
   nbText(r.snr,it.snr+" dB");
   nbText(r.facts,[it.name?it.key:"",nbWhere(it),nbAge(it.age)].filter(Boolean).join(" · "));
-  r.b.setAttribute("aria-pressed",String(it.id===nb.sel));
+  var on=String(it.id===nb.sel);
+  if(r.b.getAttribute("aria-pressed")!==on)r.b.setAttribute("aria-pressed",on);
   return r.li;
 }
 function nbList(items){
-  var list=$("#nb-list"),had=document.activeElement,keep={};
+  var list=$("#nb-list"),keep={};
   items.forEach(function(it){keep[it.id]=1});
   for(var id in nb.rows)if(!keep[id]){list.removeChild(nb.rows[id].li);delete nb.rows[id]}
+  // While the focus is in the list no row moves, or it could take the focus out
+  // of view. New ones come at the end.
+  var hold=list.contains(document.activeElement);
   items.forEach(function(it,i){
     var li=nbRow(it);
-    if(list.children[i]!==li)list.insertBefore(li,list.children[i]||null);
+    if(hold?!li.parentNode:list.children[i]!==li)list.insertBefore(li,!hold&&list.children[i]||null);
   });
-  // A row that is moved loses the focus.
-  if(had&&had!==document.activeElement&&list.contains(had))had.focus({preventScroll:true});
 }
 function nbRender(data){
   var p=nbPlace(data);
@@ -219,14 +236,15 @@ function nbPoll(){
   clearTimeout(nb.timer);
   if(!nb.on||nb.busy||document.hidden)return;
   var visit=nb.visit,wait=10000;
+  function wanted(){return nb.on&&visit===nb.visit&&!document.hidden}
   nb.busy=true;
   if(!nb.data)nbInfo("Collecting…");
-  api("/api/neighbours",{timeout:5000}).then(function(d){
-    if(visit!==nb.visit)return;
+  api("/api/neighbours",{timeout:5000,wanted:wanted}).then(function(d){
+    if(!wanted())return;
     if(d.state!=="pending")return nbRender(d);
     wait=1000;
   }).catch(function(){
-    if(visit===nb.visit)nbInfo("No answer from the node. Trying again.");
+    if(wanted())nbInfo("No answer from the node. Trying again.");
   }).then(function(){
     nb.busy=false;
     if(nb.on&&!document.hidden)nb.timer=setTimeout(nbPoll,visit===nb.visit?wait:0);
@@ -241,4 +259,8 @@ function nbClear(){
   nb.visit++;nb.sel=nb.data=null;nb.drawn="";nb.rows={};
   ["about","info","map","list"].forEach(function(id){$("#nb-"+id).textContent=""});
 }
+$("#nb-list").addEventListener("focusout",function(ev){
+  // Later, so that the row under a mouse button does not move before its click
+  if(!this.contains(ev.relatedTarget))setTimeout(function(){if(nb.data)nbRender(nb.data)},300);
+});
 document.addEventListener("visibilitychange",function(){if(document.hidden)clearTimeout(nb.timer);else nbPoll()});

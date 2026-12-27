@@ -8,6 +8,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const SOURCE = path.join(__dirname, "..", "..", "webui", "neighbours.js");
+const INDEX = path.join(__dirname, "..", "..", "webui", "index.html");
 const HOME = [52090000, 5120000];
 const GAP = 18 - 1e-6;
 
@@ -17,7 +18,7 @@ function load(globals) {
   vm.runInContext(fs.readFileSync(SOURCE, "utf8"), context, { filename: SOURCE });
   return context;
 }
-const nb = load({ document: { addEventListener() {} } });
+const nb = load({ document: { addEventListener() {} }, $: () => ({ addEventListener() {} }) });
 
 function close(actual, expected, margin, what) {
   assert.ok(Math.abs(actual - expected) <= margin, `${what || ""} ${actual} is not ${expected} within ${margin}`);
@@ -157,6 +158,27 @@ test("true spot", () => {
   assert.equal(placed.items[0].dir, "N");
 });
 
+test("a dot to the east, and a moved dot", () => {
+  const east = nb.nbPlace(answer([row(1, away(HOME, 9.9, 90))])).dots[0];
+  close(east.x, 338.4, 2);
+  close(east.y, 180, 2);
+  const spot = away(HOME, 10, 90);
+  const [stays, moved] = nb.nbPlace(answer([row(1, spot), row(2, spot)])).dots;
+  assert.deepEqual([stays.x, stays.y], [stays.tx, stays.ty]);
+  assert.deepEqual([moved.tx, moved.ty], [stays.x, stays.y]);
+  assert.ok(Math.hypot(moved.x - moved.tx, moved.y - moved.ty) >= GAP);
+});
+
+test("signal marks", () => {
+  assert.deepEqual([20, 0, -0.25, -10, -10.25, -20].map((snr) => nb.nbKind(snr)), [0, 0, 1, 1, 2, 2]);
+});
+
+test("a name that shows nothing gives way to the key", () => {
+  const names = ["", "   ", "\u202e\u200b\u2066", "\u00a0\u3000\ufeff", "\u200fa", "\u0634"];
+  const items = nb.nbPlace(answer(names.map((name, i) => row(i, null, { name })))).items;
+  assert.deepEqual(Array.from(items, (i) => i.name), ["", "", "", "", "\u200fa", "\u0634"]);
+});
+
 test("same key start", () => {
   const placed = nb.nbPlace(answer([row(1, null, { name: "a" }), row(1, HOME, { name: "b" }), row(1, HOME, { name: "c" })]));
   assert.deepEqual(placed.items.map((i) => i.name).sort(), ["a", "b", "c"]);
@@ -179,6 +201,8 @@ class Element {
     const names = () => (this.attrs.class || "").split(" ").filter(Boolean);
     this.classList = {
       contains: (c) => names().includes(c),
+      add: (c) => this.classList.toggle(c, true),
+      remove: (c) => this.classList.toggle(c, false),
       toggle: (c, on) => { this.attrs.class = names().filter((n) => n !== c).concat(on ? [c] : []).join(" "); },
     };
   }
@@ -219,6 +243,7 @@ class Element {
     const event = Object.assign({ target: this }, at);
     for (let e = this; e; e = e.parentNode) (e.heard.click || []).forEach((listener) => listener(event));
   }
+  getComputedTextLength() { return this.textContent.length * this.page.letter; }
   getBoundingClientRect() { return { left: 20, top: 50, width: 180, height: 180 }; }
   all(test) { return this.childNodes.flatMap((c) => (test(c) ? [c] : []).concat(c.all(test))); }
   byTag(tag) { return this.all((e) => e.tagName === tag); }
@@ -227,7 +252,7 @@ class Element {
 
 /** The tab as in index.html, with requests and timers in the hands of the test. */
 function open() {
-  const page = { requests: [], timers: new Map(), ids: {} };
+  const page = { requests: [], timers: new Map(), ids: {}, letter: 8 };
   const heard = {};
   let timer = 0;
   page.body = new Element(page, "body");
@@ -249,6 +274,12 @@ function open() {
     setTimeout: (run, ms) => { page.timers.set(++timer, { run, ms }); return timer; },
     clearTimeout: (id) => page.timers.delete(id),
   });
+  /** Moves the focus to another element, or away from the page's elements. */
+  page.focus = (element) => {
+    const from = page.document.activeElement;
+    page.document.activeElement = element || page.body;
+    if (page.ids["nb-list"].contains(from)) page.ids["nb-list"].heard.focusout.forEach((f) => f.call(page.ids["nb-list"], { relatedTarget: element || null }));
+  };
   page.map = page.ids["nb-map"];
   page.list = page.ids["nb-list"];
   page.rows = () => page.list.byTag("button");
@@ -321,7 +352,8 @@ test("map or hint", () => {
   assert.equal(page.map.all((e) => e.getAttribute("tabindex") !== null).length, 0);
   page.nb.nbRender(answer(list, null));
   assert.equal(page.map.byClass("nb-svg").length, 0);
-  assert.match(page.map.textContent, /^Set the latitude and longitude of this node on the Radio tab to see the map\.$/);
+  assert.match(page.map.textContent, /^Set the latitude and longitude of this node on the Radio tab to see the map\.SNR 0 dB/);
+  assert.equal(page.map.byClass("nb-k3").length, 0);
   assert.equal(page.rows().length, 4);
 });
 
@@ -339,11 +371,29 @@ test("distances keep clear of the dots", () => {
 
 test("a selected name stays inside the map", () => {
   const page = open();
-  for (const degrees of [0, 45, 90, 135, 180, 225, 270, 315]) {
-    page.nb.nbRender(answer([row(1, away(HOME, 195, degrees), { name: "Fifteen letters" })]));
+  const name = "Thirty-one letters and no space";
+  for (const letter of [5, 9, 15]) for (const degrees of [0, 45, 90, 135, 180, 225, 270, 315]) {
+    page.letter = letter;
+    page.nb.nbClear();
+    page.nb.nbRender(answer([row(1, away(HOME, 195, degrees), { name })]));
     page.nb.nbSelect(key(1));
-    const name = page.map.byClass("nb-name")[0], x = +name.getAttribute("x"), y = +name.getAttribute("y");
-    assert.ok(x >= 67 && x <= 293 && y >= 14 && y <= 356, `${degrees} degrees: ${x},${y}`);
+    const label = page.map.byClass("nb-name")[0], half = label.getComputedTextLength() / 2;
+    const x = +label.getAttribute("x"), y = +label.getAttribute("y"), what = `${letter}, ${degrees} degrees: ${x},${y}`;
+    assert.ok(x - half >= 4 && x + half <= 356 && y >= 14 && y <= 356, what);
+    if (letter < 15) assert.equal(label.textContent, name);
+    else assert.match(label.textContent, /^Thirty-one letters.*[^ ]…$/);
+    assert.equal(page.list.byTag("bdi")[0].textContent, name);
+  }
+});
+
+test("a cut name keeps its last sign whole", () => {
+  const page = open();
+  for (const letter of [40, 41, 45, 50, 60]) {
+    page.letter = letter;
+    page.nb.nbClear();
+    page.nb.nbRender(answer([row(1, NEAR, { name: "\u{1f600}".repeat(7) })]));
+    page.nb.nbSelect(key(1));
+    assert.match(page.map.byClass("nb-name")[0].textContent, /^(\u{1f600})+…$/u);
   }
 });
 
@@ -357,6 +407,30 @@ test("a selected name covers no other dot when there is room", () => {
     const y = +page.map.byClass("nb-name")[0].getAttribute("y");
     assert.equal(y > 180, other[0] > 0);
   }
+});
+
+test("the map is drawn where the dots are", () => {
+  const page = open();
+  const list = [row(1, away(HOME, 9, 90)), row(2, away(HOME, 9, 90), { snr4: -80 }), row(3, away(HOME, 5, 200))];
+  page.nb.nbRender(answer(list));
+  const at = (e) => e.byTag("circle").map((c) => c.getAttribute("cx") + "," + c.getAttribute("cy"));
+  const dots = Array.from(page.nb.nbPlace(answer(list)).dots);
+  assert.deepEqual(page.map.byClass("nb-dot").map((d) => at(d)[0]).sort(), dots.map((d) => d.x + "," + d.y).sort());
+  const moved = dots.filter((d) => d.x !== d.tx || d.y !== d.ty);
+  assert.equal(moved.length, 1);
+  assert.deepEqual(page.map.byClass("nb-line").map((l) => l.getAttribute("d")),
+    moved.map((d) => `M${d.tx} ${d.ty}L${d.x} ${d.y}`));
+  assert.ok(page.map.textContent.includes("moved dot"));
+  // The far one, and only that one, is an open ring
+  assert.equal(page.map.byClass("nb-svg")[0].byClass("nb-k2").length, 1);
+});
+
+test("nobody with a position", () => {
+  const page = open();
+  page.nb.nbRender(answer([row(1, null), row(2, away(HOME, 600, 0))]));
+  assert.equal(page.map.byClass("nb-svg").length, 0);
+  assert.ok(page.map.textContent.includes("SNR 0 dB or higher"));
+  assert.equal(page.rows().length, 2);
 });
 
 test("nobody heard", () => {
@@ -379,22 +453,38 @@ test("the map is only drawn again when it changes", () => {
   assert.notEqual(page.map.byClass("nb-svg")[0], svg);
 });
 
-test("focus stays", () => {
+test("rows keep their place while the focus is in the list", () => {
   const page = open();
+  const order = () => page.rows().map((b) => b.byTag("bdi")[0].textContent.slice(5)).join("");
   page.nb.nbRender(answer([row(1, NEAR), row(2, null), row(3, null)]));
   const button = page.row(2), line = button.parentNode;
-  button.focus({ preventScroll: true });
+  page.focus(button);
   page.nb.nbRender(answer([row(1, NEAR, { age: 70 }), row(2, null, { age: 130 }), row(3, null, { age: 190 })]));
   assert.equal(page.document.activeElement, button);
-  assert.equal(line.moves, 0);
   assert.ok(button.textContent.includes("2 min ago"));
-  page.nb.nbRender(answer([row(1, NEAR, { age: 70 }), row(2, null, { age: 1 }), row(3, null, { age: 9 })]));
-  assert.equal(page.rows()[0], button);
-  assert.ok(line.moves > 0);
+  // 2 and 3 are heard again, 4 is new
+  const later = [row(1, NEAR, { age: 70 }), row(2, null, { age: 5 }), row(3, null, { age: 9 }), row(4, null, { age: 1 })];
+  page.nb.nbRender(answer(later));
+  assert.equal(order(), "1234");
+  assert.equal(line.moves, 0);
   assert.equal(page.document.activeElement, button);
-  page.nb.nbRender(answer([row(1, NEAR)]));
-  assert.equal(page.rows().length, 1);
+  // From one row to the next is still in the list
+  page.focus(page.row(3));
+  assert.equal(page.timers.size, 0);
+  page.focus(null);
+  page.next();
+  assert.equal(order(), "4231");
+});
+
+test("the row with the focus is gone", () => {
+  const page = open();
+  page.nb.nbRender(answer([row(1, NEAR), row(2, null), row(3, null)]));
+  page.focus(page.row(2));
+  page.nb.nbRender(answer([row(1, NEAR, { age: 9 }), row(3, null, { age: 1 })]));
   assert.equal(page.document.activeElement, page.body);
+  assert.deepEqual(page.rows().map((b) => b.byTag("bdi")[0].textContent), ["Node 3", "Node 1"]);
+  page.nb.nbRender(answer([row(1, NEAR, { age: 1 }), row(3, null, { age: 9 })]));
+  assert.deepEqual(page.rows().map((b) => b.byTag("bdi")[0].textContent), ["Node 1", "Node 3"]);
 });
 
 test("selection stays", () => {
@@ -478,6 +568,33 @@ test("an answer that hangs is given up", () => {
   assert.ok(timeout > 0 && timeout <= 10000, timeout);
 });
 
+test("tells api() when nobody waits for the answer", async () => {
+  const page = open();
+  page.nb.nbStart();
+  const { wanted } = page.requests[0].options;
+  assert.equal(wanted(), true);
+  page.document.hidden = true;
+  assert.equal(wanted(), false);
+  page.document.hidden = false;
+  page.nb.nbStop();
+  assert.equal(wanted(), false);
+  await page.settle("reject", new Error("stopped"));
+  assert.ok(!page.ids["nb-info"].textContent.includes("No answer"));
+  page.nb.nbStart();
+  const again = page.requests[1].options.wanted;
+  page.nb.nbClear();
+  page.nb.nbStart();
+  assert.equal(again(), false);
+});
+
+test("an answer after leaving the tab is not drawn", async () => {
+  const page = open();
+  page.nb.nbStart();
+  page.nb.nbStop();
+  await page.settle("resolve", answer([row(1, NEAR)]));
+  assert.equal(page.rows().length, 0);
+});
+
 test("starts again only when the tab is open", () => {
   const page = open();
   page.ids["t-neighbours"].classList.toggle("hide", true);
@@ -507,4 +624,148 @@ test("logout empties", async () => {
   page.nb.nbClear();
   assert.equal(page.body.textContent, "");
   assert.equal(page.timers.size, 0);
+});
+
+/* ---------- the places in index.html that this tab depends on ---------- */
+
+/** A function or statement of index.html, up to its closing brace in the first column. */
+function piece(start) {
+  const lines = fs.readFileSync(INDEX, "utf8").split(/\r?\n/);
+  const from = lines.findIndex((line) => line.startsWith(start));
+  assert.notEqual(from, -1, start);
+  const count = (c) => lines[from].split(c).length;
+  if (count("{") === count("}")) return lines[from];
+  const to = lines.findIndex((line, i) => i > from && line.startsWith("}"));
+  return lines.slice(from, to + 1).join("\n");
+}
+
+/** Runs these pieces with stand-ins; every name in `calls` writes itself down when it is called. */
+function part(starts, calls, globals) {
+  const page = { called: [], ids: {}, tabs: [] };
+  const $ = (selector) => page.ids[selector] = page.ids[selector] || new Element(page, "div");
+  page.context = Object.assign({ $, $$: () => page.tabs, document: { body: new Element(page, "body") }, st: { logins: 0 } }, globals);
+  for (const name of calls) page.context[name] = () => { page.called.push(name); };
+  vm.runInContext(starts.map(piece).join("\n"), vm.createContext(page.context));
+  return page;
+}
+const settled = () => new Promise((resolve) => setImmediate(resolve));
+
+test("signing out empties the tab, logging in fills it", () => {
+  const page = part(["function showLogin(", "function enterApp("], ["show", "nbClear", "nbResume"],
+    { loadConfig: () => new Promise(() => {}) });
+  page.context.showLogin();
+  assert.deepEqual(page.called, ["show", "nbClear"]);
+  page.called.length = 0;
+  page.context.enterApp();
+  assert.deepEqual(page.called, ["show", "nbResume"]);
+});
+
+test("the tab starts and stops the requests", () => {
+  const page = part(['$("#tabs").addEventListener("click"'], ["nbStart", "nbStop", "startStats", "stopStats", "enterCli"]);
+  const names = ["radio", "mqtt", "wifi", "stats", "neighbours", "cli"];
+  for (const name of names) {
+    page.called.length = 0;
+    const button = { dataset: { t: name }, closest: () => button };
+    page.ids["#tabs"].click({ target: button });
+    assert.equal(page.called.includes("nbStart"), name === "neighbours", name);
+    assert.equal(page.called.includes("nbStop"), name !== "neighbours", name);
+    for (const other of names) assert.equal(page.ids["#t-" + other].classList.contains("hide"), other !== name, name + " " + other);
+  }
+});
+
+test("the tab is there with a table and outside the setup", async () => {
+  for (const [mode, neighbours, there] of [["lan", true, true], ["lan", undefined, false], ["setup", true, false]]) {
+    const page = part(["function boot("], ["setBoardCmds", "showWizard", "showLogin", "enterApp"], {
+      shortVer: () => "", setTimeout: () => {},
+      api: (url) => Promise.resolve(url === "/api/status" ? { mode, neighbours, auth: true, role: "", board: "" } : {}),
+    });
+    page.context.boot();
+    await settled();
+    await settled();
+    assert.equal(page.ids['[data-t="neighbours"]'].classList.contains("hide"), !there, `${mode} ${neighbours}`);
+    assert.deepEqual(page.called.slice(1), [mode === "setup" ? "showWizard" : "enterApp"]);
+  }
+});
+
+/** api() with the answers of the node and the waiting time in the hands of the test. */
+function requests() {
+  const timers = [], sent = [];
+  const page = part(["var API_BUSY_WAIT_MS", "function api(", "function apiReply(", '$("#login-form").addEventListener("submit"'],
+    ["showLogin", "enterApp"], {
+      window: {}, Date, Promise, Error,
+      setTimeout: (run) => { timers.push(run); },
+      fetch: (url) => new Promise((resolve) => sent.push({ url, reply: async (status, body, busy) => {
+        resolve({ status, ok: status < 400, headers: { get: () => (busy ? "1" : null) }, json: () => Promise.resolve(body || {}) });
+        await settled();
+      } })),
+    });
+  page.sent = sent;
+  page.wait = async () => { timers.shift()(); await settled(); };
+  page.login = async () => {
+    page.ids["#login-form"].heard.submit[0]({ preventDefault() {} });
+    await sent[sent.length - 1].reply(200);
+  };
+  page.ask = (options) => {
+    const result = {};
+    page.context.api("/api/x", options).then((j) => { result.answer = j; }, (e) => { result.error = e.message; });
+    return result;
+  };
+  return page;
+}
+
+test("a busy node is asked again, but not when nobody waits", async () => {
+  const page = requests();
+  let wanted = true;
+  for (const options of [undefined, { wanted: () => wanted }]) {
+    page.sent.length = 0;
+    const result = page.ask(options);
+    await page.sent[0].reply(503, {}, true);
+    await page.wait();
+    assert.equal(page.sent.length, 2);
+    await page.sent[1].reply(200, { ok: 1 });
+    assert.equal(result.answer.ok, 1);
+  }
+  page.sent.length = 0;
+  const result = page.ask({ wanted: () => wanted });
+  await page.sent[0].reply(503, {}, true);
+  wanted = false;
+  await page.wait();
+  assert.equal(page.sent.length, 1);
+  assert.equal(result.error, "stopped");
+});
+
+test("a 401 from before the login does not end it", async () => {
+  const page = requests();
+  const now = page.ask();
+  await page.sent[0].reply(401);
+  assert.equal(now.error, "auth");
+  assert.deepEqual(page.called, ["showLogin"]);
+
+  const old = page.ask(), late = page.sent[1];
+  await page.login();
+  assert.deepEqual(page.called, ["showLogin", "enterApp"]);
+  await late.reply(401);
+  assert.equal(old.error, "auth");
+  assert.deepEqual(page.called, ["showLogin", "enterApp"]);
+
+  // Sent again after the login, so the login counts for it
+  const busy = page.ask(), first = page.sent[page.sent.length - 1];
+  await page.login();
+  await first.reply(503, {}, true);
+  await page.wait();
+  page.called.length = 0;
+  await page.sent[page.sent.length - 1].reply(401);
+  assert.equal(busy.error, "auth");
+  assert.deepEqual(page.called, ["showLogin"]);
+});
+
+test("the statistics stop asking a busy node too", () => {
+  let options;
+  const page = part(["function pollStats("], [], {
+    st: { statsOn: true }, api: (url, o) => { options = o; return new Promise(() => {}); },
+  });
+  page.context.pollStats();
+  assert.equal(options.wanted(), true);
+  page.context.st.statsOn = false;
+  assert.equal(options.wanted(), false);
 });

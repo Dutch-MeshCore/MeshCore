@@ -53,15 +53,18 @@ CLI beschikbaar stelt.
 Het tabblad **Neighbours** toont de repeaters die de node rechtstreeks heeft gehoord, dus zonder
 tussenstap. Per buur zie je de naam, het begin van de sleutel, de afstand en richting, het
 signaal (SNR) en hoe lang geleden de node hem hoorde. Naam en positie komen uit de advert van de
-buur zelf. De lijst ververst elke 10 seconden zolang het tabblad open is.
+buur zelf. Een hogere SNR is beter: 5 dB is een sterker signaal dan -10 dB. De lijst ververst elke
+10 seconden zolang het tabblad open is. Heb je een regel in de lijst gekozen, dan blijft de volgorde
+staan tot je ergens anders tikt.
 
 Boven de lijst staat een kaart zonder achtergrond: je node in het midden, ringen voor de afstand
 en het noorden boven. De kaart werkt ook zonder internet. Tik op een stip of op een regel in de
 lijst om een buur aan te wijzen. Staan buren te dicht op elkaar, dan schuift de kaart hun stippen
 uit elkaar en loopt er een lijn naar de echte plek.
 
-- **Je ziet geen kaart**: de node weet zijn eigen positie niet. Vul de breedte- en lengtegraad in
-  op het tabblad **Radio** (`Latitude` en `Longitude`) en sla op.
+- **Je ziet geen kaart**: de node weet zijn eigen positie niet, of hij hoorde nog geen buur met een
+  positie, bijvoorbeeld vlak na een herstart. Je eigen positie vul je in op het tabblad **Radio**
+  (`Latitude` en `Longitude`); sla daarna op.
 - **no position**: de buur stuurt geen positie mee, of de node hoorde nog geen advert van hem. Hij
   staat wel in de lijst, maar niet op de kaart.
 - **position unlikely**: volgens zijn advert staat de buur meer dan 200 km weg. Zo ver komt een

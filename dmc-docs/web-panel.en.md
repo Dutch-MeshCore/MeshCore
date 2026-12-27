@@ -50,15 +50,18 @@ exposes.
 The **Neighbours** tab shows the repeaters that the node heard directly, so without a hop in
 between. For each neighbour you see the name, the start of the key, the distance and direction,
 the signal (SNR) and how long ago the node heard it. Name and position come from the neighbour's
-own advert. The list refreshes every 10 seconds while the tab is open.
+own advert. A higher SNR is better: 5 dB is a stronger signal than -10 dB. The list refreshes every
+10 seconds while the tab is open. Once you have chosen a row in the list, the order stays the same
+until you tap somewhere else.
 
 Above the list is a map without a background: your node in the middle, rings for the distance and
-north at the top. The map also works without internet. Tap a dot or a row in the list to point out
+north at the top. The map also works without internet. Tap a dot or a row in the list to highlight
 a neighbour. If neighbours are too close together, the map moves their dots apart and draws a line
 to the real place.
 
-- **You see no map**: the node does not know its own position. Fill in `Latitude` and `Longitude`
-  on the **Radio** tab and save.
+- **You see no map**: the node does not know its own position, or it has not heard a neighbour with
+  a position yet, for example right after a restart. Fill in your own position on the **Radio** tab
+  (`Latitude` and `Longitude`) and save.
 - **no position**: the neighbour does not send a position, or the node has not heard an advert
   from it yet. It is in the list, but not on the map.
 - **position unlikely**: according to its advert, the neighbour is more than 200 km away. A direct
