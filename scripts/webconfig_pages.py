@@ -37,7 +37,10 @@ _MARKERS = {
     "/* full:begin */": (False, True),
     "/* full:end */": (False, False),
 }
-_NOTE = re.compile(r"(?:<!--|/\*|//).*full:", re.IGNORECASE)
+# Looks like a marker: a comment that names full:, a comment of the form
+# "<word>:begin", or full:begin without the start of a comment.
+_NOTE = re.compile(r"(?:<!--|/\*|//)(?:.*full:|\s*\w+\s*[:-]\s*(?:begin|end)\b|\s*full\s+(?:begin|end)\b)"
+                   r"|\bfull:(?:begin|end)\b", re.IGNORECASE)
 
 
 def page_for_flash(size):
@@ -75,7 +78,7 @@ def select_blocks(text, page):
             block = (number, region) if begin else None
             continue
         if _NOTE.search(s) or (closer and "full:" in s.split(closer)[0].lower()):
-            raise wrong("not a valid full:begin or full:end marker")
+            raise wrong("%r is not a marker, use a line with only %s" % (s[:60], " or ".join(_MARKERS)))
 
         # Same line-based view of comments and regions as strip_source.
         opener, close = ("<!--", "-->") if region == "html" else ("/*", "*/")

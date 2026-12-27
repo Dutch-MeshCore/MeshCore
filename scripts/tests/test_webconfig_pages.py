@@ -76,6 +76,14 @@ class SelectionTest(unittest.TestCase):
             "text before the end": [begin, "<p>x</p>" + end],
             "unknown word": ["<!-- full:start -->", "<p>x</p>"],
             "capitals": ["<!-- FULL:begin -->", "<p>x</p>"],
+            "misspelt word": ["<!-- ful:begin -->", "<p>x</p>", "<!-- ful:end -->"],
+            "misspelt word in a script": ["<script>", "/* fulll:begin */", "f()", "/* fulll:end */", "</script>"],
+            "space before the colon": ["<!-- full :begin -->", "<p>x</p>", "<!-- full :end -->"],
+            "dash for the colon": ["<!-- full-begin -->", "<p>x</p>", "<!-- full-end -->"],
+            "no colon": ["<!-- full begin -->", "<p>x</p>", "<!-- full end -->"],
+            "comment not closed": ["<!-- full:begin", "<p>x</p>", "<!-- full:end"],
+            "misspelt and not closed": ["<!-- ful:begin", "<p>x</p>", "<!-- ful:end"],
+            "comment not opened": ["full:begin -->", "<p>x</p>", "full:end -->"],
             "inside a longer comment": ["<!-- note", "full:begin", "-->"],
             "script marker in the HTML": ["/* full:begin */", "<p>x</p>", "/* full:end */"],
             "HTML marker in a script": ["<script>", begin, "f()", end, "</script>"],
@@ -87,6 +95,15 @@ class SelectionTest(unittest.TestCase):
             for page in pages.LIMITS:
                 with self.subTest(name, page=page), self.assertRaises(ValueError):
                     pages.select_blocks("\n".join(lines), page)
+
+    def test_wrong_marker_message(self):
+        with self.assertRaisesRegex(ValueError, r"line 2: '<!-- ful:begin -->' is not a marker.*<!-- full:begin -->"):
+            pages.select_blocks("<p>x</p>\n  <!-- ful:begin -->", "lite")
+
+    def test_other_comments_are_no_markers(self):
+        text = "\n".join(["<!-- begin -->", "<script>", "/* ---- begin: the table ---- */",
+                          "// where rows begin and end", "var a={full:1};", "</script>"])
+        self.assertEqual(pages.select_blocks(text, "lite"), text)
 
     def test_limits(self):
         pages.check_size("lite", 36863)
@@ -227,6 +244,36 @@ class GeneratorTest(unittest.TestCase):
         run = self.by_hand("--check")
         self.assertEqual(run.returncode, 2)
         self.assertRegex(run.stderr, r"ERROR: the lite page is \d+ bytes gzipped, the limit is 36864")
+
+    def test_header_in_use_is_tried_again(self):
+        replace, tries = os.replace, []
+
+        def in_use_once(source, target):
+            tries.append(target)
+            if len(tries) == 1:
+                raise PermissionError(13, "in use")
+            replace(source, target)
+
+        with mock.patch("os.replace", in_use_once), mock.patch("time.sleep"):
+            self.build("4MB")
+        self.assertEqual(os.listdir(self.output), [self.lite.name])
+
+    def test_header_written_by_another_build_is_enough(self):
+        def other_was_first(source, target):
+            shutil.copyfile(source, target)
+            raise PermissionError(13, "in use")
+
+        with mock.patch("os.replace", other_was_first), mock.patch("time.sleep") as sleep:
+            self.build("4MB")
+        sleep.assert_not_called()
+        self.assertEqual(os.listdir(self.output), [self.lite.name])
+
+    def test_header_that_stays_in_use_stops_the_build(self):
+        with mock.patch("os.replace", side_effect=PermissionError(13, "in use")), \
+                mock.patch("time.sleep"), self.assertRaises(SystemExit) as stop:
+            self.build("4MB")
+        self.assertEqual(stop.exception.code, 2)
+        self.assertEqual(os.listdir(self.output), [])
 
     def test_changed_policy_is_written(self):
         self.generate("full")
