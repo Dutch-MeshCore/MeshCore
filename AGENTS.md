@@ -80,8 +80,8 @@ duty-cycle auto   src/helpers/CommonRadioPrefs.{cpp,h}, src/helpers/CommonCLI.{c
 gps default on    src/helpers/CommonCLI.{cpp,h}, examples/companion_radio/{MyMesh.cpp,NodePrefs.h},
                   variants/sensecap_solar/platformio.ini, docs/cli_commands.md
 companion clients examples/companion_radio/{MyMesh.{cpp,h},main.cpp},
-                  src/helpers/wifi/SerialWifiInterface.cpp,
-                  src/helpers/ethernet/{SerialEthernetInterface,ch390/CH390EthernetInterface}.cpp
+                  src/helpers/wifi/SerialWifiInterface.{cpp,h},
+                  src/helpers/ethernet/{SerialEthernetInterface,ch390/CH390EthernetInterface}.{cpp,h}
 mesh clock sync   src/helpers/CommonCLI.h (NodePrefs "clock"), examples/simple_repeater/MyMesh.{cpp,h},
                   docs/cli_commands.md
 variant tweaks    variants/minewsemi_me25ls01/platformio.ini, variants/tenstar_c3/target.h
