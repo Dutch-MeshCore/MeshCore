@@ -2312,7 +2312,7 @@ See [Recover one broker](../MQTT_IMPLEMENTATION.md#recover-one-broker).
 - `start webconfig ap` always starts the setup hotspot `MeshCore-Setup-XXXX`, which has no login. On WiFi, run `set bridge off` first. The hotspot stops by itself after 10 minutes without a connected device.
 - `stop webconfig` stops the web panel. It also pauses `webconfig.autostart` until the next reboot.
 
-> **Note:** Open the web panel by the IP address of the node or by a local name. A local name is a name without a dot, or a name that ends in `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`, `.localdomain` or `.fritz.box`. The node does not announce a name itself, so a name works only if your network knows it. Under any other name the node sends the browser to its IP address and refuses the `/api/` requests.
+> **Note:** Open the web panel by the IP address of the node or by a local name. A local name is a name without a dot, or a name that ends in `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`, `.localdomain` or `.fritz.box`. The node does not announce a name itself, so a name works only if your network knows it. Under any other name the node sends the browser to its IP address, which does not open from outside your network, and refuses the `/api/` requests (421). A POST request whose `Origin` header differs from its `Host` header is refused with `request from another site` (403). A reverse proxy whose name or port differs from what the node receives, also with a local name, must therefore send the IP address of the node as `Host` and remove the `Origin` header; otherwise login fails.
 
 ---
 

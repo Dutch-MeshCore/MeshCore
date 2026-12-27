@@ -29,8 +29,16 @@ ohne Punkt oder einen Namen, der auf `.local`, `.lan`, `.home`, `.home.arpa`, `.
 funktioniert also nur, wenn dein Netzwerk ihn kennt. Bei jedem anderen Namen leitet der Node
 deinen Browser zur IP-Adresse weiter.
 
-Ein Reverse-Proxy mit öffentlichem Namen vor dem Panel muss die IP-Adresse des Nodes als
-`Host` senden und den `Origin`-Header entfernen.
+Wenn du das Panel über einen Reverse-Proxy öffnest, lass ihn die IP-Adresse des Nodes als
+`Host` senden und den `Origin`-Header entfernen. Das gilt für jeden Proxy, dessen Name oder
+Port von dem abweicht, was der Node empfängt, also auch bei einem lokalen Namen wie
+`http://node.lan` oder `https://node.lan:8443`. Ist das nicht eingerichtet, öffnet sich das
+Panel zwar, aber die Anmeldung schlägt mit `request from another site` (Fehler 403) fehl, oder
+der Node leitet deinen Browser zu seiner IP-Adresse weiter.
+
+Bei einer Portweiterleitung im Router führt ein öffentlicher Name wie `node.example.com:8080`
+zur IP-Adresse des Nodes in deinem eigenen Netzwerk. Diese Adresse öffnet sich nicht von
+außen. Verwende dann deine öffentliche IP-Adresse mit dem Port statt des Namens.
 
 Das Panel lässt sich nicht innerhalb einer anderen Website anzeigen, zum Beispiel in einem
 Frame auf einem Dashboard.

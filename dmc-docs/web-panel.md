@@ -28,8 +28,16 @@ een naam die eindigt op `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`, `.
 of `.fritz.box`. De node maakt zelf geen naam bekend; een naam werkt alleen als je netwerk
 die kent. Gebruik je een andere naam, dan stuurt de node je browser door naar het IP-adres.
 
-Zit er een reverse proxy met een publieke naam voor, laat die dan het IP-adres van de node
-als `Host` meesturen en de `Origin`-header verwijderen.
+Open je het paneel via een reverse proxy, laat die dan het IP-adres van de node als `Host`
+meesturen en de `Origin`-header verwijderen. Dit geldt voor elke proxy waarvan de naam of de
+poort afwijkt van wat de node ontvangt, dus ook bij een lokale naam zoals `http://node.lan` of
+`https://node.lan:8443`. Is dit niet ingesteld, dan opent het paneel wel, maar mislukt het
+inloggen met `request from another site` (fout 403), of stuurt de node je browser door naar
+zijn IP-adres.
+
+Bij een doorgestuurde poort op je router leidt een publieke naam zoals `node.example.com:8080`
+naar het IP-adres van de node in je eigen netwerk. Dat adres opent niet van buitenaf. Gebruik
+dan je publieke IP-adres met de poort in plaats van de naam.
 
 Het paneel kan niet binnen een andere website worden getoond, bijvoorbeeld in een frame op
 een dashboard.
