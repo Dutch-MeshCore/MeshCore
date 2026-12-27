@@ -52,8 +52,8 @@ main{max-width:640px;margin:0 auto;padding:16px}
 input[type=text],input[type=password],input[type=number],input[type=email],select{
   width:100%;padding:8px 10px;font:inherit;font-size:16px;color:var(--ink);background:var(--in-bg);
   border:1px solid var(--in-line);border-radius:4px;outline:none}  /* >=16px: stops iOS zoom-on-focus (sideways-scroll in captive sheet) */
-input:focus,select:focus{border-color:var(--acc);box-shadow:0 0 0 2px color-mix(in srgb,var(--acc) 25%,transparent)}
 input.dirty,select.dirty{border-color:var(--warn)}
+input:focus,select:focus{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}  /* after .dirty, so a changed field shows it too */
 /* packet-type allowlist: auto-fit so six slots stay readable on a phone */
 .pkg{display:grid;grid-template-columns:repeat(auto-fill,minmax(122px,1fr));gap:2px 8px;
   border:1px solid var(--in-line);border-radius:4px;padding:8px;background:var(--in-bg)}
@@ -79,7 +79,7 @@ input.dirty,select.dirty{border-color:var(--warn)}
 .tgl input:checked+u:before{background:var(--acc-ink)}
 .tgl input:checked+u:before{left:21px}
 button.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--pri);
-  padding:10px 16px;border-radius:4px;cursor:pointer;background:var(--pri);color:var(--pri-ink)}
+  padding:10px 16px;border-radius:4px;cursor:pointer;background:var(--pri);color:var(--pri-ink);white-space:nowrap}
 button.btn.sec{background:var(--card);color:var(--ink);border-color:var(--in-line)}
 button.btn:disabled{opacity:.5;cursor:default}
 button.btn.sm{padding:6px 10px}
@@ -105,7 +105,7 @@ button.btn.sm{padding:6px 10px}
 .tile s{text-decoration:none;font-size:12px;color:var(--mut)}
 canvas{width:100%;height:56px;display:block}
 .net{display:flex;align-items:center;gap:10px;width:100%;border:0;background:none;color:var(--ink);font:inherit;
-  padding:10px 6px;border-bottom:1px solid var(--line);cursor:pointer;text-align:left}
+  padding:10px 6px;border-bottom:1px solid var(--line);cursor:pointer;text-align:left;outline-offset:-2px}
 .net:last-child{border-bottom:0}
 .net .ss{flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .net small{color:var(--mut)}

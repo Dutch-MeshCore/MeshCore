@@ -108,6 +108,22 @@ class LookTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertGreaterEqual(ratio(ink, base), 4.5)
 
+    def test_input_text_is_at_least_16px(self):
+        """Below 16px, iOS zooms in when a field takes focus."""
+        rule = re.search(r"input\[type=text\],input\[type=password\],input\[type=number\],"
+                         r"input\[type=email\],select\s*\{([^}]*)\}", CSS)
+        self.assertIsNotNone(rule)
+        sizes = re.findall(r"font-size:\s*([\d.]+)px", rule.group(1))
+        self.assertTrue(sizes)
+        self.assertGreaterEqual(float(sizes[-1]), 16)
+
+    def test_focus_is_visible(self):
+        """Also on a changed field: of two equal rules, the last one wins."""
+        self.assertIn("\n:focus-visible{outline:2px solid var(--acc);", CSS)
+        focus = "input:focus,select:focus{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}"
+        self.assertIn(focus, CSS)
+        self.assertGreater(CSS.index(focus), CSS.index("input.dirty,select.dirty{"))
+
     def test_wordmark(self):
         header = PAGE.split("<header>")[1].split("</header>")[0]
         self.assertIn('<span class="wm" role="img" aria-label="DutchMeshCore"><i>#</i>dmc</span>', header)
