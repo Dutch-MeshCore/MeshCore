@@ -122,7 +122,7 @@ TEST_F(RequestsTest, AgeWorksAcrossTheClockRollover) {
   EXPECT_EQ(2, q.response(9, 1, true, at + 500).count);
   q.note(A, RequestKind::Login, 9, 0, at);
   q.note(B, RequestKind::Login, 9, 0, at + LIMIT);
-  auto m = q.response(9, 1, true, at + LIMIT + 1);
+  auto m = q.response(9, 2, true, at + LIMIT + 1);
   ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(B, m.who[0]));
 }
 
@@ -157,7 +157,7 @@ TEST_F(RequestsTest, LoginIsLiveWhenItIsLiveForOneOfThem) {
   EXPECT_EQ(RequestKind::Login, m.kind); EXPECT_EQ(2, m.count);
   q.note(A, RequestKind::Login, 9, 0, 2);
   q.note(A, RequestKind::Binary, 4, 3, 2);
-  EXPECT_EQ(RequestKind::Binary, q.response(9, 77, true, 3).kind);
+  EXPECT_EQ(RequestKind::Binary, q.response(9, 78, true, 3).kind);
 }
 
 TEST_F(RequestsTest, SameTagFromTwoClientsGoesToNobody) {
@@ -247,6 +247,24 @@ TEST_F(RequestsTest, SecondCopyOfAnAnswerGoesToNobody) {
   EXPECT_EQ(1, q.response(9, 5, true, 1).count);
   q.note(B, RequestKind::Status, 9, 6, 2);
   EXPECT_EQ(0, q.response(9, 5, true, 3).count);
+}
+// The same answer can come twice. Old repeaters and logins carry their own clock as the tag.
+TEST_F(RequestsTest, SecondCopyOfAnAnswerByNodeGoesToNobody) {
+  q.note(A, RequestKind::Status, 9, 4, 0);
+  EXPECT_EQ(1, q.response(9, 777, true, 1).count);
+  q.note(B, RequestKind::Status, 9, 5, 2);
+  EXPECT_EQ(0, q.response(9, 777, true, 3).count);
+  auto m = q.response(9, 779, true, 4);                       // B's own answer
+  ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(B, m.who[0]));
+}
+TEST_F(RequestsTest, SecondCopyOfALoginAnswerGoesToNobody) {
+  q.note(A, RequestKind::Login, 9, 0, 0);
+  EXPECT_EQ(1, q.response(9, 778, true, 1).count);
+  q.note(B, RequestKind::Status, 9, 5, 2);
+  EXPECT_EQ(0, q.response(9, 778, true, 3).count);
+  q.note(B, RequestKind::Login, 9, 0, 4);
+  EXPECT_EQ(0, q.response(9, 778, true, 5).count);
+  EXPECT_EQ(1, q.response(9, 780, true, 6).count);
 }
 TEST_F(RequestsTest, ReusedPlaceMatchesByNodeAgain) {      // tag_only is reset
   q.note(A, RequestKind::Status, 9, 4, 0);

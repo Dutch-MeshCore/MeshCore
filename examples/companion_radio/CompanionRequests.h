@@ -289,6 +289,7 @@ private:
     for (int c = 0; c < CLIENTS; c++) {
       if (!latest[c]) continue;
       m.who[m.count++] = latest[c]->who;
+      done(latest[c]->who, node, tag);   // a second copy goes to nobody else
       for (int i = 0; i < EACH; i++) {
         Entry& e = _entries[c][i];
         if (e.kind != kind || e.node != node || (kind == RequestKind::Status && e.tag_only)) continue;
