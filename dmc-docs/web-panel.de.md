@@ -23,6 +23,27 @@ den Status prüfen kannst. Nur auf ESP32-Observer-Builds verfügbar.
 2. Öffne das Panel im Browser.
 3. Melde dich mit dem Admin-Passwort an.
 
+Öffne das Panel über die IP-Adresse des Nodes oder über einen lokalen Namen: einen Namen
+ohne Punkt oder einen Namen, der auf `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`,
+`.localdomain` oder `.fritz.box` endet. Der Node gibt selbst keinen Namen bekannt; ein Name
+funktioniert also nur, wenn dein Netzwerk ihn kennt. Bei jedem anderen Namen leitet der Node
+deinen Browser zur IP-Adresse weiter.
+
+Wenn du das Panel über einen Reverse-Proxy öffnest, lass ihn die IP-Adresse des Nodes als
+`Host` senden und den `Origin`-Header entfernen. Das gilt für jeden Proxy, dessen Name oder
+Port von dem abweicht, was der Node empfängt, also auch bei einem lokalen Namen wie
+`http://node.lan` oder `https://node.lan:8443`. Ist das nicht eingerichtet, öffnet sich das
+Panel zwar, aber die Anmeldung schlägt mit `request from another site` (Fehler 403) fehl, oder
+der Node leitet deinen Browser zu seiner IP-Adresse weiter.
+
+Bei einer Portweiterleitung im Router führt ein öffentlicher Name wie `node.example.com:8080`
+zur IP-Adresse des Nodes in deinem eigenen Netzwerk. Diese Adresse öffnet sich nicht von
+außen. Das Panel verwendet einfaches HTTP, also öffne es nicht zum Internet. Nutze von außen
+ein VPN in dein eigenes Netzwerk.
+
+Das Panel lässt sich nicht innerhalb einer anderen Website anzeigen, zum Beispiel in einem
+Frame auf einem Dashboard.
+
 ## Was es bearbeitet
 
 Gerätename, WiFi, MQTT-Identität und -Broker sowie weitere Observer-Einstellungen, die die
