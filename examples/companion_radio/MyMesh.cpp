@@ -225,6 +225,7 @@ bool MyMesh::Frame::isChannelMsg() const {
 }
 
 void MyMesh::addToOfflineQueue(const uint8_t frame[], int len) {
+  if (dmcStoreMessage(frame, len)) return;   // DMC: history per client
   if (offline_queue_len >= OFFLINE_QUEUE_SIZE) {
     MESH_DEBUG_PRINTLN("WARN: offline_queue is full!");
     int pos = 0;
@@ -249,6 +250,9 @@ void MyMesh::addToOfflineQueue(const uint8_t frame[], int len) {
 }
 
 int MyMesh::getFromOfflineQueue(uint8_t frame[]) {
+#ifdef DMC_COMPANION_CLIENTS
+  return dmcTakeMessage(frame);
+#endif
   if (offline_queue_len > 0) {         // check offline queue
     size_t len = offline_queue[0].len; // take from top of queue
     memcpy(frame, offline_queue[0].buf, len);
@@ -684,6 +688,7 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
   }
   uint32_t tag;
   memcpy(&tag, data, 4);
+  dmcMatchResponse(contact, tag, len);   // DMC: which client asked
 
   if (pending_login && memcmp(&pending_login, contact.id.pub_key, 4) == 0) { // check for login response
     // yes, is response to pending sendLogin()
@@ -771,6 +776,7 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
 }
 
 bool MyMesh::onContactPathRecv(ContactInfo& contact, uint8_t* in_path, uint8_t in_path_len, uint8_t* out_path, uint8_t out_path_len, uint8_t extra_type, uint8_t* extra, uint8_t extra_len) {
+  dmcMatchDiscovery(extra_type, extra, extra_len);   // DMC: which client asked
   if (extra_type == PAYLOAD_TYPE_RESPONSE && extra_len > 4) {
     uint32_t tag;
     memcpy(&tag, extra, 4);
@@ -2596,6 +2602,7 @@ void MyMesh::checkCLIRescueCmd() {
 }
 
 void MyMesh::checkSerialInterface() {
+  if (dmcServeClients()) return;   // DMC: runs the rest for one client at a time
   size_t len = _serial->checkRecvFrame(cmd_frame);
   if (len > 0) {
     handleCmdFrame(len);

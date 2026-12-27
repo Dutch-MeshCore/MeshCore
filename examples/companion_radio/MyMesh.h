@@ -69,6 +69,7 @@
 #define BLE_NAME_PREFIX "MeshCore-"
 #endif
 
+#include "CompanionClients.h"   // DMC: two apps side by side
 #include <helpers/BaseChatMesh.h>
 #include <helpers/TransportKeyStore.h>
 #include <helpers/MeshEventListener.h>
@@ -275,6 +276,22 @@ private:
   };
   int offline_queue_len;
   Frame offline_queue[OFFLINE_QUEUE_SIZE];
+
+  // DMC: two apps side by side (CompanionClientHook.cpp)
+#ifdef DMC_COMPANION_CLIENTS
+  CompanionClients<Frame, OFFLINE_QUEUE_SIZE> _clients { offline_queue };
+  struct DmcClientHost;
+  bool dmcServeClients();                                 // false: run the rest of checkSerialInterface()
+  bool dmcStoreMessage(const uint8_t frame[], int len);   // false: use the queue
+  int dmcTakeMessage(uint8_t frame[]);
+  void dmcMatchResponse(const ContactInfo& contact, uint32_t tag, uint8_t len);
+  void dmcMatchDiscovery(uint8_t type, const uint8_t* extra, uint8_t len);
+#else
+  bool dmcServeClients() { return false; }
+  bool dmcStoreMessage(const uint8_t frame[], int len) { return false; }
+  void dmcMatchResponse(const ContactInfo& contact, uint32_t tag, uint8_t len) { }
+  void dmcMatchDiscovery(uint8_t type, const uint8_t* extra, uint8_t len) { }
+#endif
 
   struct AckTableEntry {
     unsigned long msg_sent;

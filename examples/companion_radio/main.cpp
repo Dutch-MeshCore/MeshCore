@@ -19,7 +19,7 @@ static uint32_t _atoi(const char* sp) {
 
 // interface manager
 #include <helpers/MultiSerialInterface.h>
-MultiSerialInterface interface_manager;
+CompanionInterfaces interface_manager;   // DMC: a MultiSerialInterface, or the router for two apps
 
 // include bluetooth interface
 #if defined(BLE_PIN_CODE)
