@@ -43,13 +43,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-INDEX_HTML = os.path.join(HERE, "..", "webui", "index.html")
+WEBUI = os.path.join(HERE, "..", "webui")
 
 sys.path.insert(0, HERE)
 # The build-time page selection and comment stripper, shared so --minify serves
 # byte-for-byte what the generator embeds rather than a second implementation
 # that could drift.
-from webconfig_pages import POLICY, build_page, select_blocks  # noqa: E402
+from webconfig_pages import POLICY, build_page, load_source, select_blocks  # noqa: E402
 
 MINIFY = False
 PAGE = "full"
@@ -980,18 +980,16 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- endpoint impls --
     def _serve_index(self):
-        try:
-            with open(INDEX_HTML, "rb") as f:      # re-read each time -> live edits
-                html = f.read()
-        except OSError:
-            self.send_error(500, "webui/index.html not found")
-            return
         # With --minify, serve what the device actually serves. The generator
         # strips comments and indentation before compressing, so --minify is how
         # you exercise those bytes in a browser rather than trusting that
         # stripping a 100 KB page never changes its behaviour.
         try:
-            html = (build_page if MINIFY else select_blocks)(html.decode("utf-8"), PAGE).encode("utf-8")
+            source = load_source(WEBUI)            # re-read each time -> live edits
+            html = (build_page if MINIFY else select_blocks)(source, PAGE).encode("utf-8")
+        except OSError:
+            self.send_error(500, "webui/index.html not found")
+            return
         except ValueError as e:
             self.send_error(500, "Page does not build", str(e))
             return

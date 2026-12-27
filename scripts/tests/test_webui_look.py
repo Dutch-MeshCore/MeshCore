@@ -1,10 +1,14 @@
 import re
+import sys
 import unittest
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PAGE = (ROOT / "webui" / "index.html").read_text(encoding="utf-8")
+sys.path.insert(0, str(ROOT / "scripts"))
+import webconfig_pages as pages  # noqa: E402
+
+PAGE = pages.load_source(str(ROOT / "webui"))
 CSS = re.sub(r"/\*.*?\*/", "", PAGE.split("<style>")[1].split("</style>")[0], flags=re.S)
 
 # shell/tokens.css of the Branding repository, industrial light and dark.
