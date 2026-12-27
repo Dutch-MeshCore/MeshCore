@@ -134,14 +134,15 @@ TEST_F(ClientsTest, WhatIsAConsoleQuestionAndWhatIsAnAnswer) {
   struct { char node, asked, answered; bool shared; } const cases[] = {
     { 'r', 1, 1, false }, { 'r', 3, 1, false }, { 'r', 0, 1, false },   // a repeater also runs plain text
     { 'r', 0, 0, false }, { 'r', 1, 0, false },                         // and older ones answer with it
-    { 'a', 1, 1, false }, { 'a', 3, 1, false },                         // room server, sensor, companion
+    { 'o', 1, 1, false }, { 'o', 3, 1, false },                         // room server, sensor
+    { 'a', 1, 1, true },  { 'a', 3, 1, true },                          // a person's radio
     { 'a', 0, 0, true },  { 'a', 1, 0, true }, { 'a', 0, 2, true }, { 'a', 0, 3, true },   // ordinary messages
   };
   for (const auto& t : cases) {
     SCOPED_TRACE(Bytes(1, t.node) + " " + std::to_string(t.asked) + " " + std::to_string(t.answered));
     Link p, q;
     Companion m(true, { &p, &q });
-    m.repeaters['r'] = true;
+    m.repeaters['r'] = m.servers['o'] = true;
     p.connect(); q.connect(); m.loop();
     p.in = { text(t.node, t.asked, "get x") };
     for (int i = 0; i < 4; i++) m.loop();
@@ -178,20 +179,10 @@ TEST_F(ClientsTest, CommandFromAPersonIsAnOrdinaryMessage) {
   EXPECT_EQ(Texts{}, read(phone)); EXPECT_EQ(Texts{}, read(tcp));
 }
 
-// But a person's radio can also answer a console: "get wifi.pwd", if it allows that.
-TEST_F(ClientsTest, ConsoleAnswerOfAPersonsRadio) {
-  ask(phone, text('a', 3, "get wifi.pwd"));
-  c.message('a', 1, "> secret");
-  EXPECT_EQ(Texts{ "> secret" }, read(phone)); EXPECT_EQ(Texts{}, read(tcp));
-
-  ask(phone, text('a', 3, "get wifi.pwd"));
-  reconnect(phone);
-  c.message('a', 1, "> secret");
-  EXPECT_EQ(Texts{}, read(phone)); EXPECT_EQ(Texts{}, read(tcp));
-
-  c.now += 121000;
-  c.message('a', 1, "status please");
-  EXPECT_EQ(Texts{ "status please" }, read(tcp));
+TEST_F(ClientsTest, AnswerOfAPersonIsAnOrdinaryMessageToo) {
+  ask(phone, text('a', 1, "ver"));
+  c.message('a', 1, "v1");
+  EXPECT_EQ(Texts{ "v1" }, read(phone)); EXPECT_EQ(Texts{ "v1" }, read(tcp));
 }
 
 TEST_F(ClientsTest, NameWithABarIsNoPrefix) {
@@ -230,8 +221,9 @@ TEST_F(ClientsTest, ConsoleAnswerForTwoDoorsIsInDoubt) {
 }
 
 TEST_F(ClientsTest, ChatIsNoConsoleQuestion) {
-  ask(phone, text('a', 0, "hi")); ask(tcp, text('a', 1, "ver"));
-  c.message('a', 1, "v1");
+  c.servers['o'] = true;
+  ask(phone, text('o', 0, "hi")); ask(tcp, text('o', 1, "ver"));
+  c.message('o', 1, "v1");
   EXPECT_EQ(Texts{ "v1" }, read(tcp)); EXPECT_EQ(Texts{}, read(phone));
 }
 
@@ -549,7 +541,7 @@ struct World {
     c.reset(new Companion(layer, links));
     c->step = 40;
     c->on_sent = [this](const Bytes& cmd, uint32_t tag) { answer(cmd, tag, "for " + reader + "."); };
-    c->repeaters['r'] = c->repeaters['s'] = true;
+    c->repeaters['r'] = c->repeaters['s'] = c->servers['a'] = true;
     for (char k : { 'a', 'r', 's', 'd', 'e', 'f' }) c->contacts.push_back(k);
     for (App& a : apps) start(a);
   }

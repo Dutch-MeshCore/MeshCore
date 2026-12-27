@@ -92,7 +92,7 @@ public:
   void storeMessage(CompanionClientRouter& router, Host& host, const uint8_t* frame, int len, uint32_t now) {
     uint8_t readers = CompanionClientRouter::ALL;
     int only = -1;
-    int node = consoleAnswerAt(host, frame, len, now);
+    int node = consoleAnswerAt(host, frame, len);
     if (node >= 0) {
       char start[4];
       copyStart(start, &frame[node + 12], len - node - 12);
@@ -167,17 +167,15 @@ private:
   }
 
   // Where the node is in a message that answers a console command, -1 = another message.
-  // Older repeaters answer with plain text. From other nodes that is an ordinary message. A person's
-  // radio sends an answer in the same form as a command of its app, so there it counts who asked.
+  // Older repeaters answer with plain text. From other nodes that is an ordinary message, and what a
+  // person's radio sends always is.
   template <class Host>
-  int consoleAnswerAt(Host& host, const uint8_t* frame, int len, uint32_t now) {
+  static int consoleAnswerAt(Host& host, const uint8_t* frame, int len) {
     int node = frame[0] == 16 ? 4 : 1;
     if ((frame[0] != 16 && frame[0] != 7) || len < node + 12) return -1;
     const uint8_t* key = &frame[node];
-    bool answer = false;
-    if (key[7] == 0) answer = host.isRepeater(key);
-    if (key[7] == 1) answer = host.isServer(key) || _askers.isAsked(key, now);
-    return answer ? node : -1;
+    uint8_t type = key[7];
+    return (type == 1 && host.isServer(key)) || (type == 0 && host.isRepeater(key)) ? node : -1;
   }
 
   // Nothing of a connection may reach the next one.

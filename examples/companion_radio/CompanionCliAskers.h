@@ -30,15 +30,6 @@ public:
     e.at = now;
   }
 
-  // Does somebody wait for an answer of this node?
-  bool isAsked(const uint8_t* node, uint32_t now) {
-    expire(now);
-    for (int i = 0; i < _count; i++) {
-      if (memcmp(_entries[i].node, node, sizeof(_entries[i].node)) == 0) return true;
-    }
-    return _dropped.isAsked(nodeOf(node), now);
-  }
-
   // Connection 0: nobody. A question that is answered here is gone.
   CompanionClientRef owner(const uint8_t* node, const char* text, uint32_t now) {
     expire(now);
