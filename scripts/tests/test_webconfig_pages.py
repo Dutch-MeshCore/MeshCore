@@ -1,4 +1,5 @@
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -101,6 +102,15 @@ class SelectionTest(unittest.TestCase):
         with mock.patch.object(pages, "POLICY", pages.POLICY + "; sandbox"):
             self.assertNotEqual(pages.etag(gz), before)
 
+    def test_policy(self):
+        self.assertEqual(pages.POLICY.split("; "), [
+            "default-src 'none'", "script-src 'unsafe-inline'", "style-src 'unsafe-inline'",
+            "connect-src 'self'", "img-src 'self'", "base-uri 'none'", "form-action 'none'",
+            "frame-ancestors 'none'"])
+
+    def test_same_page_same_bytes(self):
+        self.assertEqual(pages.compress("page")[4:8], bytes(4))  # no time stamp
+
 
 class RealPageTest(unittest.TestCase):
     def test_real_page_fits(self):
@@ -124,32 +134,107 @@ class RealPageTest(unittest.TestCase):
             self.assertEqual(found, [], page)
 
 
+class FakeEnv:
+    """The two calls the generator makes on the PlatformIO environment."""
+
+    def __init__(self, flash):
+        self.board = {} if flash is None else {"upload.flash_size": flash}
+        self.defines = []
+
+    def BoardConfig(self):
+        return self.board
+
+    def Append(self, CPPDEFINES):
+        self.defines += CPPDEFINES
+
+
 class GeneratorTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        shutil.copytree(SCRIPTS, self.folder / "scripts",
+                        ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        (self.folder / "webui").mkdir()
+        self.write_page(PAGE)
+        self.output = self.folder / "src" / "helpers" / "esp32"
+        self.full = self.output / "WebConfigHtmlFull.h"
+        self.lite = self.output / "WebConfigHtmlLite.h"
+
+    def write_page(self, text):
+        (self.folder / "webui" / "index.html").write_text(text, encoding="utf-8")
+
+    def write_large_page(self, kilobytes):
+        # Two hex digits of noise compress to a little over one byte.
+        noise = random.Random(1).randbytes(kilobytes * 1024).hex()
+        self.write_page(PAGE.replace("<p>both</p>", "<p>%s</p>" % noise))
+
+    def by_hand(self, *arguments):
+        return subprocess.run([sys.executable, "-B", "scripts/generate_webconfig_html.py", *arguments],
+                              cwd=self.folder, capture_output=True, text=True)
+
+    def generate(self, page):
+        run = self.by_hand("--page", page)
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    def build(self, flash):
+        """Run the generator the way PlatformIO does. Returns the added defines."""
+        env = FakeEnv(flash)
+        script = self.folder / "scripts" / "generate_webconfig_html.py"
+        before = os.getcwd()
+        os.chdir(self.folder)
+        try:
+            with mock.patch.object(sys, "path", list(sys.path)), mock.patch("sys.stderr"):
+                exec(compile(script.read_text(encoding="utf-8"), str(script), "exec"),
+                     {"Import": lambda name: None, "env": env})
+        finally:
+            os.chdir(before)
+        return env.defines
+
     def test_two_files(self):
-        with tempfile.TemporaryDirectory() as folder:
-            shutil.copytree(SCRIPTS, os.path.join(folder, "scripts"),
-                            ignore=shutil.ignore_patterns("tests", "__pycache__"))
-            os.mkdir(os.path.join(folder, "webui"))
-            Path(folder, "webui", "index.html").write_text(PAGE, encoding="utf-8")
-            output = Path(folder, "src", "helpers", "esp32")
-            full, lite = output / "WebConfigHtmlFull.h", output / "WebConfigHtmlLite.h"
+        self.generate("lite")
+        self.assertFalse(self.full.exists())
+        before = self.lite.read_bytes()
+        self.generate("full")
+        self.assertEqual(self.lite.read_bytes(), before)
+        self.assertNotEqual(self.full.read_bytes(), before)
+        before = self.full.read_bytes()
+        self.generate("lite")
+        self.assertEqual(self.full.read_bytes(), before)
+        self.assertEqual(sorted(os.listdir(self.output)), [self.full.name, self.lite.name])
+        for header in (self.full, self.lite):
+            self.assertIn('WEBCONFIG_HTML_POLICY[] = "%s";' % pages.POLICY, header.read_text())
 
-            def generate(page):
-                subprocess.run([sys.executable, "-B", "scripts/generate_webconfig_html.py", "--page", page],
-                               cwd=folder, check=True, capture_output=True)
+    def test_build_for_small_flash(self):
+        for flash in ("4MB", None):
+            self.assertEqual(self.build(flash), ["DMC_WEBUI_LITE"], flash)
+            self.assertEqual(os.listdir(self.output), [self.lite.name])
 
-            generate("lite")
-            self.assertFalse(full.exists())
-            before = lite.read_bytes()
-            generate("full")
-            self.assertEqual(lite.read_bytes(), before)
-            self.assertNotEqual(full.read_bytes(), before)
-            before = full.read_bytes()
-            generate("lite")
-            self.assertEqual(full.read_bytes(), before)
-            self.assertEqual(sorted(os.listdir(output)), [full.name, lite.name])
-            for header in (full, lite):
-                self.assertIn('WEBCONFIG_HTML_POLICY[] = "%s";' % pages.POLICY, header.read_text())
+    def test_build_for_large_flash(self):
+        self.assertEqual(self.build("16MB"), [])
+        self.assertEqual(os.listdir(self.output), [self.full.name])
+
+    def test_build_stops_at_the_limit(self):
+        for flash, kilobytes in (("4MB", 40), ("16MB", 75)):
+            self.write_large_page(kilobytes)
+            with self.subTest(flash), self.assertRaises(SystemExit) as stop:
+                self.build(flash)
+            self.assertEqual(stop.exception.code, 2)
+            self.assertFalse(self.output.exists())
+
+    def test_check_stops_at_the_limit(self):
+        self.write_large_page(40)
+        run = self.by_hand("--check")
+        self.assertEqual(run.returncode, 2)
+        self.assertRegex(run.stderr, r"ERROR: the lite page is \d+ bytes gzipped, the limit is 36864")
+
+    def test_changed_policy_is_written(self):
+        self.generate("full")
+        module = self.folder / "scripts" / "webconfig_pages.py"
+        module.write_text(module.read_text(encoding="utf-8").replace("img-src 'self'", "img-src 'none'"),
+                          encoding="utf-8")
+        self.generate("full")
+        self.assertIn("img-src 'none'", self.full.read_text())
 
 
 class ServerTest(unittest.TestCase):
@@ -158,6 +243,20 @@ class ServerTest(unittest.TestCase):
         start = source.index("void WebConfigServer::handleRoot(")
         body = source[start:source.index("\n}\n", start)]
         self.assertEqual(body.count('addHeader("Content-Security-Policy", WEBCONFIG_HTML_POLICY)'), 2)
+
+    def test_each_variant_includes_its_own_page(self):
+        source = (ROOT / "src" / "helpers" / "esp32" / "WebConfigServer.cpp").read_text(encoding="utf-8")
+        self.assertRegex(source, r"#ifdef DMC_WEBUI_LITE\b.*\n"
+                                 r'#include "WebConfigHtmlLite\.h"\n'
+                                 r"#else\n"
+                                 r'#include "WebConfigHtmlFull\.h"\n'
+                                 r"#endif\n")
+
+
+class MockServerTest(unittest.TestCase):
+    def test_listens_on_this_computer_only(self):
+        source = (SCRIPTS / "webconfig_mock_server.py").read_text(encoding="utf-8")
+        self.assertIn('"--bind", default="127.0.0.1"', source)
 
 
 if __name__ == "__main__":
