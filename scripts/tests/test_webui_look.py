@@ -140,6 +140,15 @@ class LookTest(unittest.TestCase):
                 with self.subTest("%s: --in-line beside %s" % (mode, beside)):
                     self.assertGreaterEqual(ratio(rgb(colours["--in-line"]), rgb(colours[beside])), 3)
 
+    def test_dots_on_the_neighbour_map(self):
+        """3:1 for the dots, the node and the rings on the card they are drawn on."""
+        self.assertRegex(CSS, r"\.nb-ring\{[^}]*stroke:var\(--in-line\)")
+        for mode, colours in (("light", LIGHT), ("dark", DARK)):
+            for number, name in enumerate(("--ok", "--warn", "--err", "--ink")):
+                self.assertIn(".nb-k%d{color:var(%s)}" % (number, name), CSS)
+                with self.subTest("%s: %s" % (mode, name)):
+                    self.assertGreaterEqual(ratio(rgb(colours[name]), rgb(colours["--card"])), 3)
+
     def test_changed_field_differs_by_shape(self):
         """In light, amber and the grey edge differ too little in brightness."""
         bar = r"\{border-color:var\(--warn\);box-shadow:inset 3px 0 0 var\(--warn\)\}"

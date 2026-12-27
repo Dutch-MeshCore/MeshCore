@@ -46,6 +46,8 @@ main{max-width:640px;margin:0 auto;padding:16px}
 .tabs{display:flex;flex-wrap:wrap;gap:4px;background:var(--chip);padding:4px;border-radius:8px;margin-bottom:14px}
 .tabs button{flex:1;border:0;background:none;color:var(--mut);padding:9px 4px;border-radius:4px;cursor:pointer}
 .tabs button.on{background:var(--card);color:var(--ink);box-shadow:inset 0 0 0 1px var(--in-line)}
+/* six tabs on a phone: two rows of three, not one alone on the second row */
+@media(max-width:420px){.tabs:has([data-t=neighbours]:not(.hide)) button{flex-basis:30%}}
 .f{margin-bottom:13px}
 .f label{display:block;font-size:12.5px;font-weight:600;margin-bottom:4px}
 .f .hint{font-size:12px;color:var(--mut);margin-top:3px}
@@ -133,6 +135,30 @@ canvas{width:100%;height:56px;display:block}
 .kv b{font-weight:600;text-align:right;overflow:hidden;text-overflow:ellipsis}
 .hide{display:none!important}
 .note{font-size:12.5px;color:var(--mut);background:var(--chip);border-radius:4px;padding:9px 11px;margin-bottom:13px}
+
+/* neighbours, drawn by webui/neighbours.js; on a phone 1 unit of the map is a little under 1px */
+.nb-about,.nb-info{font-size:13.5px;color:var(--mut);margin-bottom:12px}
+.nb-info:empty{display:none}
+.nb-svg{display:block;width:100%;max-width:440px;margin:0 auto}
+.nb-svg text{font:600 13px var(--sans);fill:var(--mut);text-anchor:middle;paint-order:stroke;stroke:var(--card);stroke-width:6px;stroke-linejoin:round}
+.nb-svg .nb-name{font-size:15px;stroke-width:4px;fill:var(--ink);direction:ltr;unicode-bidi:isolate}
+.nb-ring{fill:none;stroke:var(--in-line);stroke-width:.8}
+.nb-line{fill:none;stroke:var(--mut);stroke-width:1}
+.nb-full{fill:currentColor}
+.nb-open{fill:var(--card);stroke:currentColor;stroke-width:2.5}
+.nb-halo{fill:var(--card);stroke:var(--ink);stroke-width:2}
+.nb-dot{cursor:pointer}
+.nb-k0{color:var(--ok)}.nb-k1{color:var(--warn)}.nb-k2{color:var(--err)}.nb-k3{color:var(--ink)}
+.nb-icon{width:16px;height:16px;flex:none;display:block}
+.nb-key{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--mut);margin:6px 0 14px}
+.nb-key>span{display:flex;align-items:center;gap:5px}
+.nb-list{list-style:none;padding:0}
+.nb-row{display:grid;grid-template-columns:16px 1fr auto;gap:1px 9px;align-items:center;width:100%;border:0;
+  border-top:1px solid var(--line);background:none;color:var(--ink);font:inherit;text-align:left;padding:9px 6px;cursor:pointer;outline-offset:-2px}
+.nb-row bdi{font-weight:600;overflow-wrap:anywhere}
+.nb-snr{white-space:nowrap}
+.nb-facts{grid-column:2/-1;font-size:12.5px;color:var(--mut)}
+.nb-row[aria-pressed=true]{background:var(--chip);box-shadow:inset 3px 0 0 var(--acc)}
 
 /* ---------------- CLI terminal ----------------
    Deliberately not themed: a console reads as a console in either colour
@@ -348,6 +374,7 @@ body.tab-cli{padding-bottom:0}
     <button data-t="mqtt">MQTT</button>
     <button data-t="wifi">WiFi</button>
     <button data-t="stats">Stats</button>
+    <button data-t="neighbours" class="hide">Neighbours</button>
     <button data-t="cli">CLI</button>
   </div>
 
@@ -530,6 +557,16 @@ body.tab-cli{padding-bottom:0}
     </div>
   </div>
 
+  <div id="t-neighbours" class="hide">
+    <div class="card">
+      <h2>Neighbours</h2>
+      <p class="nb-about" id="nb-about"></p>
+      <p class="nb-info" id="nb-info"></p>
+      <div id="nb-map"></div>
+      <ul class="nb-list" id="nb-list"></ul>
+    </div>
+  </div>
+
   <div id="t-cli" class="hide">
     <div class="card" style="padding:12px">
       <div class="term" id="term">
@@ -684,6 +721,7 @@ function boot(){
     // size for older firmware that doesn't report it.
     st.mode=s.mode;st.authed=s.auth;st.needsSetup=!!s.needs_setup;st.nslots=s.active_slots||s.runtime_slots||6;
     if(s.max_cmds>0)CLI_MAX=s.max_cmds;
+    $('[data-t="neighbours"]').classList.toggle("hide",!s.neighbours||s.mode!=="lan");
     st.fw=s.fw||"";st.build=s.build_date||"";st.role=s.role||"";st.board=s.board||"";
     // Board-specific CLI commands this node answered for at startup. Controls
     // for anything absent stay hidden: on this board they are not commands.
@@ -711,7 +749,7 @@ function boot(){
 function show(v){["#v-login","#v-wizard","#v-app"].forEach(function(id){$(id).classList.add("hide")});$(v).classList.remove("hide");
   document.body.classList.remove("tab-cli");   // re-armed by the tab click when the CLI is the one shown
   updateSaveBar()}
-function showLogin(){show("#v-login")}
+function showLogin(){show("#v-login");nbClear()}
 
 /* ---------- login ---------- */
 $("#login-form").addEventListener("submit",function(ev){
@@ -1181,7 +1219,7 @@ function loadConfigSoft(){ // re-sync accepted values without clobbering chips/r
 
 /* ---------- tabs / app ---------- */
 function enterApp(){
-  show("#v-app");
+  show("#v-app");nbResume();
   loadConfig().catch(function(e){if(e.message!=="auth")toast("Failed to load config")});
 }
 // Setup-mode shortcut: straight past the guided steps into the terminal, for
@@ -1196,8 +1234,9 @@ function enterConsole(){
 $("#tabs").addEventListener("click",function(ev){
   var b=ev.target.closest("button");if(!b)return;
   $$("#tabs button").forEach(function(x){x.classList.toggle("on",x===b)});
-  ["radio","mqtt","wifi","stats","cli"].forEach(function(t){$("#t-"+t).classList.toggle("hide",t!==b.dataset.t)});
+  ["radio","mqtt","wifi","stats","neighbours","cli"].forEach(function(t){$("#t-"+t).classList.toggle("hide",t!==b.dataset.t)});
   if(b.dataset.t==="stats")startStats();else stopStats();
+  if(b.dataset.t==="neighbours")nbStart();else nbStop();
   document.body.classList.toggle("tab-cli",b.dataset.t==="cli");
   if(b.dataset.t==="cli")enterCli();
 });

@@ -49,6 +49,32 @@ Frame auf einem Dashboard.
 Gerätename, WiFi, MQTT-Identität und -Broker sowie weitere Observer-Einstellungen, die die
 CLI bereitstellt.
 
+## Nachbarn (Neighbours)
+
+Der Tab **Neighbours** zeigt die Repeater, die der Node direkt gehört hat, also ohne
+Zwischenstation. Zu jedem Nachbarn siehst du den Namen, den Anfang des Schlüssels, Entfernung und
+Richtung, das Signal (SNR) und wie lange es her ist, dass der Node ihn gehört hat. Name und
+Position stammen aus dem Advert des Nachbarn selbst. Die Liste wird alle 10 Sekunden
+aktualisiert, solange der Tab offen ist.
+
+Über der Liste steht eine Karte ohne Hintergrund: dein Node in der Mitte, Ringe für die
+Entfernung und Norden oben. Die Karte funktioniert auch ohne Internet. Tippe auf einen Punkt oder
+auf eine Zeile der Liste, um einen Nachbarn hervorzuheben. Liegen Nachbarn zu dicht beieinander,
+schiebt die Karte ihre Punkte auseinander und zeichnet eine Linie zum echten Ort.
+
+- **Du siehst keine Karte**: Der Node kennt seine eigene Position nicht. Trage im Tab **Radio** den
+  Breiten- und Längengrad ein (`Latitude` und `Longitude`) und speichere.
+- **no position**: Der Nachbar sendet keine Position mit, oder der Node hat noch kein Advert von
+  ihm gehört. Er steht in der Liste, aber nicht auf der Karte.
+- **position unlikely**: Laut seinem Advert ist der Nachbar mehr als 200 km entfernt. So weit
+  kommt ein direktes Signal fast nie, also stimmt die Position wahrscheinlich nicht. Er steht
+  nicht auf der Karte.
+- **last heard: unknown**: Die Uhr des Nodes wurde erst gestellt, nachdem er den Nachbarn gehört
+  hatte. Nach dem nächsten Advert stimmt die Zeit wieder.
+
+Die Liste liegt nur im Arbeitsspeicher und ist nach einem Neustart leer. Ein Room-Server ohne
+Nachbartabelle hat diesen Tab nicht, und während der ersten Einrichtung siehst du ihn auch nicht.
+
 ## OTA-Updates
 
 ### Lokale Web-OTA
