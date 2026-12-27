@@ -42,6 +42,8 @@ base (currently synced to upstream `v1.18.0`, embedded firmware version `v1.18.0
   reusing the repeater filter's header-only rule engine; see `docs/companion_filter_reference.md`.
 - **mesh clock sync** (`clock mesh ...` on repeaters, opt-in) — header-only `src/helpers/MeshClock.h`,
   tested in `test/test_mesh_clock/`: sets an unset clock from the median of signed advert timestamps.
+- **two apps on one companion** (ESP32 builds with two links, no command) — `examples/companion_radio/Companion{Clients,ClientHook}*`
+  and `src/helpers/CompanionClientRouter.h`; see `docs/companion_clients_reference.md`.
 
 Most of it lives in DMC-only files (see §2). The rest is two DMC build workflows, `build.sh`,
 `scripts/publish-release.sh`, and a handful of small variant and radio tweaks.
@@ -77,6 +79,9 @@ duty-cycle auto   src/helpers/CommonRadioPrefs.{cpp,h}, src/helpers/CommonCLI.{c
                   examples/companion_radio/{MyMesh.cpp,NodePrefs.h}, examples/simple_sensor/SensorMesh.cpp
 gps default on    src/helpers/CommonCLI.{cpp,h}, examples/companion_radio/{MyMesh.cpp,NodePrefs.h},
                   variants/sensecap_solar/platformio.ini, docs/cli_commands.md
+companion clients examples/companion_radio/{MyMesh.{cpp,h},main.cpp},
+                  src/helpers/wifi/SerialWifiInterface.cpp,
+                  src/helpers/ethernet/{SerialEthernetInterface,ch390/CH390EthernetInterface}.cpp
 mesh clock sync   src/helpers/CommonCLI.h (NodePrefs "clock"), examples/simple_repeater/MyMesh.{cpp,h},
                   docs/cli_commands.md
 variant tweaks    variants/minewsemi_me25ls01/platformio.ini, variants/tenstar_c3/target.h

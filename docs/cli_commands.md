@@ -26,6 +26,8 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
   - [Bridge](#bridge-when-bridge-support-is-compiled-in)
   - [Ethernet](#ethernet-when-ethernet-support-is-compiled-in)
 
+A companion with two connections serves two apps side by side. There is no command for it: see [companion_clients_reference.md](companion_clients_reference.md).
+
 ---
 
 ## Operational
