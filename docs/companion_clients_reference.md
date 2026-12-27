@@ -102,7 +102,9 @@ Text from another person's radio is an ordinary message for both apps. One
 exception: if an app sent that radio a command, the answer is shown only in that
 app. The radio cannot tell such an answer from a command that the person sends
 to you, so a command that comes while an app waits for the answer is also shown
-only in that app. If just one app is connected, it always gets the text.
+only in that app. If just one app is connected, it always gets the text. On the
+ThinkNode M5 this is not so for an app on Wi-Fi, see
+[ThinkNode M5](#thinknode-m5-over-usb).
 
 When the memory is full, the radio drops the oldest message of the first group
 that is not empty:
@@ -140,11 +142,11 @@ These rules also count when you use only one app.
 
 | Situation | What happens | What to do |
 | --- | --- | --- |
-| Both apps ask the same repeater something at about the same time, and an answer could be for either | Neither app gets it | Ask again |
-| A console answer arrives more than two minutes after the command | It is not shown | Send the command again |
+| Both apps ask the same repeater something at about the same time, and an answer could be for either | Neither app gets it, and asking again soon does not help | Wait two minutes in which neither app sends a console command to that repeater. Then ask again |
+| A console answer arrives more than two minutes after the command, or never | It is not shown. The other app can miss its answers from that repeater in these two minutes | Wait two minutes in which neither app sends a console command to that repeater. Then ask again |
 | Your app disconnects while it waits for a console answer | The answer is not shown after you reconnect | Send the command again |
 | Your app disconnects while it waits for other data from a repeater | The answer may not be shown | Ask again |
-| One app has many questions open at once | The answer to an old one can get lost | Ask again |
+| One app sends 25 or more requests in two minutes that get no answer | The answer to an old one can get lost. The other app can miss the status of a repeater with old firmware | Wait two minutes, then ask again |
 | More than 32 console questions are open at once | The answer to an old one can get lost | Send the command again |
 
 The radio remembers at most 32 open console questions, for two minutes each.
@@ -164,8 +166,20 @@ app sees a late answer that was meant for the earlier one. The app on Bluetooth
 or USB notices nothing. On the ThinkNode M7, Wi-Fi and the network cable each
 have their own place.
 
+## An app over TCP that stops reading
+
+If a computer goes to sleep or loses Wi-Fi, its connection can stay open. The
+radio does not wait for it: the other app and the mesh go on. After 30 seconds
+in which the app takes nothing, the radio closes the connection. Connect again
+to go on.
+
 ## ThinkNode M5 over USB
 
 The radio cannot see that a program on the USB port was changed for another. Both
 count as the same app. The new program continues where the old one stopped, and
 can get answers that were meant for the old one.
+
+The radio also cannot see if a program is connected to the USB port at all. So an
+app on Wi-Fi never counts as the only app. If that app sent a command to another
+person's radio and then connected again, a text from that person in the next two
+minutes may not be shown. The same can happen if the USB port sent the command.
