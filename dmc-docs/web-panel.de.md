@@ -56,7 +56,9 @@ Zwischenstation. Zu jedem Nachbarn siehst du den Namen, den Anfang des Schlüsse
 Richtung, das Signal (SNR) und wie lange es her ist, dass der Node ihn gehört hat. Name und
 Position stammen aus dem Advert des Nachbarn selbst. Ein höherer SNR ist besser: 5 dB ist ein
 stärkeres Signal als -10 dB. Die Liste wird alle 10 Sekunden aktualisiert, solange der Tab offen
-ist. Hast du eine Zeile der Liste gewählt, bleibt die Reihenfolge gleich, bis du woanders tippst.
+ist. Die Reihenfolge bleibt gleich, solange ein Nachbar ausgewählt ist; tippe noch einmal auf seine
+Zeile in der Liste, um die Auswahl aufzuheben. In manchen Browsern sortiert sich die Liste danach
+erst wieder, wenn du auch woanders tippst.
 
 Über der Liste steht eine Karte ohne Hintergrund: dein Node in der Mitte, Ringe für die
 Entfernung und Norden oben. Die Karte funktioniert auch ohne Internet. Tippe auf einen Punkt oder
@@ -75,7 +77,8 @@ schiebt die Karte ihre Punkte auseinander und zeichnet eine Linie zum echten Ort
   hatte. Nach dem nächsten Advert stimmt die Zeit wieder.
 
 Die Liste liegt nur im Arbeitsspeicher und ist nach einem Neustart leer. Ein Room-Server ohne
-Nachbartabelle hat diesen Tab nicht, und während der ersten Einrichtung siehst du ihn auch nicht.
+Nachbartabelle hat diesen Tab nicht. Während der ersten Einrichtung über den Hotspot des Nodes
+siehst du ihn auch nicht; auf einem Board mit Ethernet, bei dem du dich dafür anmeldest, schon.
 
 ## OTA-Updates
 

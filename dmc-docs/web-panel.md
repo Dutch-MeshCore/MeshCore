@@ -54,8 +54,9 @@ Het tabblad **Neighbours** toont de repeaters die de node rechtstreeks heeft geh
 tussenstap. Per buur zie je de naam, het begin van de sleutel, de afstand en richting, het
 signaal (SNR) en hoe lang geleden de node hem hoorde. Naam en positie komen uit de advert van de
 buur zelf. Een hogere SNR is beter: 5 dB is een sterker signaal dan -10 dB. De lijst ververst elke
-10 seconden zolang het tabblad open is. Heb je een regel in de lijst gekozen, dan blijft de volgorde
-staan tot je ergens anders tikt.
+10 seconden zolang het tabblad open is. De volgorde blijft staan zolang een buur gekozen is; tik nog
+een keer op zijn regel in de lijst om de keuze op te heffen. In sommige browsers sorteert de lijst
+daarna pas weer als je ook ergens anders tikt.
 
 Boven de lijst staat een kaart zonder achtergrond: je node in het midden, ringen voor de afstand
 en het noorden boven. De kaart werkt ook zonder internet. Tik op een stip of op een regel in de
@@ -74,7 +75,8 @@ uit elkaar en loopt er een lijn naar de echte plek.
   volgende advert klopt de tijd weer.
 
 De lijst staat alleen in het geheugen en is na een herstart leeg. Een room server zonder
-burentabel heeft dit tabblad niet, en tijdens de eerste instelling zie je het ook niet.
+burentabel heeft dit tabblad niet. Tijdens de eerste instelling via de hotspot van de node zie je
+het ook niet; op een board met ethernet, waar je daarvoor inlogt, zie je het dan wel.
 
 ## OTA-updates
 

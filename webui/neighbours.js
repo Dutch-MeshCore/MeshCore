@@ -214,9 +214,9 @@ function nbList(items){
   var list=$("#nb-list"),keep={};
   items.forEach(function(it){keep[it.id]=1});
   for(var id in nb.rows)if(!keep[id]){list.removeChild(nb.rows[id].li);delete nb.rows[id]}
-  // While the focus is in the list no row moves, or it could take the focus out
-  // of view. New ones come at the end.
-  var hold=list.contains(document.activeElement);
+  // No row moves while one is selected or has the focus, or it could jump out of
+  // view. Safari gives a tapped button no focus. New ones come at the end.
+  var hold=nb.rows[nb.sel]||list.contains(document.activeElement);
   items.forEach(function(it,i){
     var li=nbRow(it);
     if(hold?!li.parentNode:list.children[i]!==li)list.insertBefore(li,!hold&&list.children[i]||null);

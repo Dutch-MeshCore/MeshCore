@@ -51,8 +51,9 @@ The **Neighbours** tab shows the repeaters that the node heard directly, so with
 between. For each neighbour you see the name, the start of the key, the distance and direction,
 the signal (SNR) and how long ago the node heard it. Name and position come from the neighbour's
 own advert. A higher SNR is better: 5 dB is a stronger signal than -10 dB. The list refreshes every
-10 seconds while the tab is open. Once you have chosen a row in the list, the order stays the same
-until you tap somewhere else.
+10 seconds while the tab is open. The order stays the same while a neighbour is selected; tap its
+row in the list again to clear the selection. In some browsers the list then sorts again only after
+you also tap somewhere else.
 
 Above the list is a map without a background: your node in the middle, rings for the distance and
 north at the top. The map also works without internet. Tap a dot or a row in the list to highlight
@@ -70,7 +71,8 @@ to the real place.
   the next advert the time is right again.
 
 The list is kept in memory only and is empty after a restart. A room server without a neighbour
-table does not have this tab, and you do not see it during the first setup either.
+table does not have this tab. You do not see it during the first setup through the hotspot of the
+node either; on a board with Ethernet, where you log in for that setup, you do see it.
 
 ## OTA updates
 

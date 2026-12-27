@@ -476,6 +476,38 @@ test("rows keep their place while the focus is in the list", () => {
   assert.equal(order(), "4231");
 });
 
+test("rows keep their place while a neighbour is selected", () => {
+  // Safari gives a tapped button no focus, so this may not depend on the focus.
+  const page = open();
+  const order = () => page.rows().map((b) => b.byTag("bdi")[0].textContent.slice(5)).join("");
+  const list = (...ages) => answer(ages.flatMap((age, i) => (age == null ? [] : [row(i + 1, i ? null : NEAR, { age })])));
+  page.nb.nbRender(list(10, 20, 30));
+  page.row(2).click();
+  assert.equal(page.document.activeElement, page.body);
+  page.nb.nbRender(list(10, 5, 3, 1));
+  assert.equal(order(), "1234");
+  // Pressed again: neither selected nor in focus
+  page.row(2).click();
+  assert.equal(order(), "4321");
+
+  // Focus without a selection, also after the selection is taken away
+  page.focus(page.row(2));
+  page.row(2).click();
+  page.row(2).click();
+  page.nb.nbRender(list(1, 2, 3, 4));
+  assert.equal(order(), "4321");
+  page.focus(null);
+  page.next();
+  assert.equal(order(), "1234");
+
+  // A selected neighbour that has gone holds nothing
+  page.nb.nbSelect(key(2));
+  page.nb.nbRender(list(9, null, 3, 1));
+  assert.equal(order(), "431");
+  page.nb.nbRender(list(1, null, 3, 9));
+  assert.equal(order(), "134");
+});
+
 test("the row with the focus is gone", () => {
   const page = open();
   page.nb.nbRender(answer([row(1, NEAR), row(2, null), row(3, null)]));
