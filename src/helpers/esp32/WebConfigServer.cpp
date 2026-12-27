@@ -19,13 +19,18 @@
 #include <helpers/MQTTNeighborsPolicy.h>
 #include <helpers/MQTTPresets.h>
 #include <helpers/WebConfigKeys.h>
+#include <helpers/WebConfigRequest.h>
 #include <helpers/WifiPowerSavePolicy.h>
 #include <helpers/bridges/MQTTBridge.h>
 
 #include "EntropyGuard.h"
 #include "HttpPort80Lease.h"
 
-#include "WebConfigHtml.h"
+#ifdef DMC_WEBUI_LITE   // set by scripts/generate_webconfig_html.py on 4 MB flash
+#include "WebConfigHtmlLite.h"
+#else
+#include "WebConfigHtmlFull.h"
+#endif
 
 // Placeholder sent instead of stored secrets; POSTs carrying it are dropped
 // so an untouched password field never overwrites the stored value.
@@ -785,6 +790,30 @@ uint32_t WebConfigServer::handlerRefCount() const {
 void WebConfigServer::dispatchRequest(AsyncWebServerRequest* req, RequestHandler handler,
                                       bool locked) {
   wcLogReq(req);
+  // Ahead of the session: a refused request takes no lock and no reference, does
+  // not keep the hotspot open, and is answered while the server stops too.
+  switch (WebConfigRequest::check(req->getHeaders(), req->method() == HTTP_GET, req->url().c_str())) {
+    case WebConfigRequest::Outcome::Allow:
+      break;
+    case WebConfigRequest::Outcome::RedirectHome: {
+      // 0 for an IPv6 connection. localIP() and getLocalAddress() do not check the
+      // address type and can return part of an IPv6 address.
+      IPAddress ip(req->client()->getLocalAddress4().addr);
+      if (ip == IPAddress()) ip = activeNetworkLink().localIP();  // IPv6 connection
+      if (!(ip == IPAddress())) {
+        req->redirect(String("http://") + ip.toString() + "/");
+        return;
+      }
+    }  // no address to send the browser to
+    // fall through
+    case WebConfigRequest::Outcome::WrongHost:
+      req->send(421, "application/json",
+                "{\"error\":\"unknown host name, open this page by the IP address of the node\"}");
+      return;
+    case WebConfigRequest::Outcome::WrongOrigin:
+      req->send(403, "application/json", "{\"error\":\"request from another site\"}");
+      return;
+  }
   WebConfigServer* target = NULL;
   portENTER_CRITICAL(&s_wc_route_mux);
   if (_active != NULL) {
@@ -883,13 +912,16 @@ void WebConfigServer::handleRoot(AsyncWebServerRequest* req) {
   _last_activity = millis();
   if (req->hasHeader("If-None-Match") &&
       req->getHeader("If-None-Match")->value() == WEBCONFIG_HTML_ETAG) {
-    req->send(304);
+    AsyncWebServerResponse* res = req->beginResponse(304);
+    res->addHeader("Content-Security-Policy", WEBCONFIG_HTML_POLICY);
+    req->send(res);
     return;
   }
   AsyncWebServerResponse* res =
       req->beginResponse(200, "text/html", WEBCONFIG_HTML_GZ, WEBCONFIG_HTML_GZ_LEN);
   res->addHeader("Content-Encoding", "gzip");
   res->addHeader("ETag", WEBCONFIG_HTML_ETAG);
+  res->addHeader("Content-Security-Policy", WEBCONFIG_HTML_POLICY);
   req->send(res);
 }
 
