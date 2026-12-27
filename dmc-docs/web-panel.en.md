@@ -47,6 +47,11 @@ Upload a binary yourself through the browser (ElegantOTA):
   hotspot.
 - `start ota ap`: always via a hotspot.
 
+The page asks for a login: user `admin` and the admin password. Change the factory password
+first and use a long one with plain ASCII characters only. Someone who listens on the same
+network or hotspot can reuse a captured login until the page closes or the next `start ota`,
+so run `stop ota` when you are done. The page also closes 15 minutes after `start ota`.
+
 ### OTA over an update channel (observer/MQTT boards)
 
 WiFi observer builds can pull a build from the update server and flash themselves, without
@@ -65,5 +70,5 @@ These `ota` commands are available on observer builds only.
 
 ## Notes
 
-- A self-signed HTTPS certificate is expected; the browser will warn about it.
+- The panel uses plain HTTP; open it only on a network you trust.
 - Turn the panel off when done to free memory for MQTT.

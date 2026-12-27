@@ -20,7 +20,10 @@ RTC_NOINIT_ATTR uint32_t _rtc_backup_magic;
 #include <esp_ota_ops.h>
 #include <new>
 
+#include "esp32/EntropyGuard.h"
 #include "esp32/HttpPort80Lease.h"
+#include "esp32/OtaPageGate.h"
+#include "esp32/OtaPageSession.h"
 
 namespace {
 
@@ -36,6 +39,7 @@ char ota_home_buf[90];
 char ota_url_buf[80];
 
 void otaRegisterRoutes() {
+  ota_server->addHandler(new OtaPageGate());   // before all other handlers
   ota_server->on("/", HTTP_GET, [](AsyncWebServerRequest* request) {
     request->send(200, "text/html", ota_home_buf);
   });
@@ -61,6 +65,7 @@ void otaRegisterRoutes() {
 
 void otaReleaseTransport() {
   if (ota_server) ota_server->end();
+  OtaPageSession::end<OtaPageGate>();
 #ifndef NETWORK_ETHERNET_ONLY
   if (ota_raised_ap) WiFi.softAPdisconnect(true);
   // softAPdisconnect leaves the STA prepareWifiForAp() started; restore off.
@@ -79,7 +84,15 @@ void otaReleaseTransport() {
 
 }  // namespace
 
+void ESP32Board::setOTAPassword(const char* password) {
+  OtaPageGate::setPassword(password);
+}
+
 bool ESP32Board::startOTAUpdate(const char* id, char reply[], bool force_ap) {
+  if (const char* error = OtaPageSession::check<OtaPageGate, EntropyGuard>(ota_server_running)) {
+    strcpy(reply, error);
+    return false;
+  }
   if (ota_server_running) {
     ota_started_at = millis();
     snprintf(reply, 160, "Started: %s", ota_url_buf);
@@ -127,9 +140,18 @@ bool ESP32Board::startOTAUpdate(const char* id, char reply[], bool force_ap) {
     ip = WiFi.softAPIP();
 #else
     otaReleaseTransport();
+    inhibit_sleep = false;
     strcpy(reply, "Error: OTA requires an Ethernet address");
     return false;
 #endif
+  }
+
+  // Hotspot, Wi-Fi station and Ethernet alike.
+  if (!OtaPageSession::renew<OtaPageGate, EntropyGuard>()) {
+    otaReleaseTransport();
+    inhibit_sleep = false;
+    strcpy(reply, "Error: secure random source unavailable");
+    return false;
   }
 
   snprintf(ota_id_buf, sizeof(ota_id_buf), "%s (%s)", id,
@@ -210,6 +232,8 @@ void ESP32Board::maintainOTAUpdate(uint32_t now_ms) {
 }
 
 #else
+void ESP32Board::setOTAPassword(const char* password) { }
+
 bool ESP32Board::startOTAUpdate(const char* id, char reply[], bool force_ap) {
   (void)id; (void)reply; (void)force_ap;
   return false; // not supported

@@ -120,6 +120,15 @@ Lets a repeater without GPS, NTP or a battery-backed clock set its clock from th
 - `start ota ap`: always raises the `MeshCore-OTA` Wi-Fi hotspot, even when joined to a network. Use this when the network applies client isolation and the station IP isn't reachable.
 - `stop ota`: stops an idle manual-OTA web server, releases port 80, and re-enables automatic network switching. It refuses while a firmware upload is in progress.
 
+**ESP32 repeaters, room servers and sensors:** `start ota` opens an update page, and the reply shows its address: `Started: http://<address>/update`. On a network that is the address of the node, on the `MeshCore-OTA` hotspot `192.168.4.1`.
+
+- The page asks for a login: user `admin` and the admin password. Without an admin password the reply is `Error: set an admin password first` and the page does not open.
+- Change the factory password first (`password <new password>`). Use a long one with plain ASCII characters only.
+- A password changed while the page is open counts from the next `start ota`.
+- `start ota` while the page is open starts the 15 minutes again and ends all earlier logins. Opening the page or logging in does not extend them. If the reply is `Error: secure random source unavailable`, nobody can log in: run `start ota` again.
+- To upload with `curl`, add `--digest` and send the MD5 of the file before the file: `curl --digest -u admin -F "MD5=<md5 of the file>" -F "file=@firmware.bin" http://<address>/update`
+- The page uses plain HTTP and the hotspot has no password. Someone who listens on the same network or hotspot can reuse a captured login until the page closes or the next `start ota`, so run `stop ota` when you are done. The node restarts by itself after an upload. The page can stay at 100%: check the new version with `ver`.
+
 ### Online firmware update (observer builds)
 
 - `ota check`: runs a background manifest check. On the serial console the result is printed when the check ends; the WebConfig terminal and LoRa remote admin (repeater and room server) wait for it and reply once with the result. A check within 60 seconds of the last one answers from that result (including errors) and shows its age; after that a fresh check runs. Does not flash or stop the bridge. `ota update` refuses while a check runs; retry after it finishes.
