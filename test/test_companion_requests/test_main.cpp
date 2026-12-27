@@ -337,7 +337,22 @@ TEST_F(PushTest, OnlyTheSubscriberGetsThem) {
   ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(B, m.who[0]));
 }
 
-// The answer names the connection that subscribed; the caller drops it when that one is gone.
+// A push goes to the door, so it survives a short drop of the link. Other binary answers do not.
+TEST_F(PushTest, OnlyAPushGoesToTheDoor) {
+  q.note(A, RequestKind::Binary, 9, 5, 0);
+  command(A, 700, 0);
+  auto m = q.response(9, 5, true, 1);                         // the reply to the request
+  EXPECT_EQ(1, m.count); EXPECT_FALSE(m.push);
+  m = q.response(9, 700, true, 2);
+  EXPECT_EQ(RequestKind::Binary, m.kind); EXPECT_TRUE(m.push);
+  ASSERT_EQ(1, m.count); EXPECT_EQ(A.target, m.who[0].target);
+  EXPECT_FALSE(q.response(9, 701, true, 3).push);             // not the tag of the subscription
+  EXPECT_FALSE(q.response(4, 700, true, 4).push);             // not the node
+  q.note(B, RequestKind::Login, 9, 0, 5);
+  EXPECT_FALSE(q.response(9, 12345, true, 6).push);
+}
+
+// The answer names the connection that subscribed. A push is for whoever is on that door now.
 TEST_F(PushTest, PushAfterTheSubscriberLeftIsForNoOtherClient) {
   const CompanionClientRef again{0, 9};
   command(A, 700, 0);

@@ -22,6 +22,7 @@ public:
     RequestKind kind;   // None = nobody waits. Binary also for a request that is not the client's newest
     int count;
     CompanionClientRef who[CLIENTS];
+    bool push;          // pushed telemetry: for the door of who[0], also after a reconnect
   };
 
   void note(const CompanionClientRef& who, RequestKind kind, uint32_t node, uint32_t tag, uint32_t now) {
@@ -85,6 +86,7 @@ public:
     Match m;
     m.kind = RequestKind::None;
     m.count = 0;
+    m.push = false;
 
     // Exact match on node and tag. A login answer has the repeater's clock in place of the tag.
     if (has_payload) {
@@ -122,6 +124,7 @@ public:
         if (!p.used || p.node != node || p.tag != tag) continue;
         m.kind = RequestKind::Binary;
         m.who[m.count++] = p.who;
+        m.push = true;
         return m;
       }
     }
