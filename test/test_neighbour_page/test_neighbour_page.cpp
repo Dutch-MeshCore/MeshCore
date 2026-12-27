@@ -1,0 +1,98 @@
+// Host tests for the neighbours of the settings page: what the table keeps from
+// an advert, the JSON of GET /api/neighbours, and when the snapshot is made,
+// filled again and freed.
+#include <gtest/gtest.h>
+
+#include <string.h>
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+#include "helpers/NeighbourPage.h"
+
+using namespace NeighbourPage;
+
+static std::string json(const Snapshot& s, size_t piece) {
+  Writer w(&s);
+  std::string out;
+  std::vector<char> buf(piece);
+  while (size_t n = w.read(buf.data(), piece)) { EXPECT_LE(n, piece); out.append(buf.data(), n); }
+  return out;
+}
+static Snapshot one(const char* name) {   // key a1b2c3d4, snr4 -29, age 120, 52.19 / 5.12
+  Snapshot s = {52090000, 5120000, 1, {}};
+  const uint8_t key[] = {0xa1, 0xb2, 0xc3, 0xd4};
+  memcpy(s.rows[0].key, key, 4);
+  s.rows[0].snr4 = -29; s.rows[0].age = 120;
+  setDetails(s.rows[0].details, name, true, 52190000, 5120000);
+  return s;
+}
+
+TEST(NeighbourPage, WritesTheContract) {
+  EXPECT_EQ(json(one("Utrecht"), 512),
+    "{\"self\":[52090000,5120000],\"max\":50,\"list\":[{\"key\":\"a1b2c3d4\",\"name\":\"Utrecht\","
+    "\"pos\":[52190000,5120000],\"snr4\":-29,\"age\":120}]}");
+}
+TEST(NeighbourPage, UnknownIsNull) {
+  Snapshot s = one("");
+  s.self_lat = s.self_lon = 0; s.rows[0].age = kUnknownAge;
+  setDetails(s.rows[0].details, "", false, 0, 0);
+  EXPECT_EQ(json(s, 512), "{\"self\":null,\"max\":50,\"list\":[{\"key\":\"a1b2c3d4\",\"name\":\"\","
+                          "\"pos\":null,\"snr4\":-29,\"age\":null}]}");
+  s.count = 0;
+  EXPECT_EQ(json(s, 512), "{\"self\":null,\"max\":50,\"list\":[]}");
+}
+TEST(NeighbourPage, EscapesNames) {
+  EXPECT_NE(json(one("a\"b\\c\n\x01<b>"), 512).find("\"name\":\"a\\\"b\\\\c\\u000a\\u0001<b>\""), std::string::npos);
+}
+TEST(NeighbourPage, FiftyLargestRowsInAnyPieceSize) {
+  Snapshot s = {-90000000, -180000000, 50, {}};
+  for (auto& r : s.rows) {
+    r.snr4 = -128; r.age = kUnknownAge - 1;
+    setDetails(r.details, "\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01", true, -90000000, -180000000);
+  }
+  const std::string whole = json(s, 16384);
+  EXPECT_LT(whole.size(), 9500u);
+  EXPECT_EQ(std::count(whole.begin(), whole.end(), '{'), 51);
+  EXPECT_EQ(whole.substr(whole.size() - 3), "}]}");
+  for (size_t piece : {1, 7, 191, 1430}) EXPECT_EQ(json(s, piece), whole) << piece;
+}
+TEST(NeighbourPage, NamesAreCutAtAWholeCharacter) {
+  Details d;
+  setDetails(d, "12345678901234567", false, 0, 0);     EXPECT_STREQ(d.name, "123456789012345");
+  setDetails(d, "12345678901234\xC3\xA9", false, 0, 0); EXPECT_STREQ(d.name, "12345678901234");
+  setDetails(d, "ab\xFF" "cd", false, 0, 0);            EXPECT_STREQ(d.name, "ab");
+}
+TEST(NeighbourPage, AnAdvertReplacesEverything) {
+  Details d;
+  setDetails(d, "Old", true, 52000000, 5000000);
+  setDetails(d, "New", false, 52000000, 5000000);
+  EXPECT_STREQ(d.name, "New"); EXPECT_EQ(d.lat, 0); EXPECT_EQ(d.lon, 0);
+  setDetails(d, "New", true, 90000001, 5000000);   EXPECT_EQ(d.lon, 0);   // no such place
+  setDetails(d, "New", true, 5000000, -180000001); EXPECT_EQ(d.lat, 0);
+  setDetails(d, "New", true, 0, 5000000);          EXPECT_EQ(d.lon, 5000000);  // on the equator
+}
+TEST(NeighbourPage, AgeNeedsOneClock) {
+  const uint32_t unset = 1715770351, set = 1798000000;
+  EXPECT_EQ(heardAge(set, set + 90), 90u);
+  EXPECT_EQ(heardAge(unset, unset + 90), 90u);
+  EXPECT_EQ(heardAge(unset, set), kUnknownAge);     // clock was set in between
+  EXPECT_EQ(heardAge(set + 5, set), kUnknownAge);   // clock went back
+  EXPECT_EQ(heardAge(0, set), kUnknownAge);
+}
+TEST(NeighbourPage, OneSnapshotWhileWatched) {
+  const uint32_t t = 0xFFFFF000;   // millis() is about to start again at 0
+  EXPECT_EQ(nextStep(false, false, 0, 0, t), Refresh::Keep);
+  EXPECT_EQ(nextStep(false, false, t + kWatchMs, 0, t), Refresh::Build);
+  EXPECT_EQ(nextStep(true, false, t + kWatchMs, t, t + kRefreshMs - 1), Refresh::Keep);
+  EXPECT_EQ(nextStep(true, false, t + kWatchMs, t, t + kRefreshMs), Refresh::Build);
+  EXPECT_EQ(nextStep(true, true, t + kWatchMs, t, t + kRefreshMs), Refresh::Keep);  // still being sent
+  EXPECT_EQ(nextStep(true, true, t + kWatchMs, t, t + kWatchMs), Refresh::Free);
+  EXPECT_EQ(nextStep(true, false, 0, t, t), Refresh::Free);
+}
+
+int main(int argc, char** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}
