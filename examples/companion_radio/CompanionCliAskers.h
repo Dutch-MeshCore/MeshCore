@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <helpers/CompanionClientRef.h>
+#include "CompanionDropped.h"
 
 // Who asked a repeater's console, so that the answer goes to that connection only. An answer can
 // hold a password: if it could belong to more than one, it has no owner. A command may start with
@@ -16,7 +17,8 @@ public:
 
   void note(const CompanionClientRef& who, const uint8_t* node, const char* text, uint32_t now) {
     expire(now);
-    if (_count == N) removeAt(victim(who));
+    if (_count == N) drop(victim(who), now);
+    while (*text == ' ') text++;   // the node skips these too
     Entry& e = _entries[_count++];
     e.who = who;
     memcpy(e.node, node, sizeof(e.node));
@@ -46,7 +48,9 @@ public:
     }
     if (found < 0) return nobody;
     CompanionClientRef who = _entries[found].who;
-    removeAt(found);
+    if (_dropped.other(who, nodeOf(node), keyOf(prefixed, text), prefixed, now)) return nobody;
+    if (_dropped.own(who, nodeOf(node))) drop(found, now);   // the answer may have been for that one
+    else removeAt(found);
     return who;
   }
 
@@ -60,6 +64,15 @@ private:
   };
   Entry _entries[N];   // the first _count are in use, oldest first
   int _count = 0;
+  CompanionDropped<> _dropped;
+
+  void drop(int i, uint32_t now) {
+    const Entry& d = _entries[i];
+    _dropped.add(d.who, nodeOf(d.node), keyOf(d.has_prefix, d.prefix), d.at, now);
+    removeAt(i);
+  }
+  static uint32_t nodeOf(const uint8_t* n) { uint32_t v; memcpy(&v, n, 4); return v; }
+  static uint32_t keyOf(bool has, const char* p) { return has ? 0x10000u | (uint8_t)p[0] << 8 | (uint8_t)p[1] : 0; }
 
   static bool hasPrefix(const char* text) { return text[0] && text[1] && text[2] == '|'; }
 

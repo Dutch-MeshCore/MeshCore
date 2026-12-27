@@ -4,9 +4,11 @@
 #include <stdint.h>
 #include <helpers/CompanionClientRef.h>
 #include <helpers/CompanionFrameRules.h>
+#include "CompanionDropped.h"
 
 // Who waits for which answer from the mesh: login, status, telemetry, binary and path discovery.
 // A client (target of CompanionClientRef) has EACH requests at most, the oldest makes room.
+// An answer that could be for another connection goes to nobody.
 // `node` is the first 4 bytes of the public key of the remote node, `now` a millisecond clock.
 template <int CLIENTS, int EACH = 8>
 class CompanionRequests {
@@ -31,6 +33,7 @@ public:
       Entry& other = _entries[who.target][i];
       if (other.kind == RequestKind::None || other.seq < e->seq) e = &other;
     }
+    if (e->kind != RequestKind::None && !e->old) _dropped.add(e->who, e->node, e->tag, e->at, now);
     e->who = who;
     e->kind = kind;
     e->node = node;
@@ -73,14 +76,15 @@ public:
           m.who[m.count++] = found->who;
         }
         found->kind = RequestKind::None;
+        done(found->who, node, tag);
         return m;
       }
     }
 
     // A login belongs to the radio, so every client that logs in to this node may know the result.
-    takeByNode(RequestKind::Login, node, has_payload, m);
+    takeByNode(RequestKind::Login, node, tag, has_payload, now, m);
     // Old repeaters do not return the tag of a status request.
-    if (m.count == 0 && has_payload) takeByNode(RequestKind::Status, node, has_payload, m);
+    if (m.count == 0 && has_payload) takeByNode(RequestKind::Status, node, tag, has_payload, now, m);
     return m;
   }
 
@@ -112,6 +116,34 @@ private:
   Entry _entries[CLIENTS][EACH] = {};
   uint32_t _newest[CLIENTS] = {};
   uint32_t _seq = 0;
+  CompanionDropped<> _dropped;
+
+  static const int DONE = 16;
+  struct Done { CompanionClientRef who; uint32_t node, tag; };
+  Done _done[DONE] = {};   // the last answered tags, so a second copy goes to nobody else
+  int _next_done = 0;
+
+  void done(const CompanionClientRef& who, uint32_t node, uint32_t tag) {
+    _done[_next_done] = { who, node, tag };
+    _next_done = (_next_done + 1) % DONE;
+  }
+
+  // Could this answer be for a request of another connection? `whole`: its bytes go out as they are.
+  bool inDoubt(const Entry& mine, uint32_t tag, bool whole, uint32_t now) {
+    if (_dropped.other(mine.who, mine.node, tag, !whole, now)) return true;
+    for (const Done& d : _done) {   // the same answer again
+      if (d.who.conn != 0 && d.node == mine.node && d.tag == tag && !sameClient(d.who, mine.who)) return true;
+    }
+    if (!whole) return false;   // a login result shows only a few flags, and others are answered by tag
+    for (int c = 0; c < CLIENTS; c++) {
+      for (int i = 0; i < EACH; i++) {
+        const Entry& e = _entries[c][i];
+        if (e.kind == RequestKind::None || e.kind == mine.kind || e.node != mine.node) continue;
+        if (!sameClient(e.who, mine.who) && (!e.old || e.seq > mine.seq)) return true;
+      }
+    }
+    return false;
+  }
 
   static bool byTag(RequestKind kind) {
     return kind == RequestKind::Status || kind == RequestKind::Telemetry || kind == RequestKind::Binary;
@@ -140,7 +172,7 @@ private:
     return false;
   }
 
-  void takeByNode(RequestKind kind, uint32_t node, bool has_payload, Match& m) {
+  void takeByNode(RequestKind kind, uint32_t node, uint32_t tag, bool has_payload, uint32_t now, Match& m) {
     // first decide, then remove: a request that goes must still count as the newer one
     bool lost[CLIENTS][EACH];
     for (int c = 0; c < CLIENTS; c++) {
@@ -150,9 +182,10 @@ private:
       }
     }
 
+    Entry* latest[CLIENTS];   // the newest of each client
     bool live = false;
     for (int c = 0; c < CLIENTS; c++) {
-      const Entry* latest = nullptr;   // one per client, its newest
+      latest[c] = nullptr;
       for (int i = 0; i < EACH; i++) {
         Entry& e = _entries[c][i];
         if (e.kind != kind || e.node != node || (kind == RequestKind::Status && e.tag_only)) continue;
@@ -161,12 +194,22 @@ private:
           else e.kind = RequestKind::None;
           continue;
         }
-        if (!latest || e.seq > latest->seq) latest = &e;
-        e.kind = RequestKind::None;
+        if (!latest[c] || e.seq > latest[c]->seq) latest[c] = &e;
       }
-      if (latest) {
-        m.who[m.count++] = latest->who;
-        if (isNewest(*latest)) live = true;
+      if (latest[c] && isNewest(*latest[c])) live = true;
+    }
+    const bool whole = kind == RequestKind::Status || !live;
+    for (int c = 0; c < CLIENTS; c++) {
+      if (latest[c] && inDoubt(*latest[c], tag, whole, now)) latest[c] = nullptr;   // keeps waiting
+    }
+    for (int c = 0; c < CLIENTS; c++) {
+      if (!latest[c]) continue;
+      m.who[m.count++] = latest[c]->who;
+      for (int i = 0; i < EACH; i++) {
+        Entry& e = _entries[c][i];
+        if (e.kind != kind || e.node != node || (kind == RequestKind::Status && e.tag_only)) continue;
+        if (kind == RequestKind::Status) done(e.who, node, e.tag);   // its own answer may still come
+        e.kind = RequestKind::None;
       }
     }
     if (m.count > 0) m.kind = live ? kind : RequestKind::Binary;

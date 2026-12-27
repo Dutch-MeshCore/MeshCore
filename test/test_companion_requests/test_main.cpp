@@ -195,6 +195,80 @@ TEST_F(RequestsTest, OtherKindsAndUnknownClientsAreNotNoted) {
   EXPECT_EQ(RequestKind::Binary, q.response(9, 2, true, 1).kind);
 }
 
+TEST_F(RequestsTest, AnswerToADroppedRequestGoesToNobody) {
+  q.note(B, RequestKind::Status, 9, 50, 0);
+  for (uint32_t tag = 1; tag <= 9; tag++) q.note(A, RequestKind::Binary, 9, tag, tag);
+  EXPECT_EQ(0, q.response(9, 1, true, 20).count);
+  auto m = q.response(9, 50, true, 21);                    // B still gets its own answer
+  EXPECT_EQ(RequestKind::Status, m.kind); ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(B, m.who[0]));
+}
+TEST_F(RequestsTest, DroppedRequestDoesNotEndAnotherClientsLogin) {
+  q.note(B, RequestKind::Login, 9, 0, 0);
+  for (uint32_t tag = 1; tag <= 9; tag++) q.note(A, RequestKind::Binary, 9, tag, tag);
+  EXPECT_EQ(0, q.response(9, 1, true, 20).count);
+  auto m = q.response(9, 12345, true, 21);
+  EXPECT_EQ(RequestKind::Login, m.kind); ASSERT_EQ(1, m.count); EXPECT_TRUE(sameClient(B, m.who[0]));
+}
+TEST_F(RequestsTest, OwnDroppedRequestChangesNothing) {
+  q.note(A, RequestKind::Binary, 9, 1, 0);
+  for (uint32_t tag = 2; tag <= 8; tag++) q.note(A, RequestKind::Binary, 4, tag, tag);
+  q.note(A, RequestKind::Status, 9, 50, 10);
+  auto m = q.response(9, 77, true, 20);
+  EXPECT_EQ(RequestKind::Status, m.kind); EXPECT_EQ(1, m.count);
+}
+TEST_F(RequestsTest, DropCountsForTwoMinutesAfterTheQuestion) {
+  for (uint32_t tag = 1; tag <= 9; tag++) q.note(A, RequestKind::Binary, tag == 1 ? 9 : 4, tag, tag == 1 ? 0 : 1000);
+  q.note(B, RequestKind::Status, 9, 50, 119000);
+  EXPECT_EQ(0, q.response(9, 77, true, 120000).count);
+  EXPECT_EQ(1, q.response(9, 77, true, 120001).count);
+}
+TEST_F(RequestsTest, StatusWithoutTagIsUncertainWhileAnotherClientWaits) {
+  q.note(A, RequestKind::Status, 9, 4, 0);
+  q.note(B, RequestKind::Binary, 9, 7, 130000);
+  EXPECT_EQ(0, q.response(9, 6, true, 130001).count);
+  EXPECT_EQ(1, q.response(9, 7, true, 130002).count);
+  EXPECT_EQ(1, q.response(9, 4, true, 130003).count);
+}
+TEST_F(RequestsTest, LoginThatIsNotLiveGetsNoOtherClientsBytes) {
+  q.note(A, RequestKind::Login, 9, 0, 0);
+  q.note(A, RequestKind::Binary, 4, 1, 1);
+  q.note(B, RequestKind::Binary, 9, 7, 2);
+  EXPECT_EQ(0, q.response(9, 6, true, 3).count);
+}
+TEST_F(RequestsTest, SecondCopyOfAnAnswerGoesToNobody) {
+  q.note(A, RequestKind::Binary, 9, 5, 0);
+  EXPECT_EQ(1, q.response(9, 5, true, 1).count);
+  q.note(B, RequestKind::Status, 9, 6, 2);
+  EXPECT_EQ(0, q.response(9, 5, true, 3).count);
+}
+TEST_F(RequestsTest, ReusedPlaceMatchesByNodeAgain) {      // tag_only is reset
+  q.note(A, RequestKind::Status, 9, 4, 0);
+  q.note(A, RequestKind::Status, 9, 5, 130000);
+  q.response(9, 77, true, 130001); q.response(9, 4, true, 130002);
+  q.note(A, RequestKind::Status, 9, 6, 130003);
+  EXPECT_EQ(1, q.response(9, 78, true, 130004).count);
+}
+
+// More dropped questions than are kept: the oldest then counts for every node.
+TEST(Dropped, OverflowCountsForEveryNode) {
+  CompanionDropped<2> d;
+  d.add(A, 1, 0, 0, 0); d.add(B, 2, 0, 10, 10); d.add(B, 3, 0, 20, 20);
+  EXPECT_TRUE(d.other(B, 7, 0, false, 30));                 // A's, node unknown by now
+  EXPECT_FALSE(d.other(A, 7, 0, false, 30));
+  EXPECT_TRUE(d.own(A, 7));
+  EXPECT_FALSE(d.own(B, 7));
+  EXPECT_FALSE(d.other(B, 7, 0, false, 120001));            // two minutes after it was asked
+}
+
+TEST(Dropped, OverflowOfTwoConnectionsBlocksBoth) {
+  CompanionDropped<1> d;
+  d.add(A, 1, 0, 0, 0); d.add(B, 2, 0, 10, 10); d.add(B, 3, 0, 20, 20);
+  EXPECT_TRUE(d.other(A, 7, 0, true, 30));
+  EXPECT_TRUE(d.other(B, 7, 0, true, 30));
+  EXPECT_TRUE(d.own(A, 7));
+  EXPECT_FALSE(d.other(B, 7, 0, true, 120011));             // the later of the two counts
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

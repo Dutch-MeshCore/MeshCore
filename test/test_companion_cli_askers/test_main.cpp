@@ -7,6 +7,9 @@ static const uint32_t MAX_AGE = CompanionCliAskers<>::COMPANION_CLI_ANSWER_MAX_A
 struct CliAskersTest : ::testing::Test {
   CompanionCliAskers<> a;
   uint8_t node[6] = {1, 2, 3, 4, 5, 6};
+  void fill(CompanionClientRef w, uint32_t now) {   // 16 questions to other nodes
+    for (int i = 0; i < 16; i++) { uint8_t n[6] = {(uint8_t)(20 + i)}; a.note(w, n, "ver", now); }
+  }
 };
 
 TEST_F(CliAskersTest, PrefixFindsTheAsker) {
@@ -106,6 +109,37 @@ TEST(CliAskersFull, EqualShareLosesItsOwn) {
   a.note(B, n5, "ver", 0);
   EXPECT_EQ(0u, a.owner(n3, "v1", 1).conn);
   EXPECT_TRUE(sameClient(A, a.owner(n1, "v1", 1)));
+}
+
+TEST_F(CliAskersTest, AnswerToADroppedQuestionGoesToNobody) {
+  a.note(A, node, "01|get guest.password", 0); a.note(B, node, "01|ver", 1);
+  fill(A, 2);
+  EXPECT_EQ(0u, a.owner(node, "01|> secret", 3).conn);
+}
+TEST_F(CliAskersTest, AnswerWithoutPrefixAfterADropGoesToNobody) {
+  a.note(A, node, "get guest.password", 0); a.note(B, node, "ver", 1);
+  fill(A, 2);
+  EXPECT_EQ(0u, a.owner(node, "> secret", 3).conn);
+  EXPECT_TRUE(sameClient(B, a.owner(node, "v1", MAX_AGE + 1)));   // the dropped one no longer counts
+}
+TEST_F(CliAskersTest, OwnDroppedQuestionChangesNothing) {
+  a.note(A, node, "ver", 0); fill(A, 1); a.note(A, node, "get name", 2);
+  EXPECT_TRUE(sameClient(A, a.owner(node, "v1", 3)));
+}
+TEST_F(CliAskersTest, AnswerToAnOwnDroppedQuestionDoesNotFreeTheNextOne) {
+  a.note(A, node, "ver", 0); fill(A, 1); a.note(A, node, "get guest.password", 60000);
+  EXPECT_TRUE(sameClient(A, a.owner(node, "v1", 60001)));
+  a.note(B, node, "ver", 125000);
+  EXPECT_EQ(0u, a.owner(node, "> secret", 125001).conn);
+}
+TEST_F(CliAskersTest, SpacesBeforeThePrefixAreSkipped) {
+  a.note(A, node, " 01|get guest.password", 0); a.note(B, node, "01|ver", 0);
+  EXPECT_EQ(0u, a.owner(node, "01|> secret", 1).conn);
+}
+TEST_F(CliAskersTest, AnswerWithoutPrefixIsForTheQuestionWithoutOne) {
+  a.note(A, node, "01|ver", 0); a.note(A, node, "ver", 0);
+  EXPECT_TRUE(sameClient(A, a.owner(node, "v1", 1)));
+  EXPECT_TRUE(sameClient(A, a.owner(node, "01|v1", 1)));
 }
 
 int main(int argc, char** argv) {
