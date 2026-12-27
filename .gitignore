@@ -20,6 +20,8 @@ venv/
 # Script-generated cert bundles (see scripts/generate_cert_bundle.py)
 src/certs/x509_crt_bundle.bin
 src/helpers/esp32/WebConfigHtml.h
+src/helpers/esp32/WebConfigHtmlFull.h
+src/helpers/esp32/WebConfigHtmlLite.h
 ssl_certs/cacert.pem
 platformio.local.ini
 .cursor/*

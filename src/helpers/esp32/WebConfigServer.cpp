@@ -25,7 +25,11 @@
 
 #include "HttpPort80Lease.h"
 
-#include "WebConfigHtml.h"
+#ifdef DMC_WEBUI_LITE   // set by scripts/generate_webconfig_html.py on 4 MB flash
+#include "WebConfigHtmlLite.h"
+#else
+#include "WebConfigHtmlFull.h"
+#endif
 
 // Placeholder sent instead of stored secrets; POSTs carrying it are dropped
 // so an untouched password field never overwrites the stored value.
@@ -938,13 +942,16 @@ void WebConfigServer::handleRoot(AsyncWebServerRequest* req) {
   _last_activity = millis();
   if (req->hasHeader("If-None-Match") &&
       req->getHeader("If-None-Match")->value() == WEBCONFIG_HTML_ETAG) {
-    req->send(304);
+    AsyncWebServerResponse* res = req->beginResponse(304);
+    res->addHeader("Content-Security-Policy", WEBCONFIG_HTML_POLICY);
+    req->send(res);
     return;
   }
   AsyncWebServerResponse* res =
       req->beginResponse(200, "text/html", WEBCONFIG_HTML_GZ, WEBCONFIG_HTML_GZ_LEN);
   res->addHeader("Content-Encoding", "gzip");
   res->addHeader("ETag", WEBCONFIG_HTML_ETAG);
+  res->addHeader("Content-Security-Policy", WEBCONFIG_HTML_POLICY);
   req->send(res);
 }
 
