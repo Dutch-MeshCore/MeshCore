@@ -23,6 +23,7 @@ public:
     RequestKind kind;   // None = nobody waits. Binary also for a request that is not the client's newest
     int count;
     CompanionClientRef who[CLIENTS];
+    bool maybe_binary;  // a match by node, but the tag is of another request: for the connection only
     bool push;          // surely pushed telemetry: for the door of who[0], also after a reconnect
   };
 
@@ -87,6 +88,7 @@ public:
     Match m;
     m.kind = RequestKind::None;
     m.count = 0;
+    m.maybe_binary = false;
     m.push = false;
 
     // Exact match on node and tag. A login answer has the repeater's clock in place of the tag.
@@ -236,6 +238,15 @@ private:
     return d.who.conn != 0 && d.node == node && d.tag == tag && (uint32_t)(now - d.at) <= COMPANION_NODE_MATCH_MAX_AGE;
   }
 
+  // Is it the tag of a request that was answered or dropped?
+  // Accepted: not known any more if the next app of the door sent 24 requests and a status within two minutes.
+  bool isKnownTag(uint32_t node, uint32_t tag, uint32_t now) const {
+    for (const Done& d : _done) {
+      if (isDone(d, node, tag, now)) return true;
+    }
+    return _dropped.isKey(node, tag);
+  }
+
   // Could this be a (second) answer to a request that had the same tag as the push?
   // mine: to one of this connection, others: to one of another.
   void sameTag(const Push& p, uint32_t now, bool& mine, bool& others) {
@@ -333,6 +344,7 @@ private:
       if (latest[c] && isNewest(*latest[c])) live = true;
     }
     const bool whole = kind == RequestKind::Status || !live;
+    m.maybe_binary = whole && isKnownTag(node, tag, now);
     for (int c = 0; c < CLIENTS; c++) {
       if (latest[c] && inDoubt(*latest[c], tag, whole, now)) latest[c] = nullptr;   // keeps waiting
     }

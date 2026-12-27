@@ -57,6 +57,14 @@ public:
     return false;
   }
 
+  // Is this surely the key of a dropped question?
+  bool isKey(uint32_t node, uint32_t key) const {
+    for (int i = 0; i < _count; i++) {
+      if (_entries[i].node == node && _entries[i].key == key) return true;
+    }
+    return false;
+  }
+
   // Can an answer from `node` be for a dropped question of this door?
   bool ownDoor(const CompanionClientRef& who, uint32_t node) const {
     if (_rest_used && (_rest.who.target == -1 || _rest.who.target == who.target)) return true;

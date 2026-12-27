@@ -115,10 +115,11 @@ public:
     uint32_t node = nodeOf(key);
     auto m = _requests.response(node, tag, len > 4, now);
 
-    // A binary answer can hold anything, so it is for the connection that asked. The rest is for its door.
+    // A binary answer can hold anything, so it is for the connection that asked, also if it may only
+    // look like a status. The rest is for its door.
     uint8_t mask = 0;
     for (int n = 0; n < m.count; n++) {
-      bool door = m.kind != RequestKind::Binary || m.push;
+      bool door = (m.kind != RequestKind::Binary && !m.maybe_binary) || m.push;
       mask |= door ? 1 << m.who[n].target : connectionMask(router, m.who[n]);
     }
     router.answerTo(mask);

@@ -259,6 +259,25 @@ TEST_F(ClientsTest, StatusWithoutTagForTwoDoorsIsInDoubt) {
   EXPECT_EQ(Texts{}, take(phone)); EXPECT_EQ(Texts{}, take(tcp));
 }
 
+// The status request may take the answer of a request that lost its place, but then it is no status.
+TEST_F(ClientsTest, AnswerOfADroppedRequestIsNotForALaterApp) {
+  uint32_t t = tagOf(tcp, binary('r'));
+  for (int i = 0; i < 7; i++) ask(tcp, binary('a'));
+  ask(tcp, withKey(27, 'r'));
+  reconnect(tcp); tcp.got.clear(); phone.got.clear();
+  c.response('r', t, "secret");
+  EXPECT_EQ(Texts{}, take(tcp)); EXPECT_EQ(Texts{}, take(phone));
+}
+
+TEST_F(ClientsTest, SecondCopyOfABinaryAnswerIsNotForALaterApp) {
+  uint32_t t = tagOf(tcp, binary('r'));
+  c.response('r', t, "secret");
+  ask(tcp, withKey(27, 'r'));
+  reconnect(tcp); tcp.got.clear();
+  c.response('r', t, "secret");
+  EXPECT_EQ(Texts{}, take(tcp));
+}
+
 TEST_F(ClientsTest, PushedTelemetryFollowsTheDoor) {
   Bytes sub = binary('r', Bytes("\x08") + num(4242) + Bytes("\x10\x0E", 2) + Bytes(1, '\0') + Bytes("\x03") + Bytes(3, '\0'));
   tagOf(phone, sub);
