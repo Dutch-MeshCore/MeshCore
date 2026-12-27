@@ -91,6 +91,9 @@ struct NeighbourInfo {
   uint32_t advert_timestamp;
   uint32_t heard_timestamp;
   int8_t snr; // multiplied by 4, user should divide to get float value
+#ifdef WITH_WEBCONFIG
+  NeighbourPage::Details details; // for the settings page only
+#endif
 };
 
 #ifndef FIRMWARE_BUILD_DATE
@@ -605,6 +608,10 @@ public:
     obs->network_setup_complete = 0;
     return false;
   }
+#if MAX_NEIGHBOURS
+  bool hasNeighbours() const override { return true; }
+  void fillNeighbours(NeighbourPage::Snapshot& out) override;
+#endif
   void buildStatsJson(char* buf, size_t buf_size) override;
 #endif
 

@@ -30,6 +30,8 @@
 #include <Arduino.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
+#include <memory>
+#include <helpers/NeighbourPage.h>
 #include <helpers/WebConfigBatch.h>
 
 class AsyncWebServer;
@@ -63,6 +65,10 @@ public:
     virtual bool onInitialSetupComplete() { return false; }
     // Fill buf with the stats JSON snapshot. Called from tick() (loop task).
     virtual void buildStatsJson(char* buf, size_t buf_size) = 0;
+    // Whether this build has a neighbour table: a constant, so any task may ask.
+    virtual bool hasNeighbours() const { return false; }
+    // Copy the neighbour table for the page. Called from tick() (loop task).
+    virtual void fillNeighbours(NeighbourPage::Snapshot& out) {}
     // Teardown finished (session + DNS freed, WiFi mode restored).
     virtual void onWebConfigStopped() {}
   };
@@ -205,6 +211,14 @@ private:
   uint32_t _stats_built_at = 0;
   char _stats_json[1024] = {0};
 
+  // The one neighbour snapshot, there only while a client asks for it. Each
+  // answer being sent holds a copy of the pointer, so it outlives a refresh, a
+  // stop and this session; the last holder frees it, on either task. Only the
+  // loop task changes the pointer, and copies are made under _mux.
+  std::shared_ptr<NeighbourPage::Snapshot> _neighbours;
+  volatile uint32_t _neighbours_wanted_until = 0;
+  uint32_t _neighbours_built_at = 0;
+
   // Which Board::handleCommand() commands this board actually answers, as a
   // bitmask over WC_BOARD_CMDS. Written once by the loop task in
   // probeBoardCommands() and read by the async status handler, both under _mux:
@@ -222,6 +236,7 @@ private:
   void detachRoutes();
   uint32_t handlerRefCount() const;
   void drainBatch(uint32_t now);
+  void refreshNeighbours(uint32_t now);
   void probeBoardCommands();
   void finalizeTeardown();
   bool checkAuth(AsyncWebServerRequest* req);
@@ -238,6 +253,7 @@ private:
   void handleCliPost(AsyncWebServerRequest* req);
   void handleCliResult(AsyncWebServerRequest* req);
   void handleStats(AsyncWebServerRequest* req);
+  void handleNeighbours(AsyncWebServerRequest* req);
   void handleScan(AsyncWebServerRequest* req);
   void handlePresets(AsyncWebServerRequest* req);
   void handleReboot(AsyncWebServerRequest* req);

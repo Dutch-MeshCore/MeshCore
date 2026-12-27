@@ -112,6 +112,9 @@ struct NeighbourInfo {
   uint32_t advert_timestamp;
   uint32_t heard_timestamp;
   int8_t snr; // multiplied by 4, user should divide to get float value
+#ifdef WITH_WEBCONFIG
+  NeighbourPage::Details details; // for the settings page only
+#endif
 };
 
 class MyMesh : public mesh::Mesh, public CommonCLICallbacks
@@ -509,6 +512,10 @@ public:
     obs->network_setup_complete = 0;
     return false;
   }
+#if defined(WITH_MQTT_NEIGHBORS)
+  bool hasNeighbours() const override { return true; }
+  void fillNeighbours(NeighbourPage::Snapshot& out) override;
+#endif
   void buildStatsJson(char* buf, size_t buf_size) override;
 #endif
 };

@@ -12,12 +12,15 @@ A block between two marker lines is only in the full page:
     /* full:begin */        CSS and JavaScript
     /* full:end */
 
+A line "/* include: name.js */" is replaced by that file of webui/.
+
 Shared by the build-time generator, the mock backend and the tests. Stdlib
 only; imported from a PIO extra_script, so it must stay side-effect free.
 """
 
 import gzip
 import hashlib
+import os
 import re
 
 from webconfig_minify import check_stripped, strip_source
@@ -41,6 +44,24 @@ _MARKERS = {
 # "<word>:begin", or full:begin without the start of a comment.
 _NOTE = re.compile(r"(?:<!--|/\*|//)(?:.*full:|\s*\w+\s*[:-]\s*(?:begin|end)\b|\s*full\s+(?:begin|end)\b)"
                    r"|\bfull:(?:begin|end)\b", re.IGNORECASE)
+
+
+_INCLUDE = re.compile(r"^[ \t]*/\* include: ([\w-]+\.js) \*/[ \t]*$", re.MULTILINE)
+
+
+def load_source(folder):
+    """The index.html of this folder, with the files it includes put in."""
+    def read(name):
+        with open(os.path.join(folder, name), "r", encoding="utf-8") as f:
+            return f.read()
+
+    def included(match):
+        try:
+            return read(match.group(1))
+        except OSError:
+            raise ValueError("webui/index.html includes %s, which cannot be read" % match.group(1))
+
+    return _INCLUDE.sub(included, read("index.html"))
 
 
 def page_for_flash(size):
