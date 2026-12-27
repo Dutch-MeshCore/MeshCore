@@ -143,7 +143,7 @@ These rules also count when you use only one app.
 | Situation | What happens | What to do |
 | --- | --- | --- |
 | Both apps ask the same repeater something at about the same time, and an answer could be for either | Neither app gets it, and asking again soon does not help | Wait two minutes in which neither app sends a console command to that repeater. Then ask again |
-| A console answer arrives more than two minutes after the command, or never | It is not shown. The other app can miss its answers from that repeater in these two minutes | Wait two minutes in which neither app sends a console command to that repeater. Then ask again |
+| A console answer arrives more than two minutes after the command, or never | It is not shown. The other app can miss its answers from that repeater in these two minutes | With one app: send the command again at once. If both apps use that repeater: wait two minutes in which neither app sends it a console command. Then ask again |
 | Your app disconnects while it waits for a console answer | The answer is not shown after you reconnect | Send the command again |
 | Your app disconnects while it waits for other data from a repeater | The answer may not be shown | Ask again |
 | One app sends 25 or more requests in two minutes that get no answer | The answer to an old one can get lost. The other app can miss the status of a repeater with old firmware | Wait two minutes, then ask again |
@@ -169,9 +169,11 @@ have their own place.
 ## An app over TCP that stops reading
 
 If a computer goes to sleep or loses Wi-Fi, its connection can stay open. The
-radio does not wait for it: the other app and the mesh go on. After 30 seconds
-in which the app takes nothing, the radio closes the connection. Connect again
-to go on.
+radio does not wait for it: the other app and the mesh go on all that time.
+
+The radio closes the connection when its send buffer is full and the app has
+taken nothing for 30 seconds. On a quiet mesh the buffer fills slowly, so this
+can take half an hour. Connect again to go on.
 
 ## ThinkNode M5 over USB
 
