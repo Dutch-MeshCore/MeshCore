@@ -112,10 +112,11 @@ class SelectionTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "%s.*%d" % (page, size)):
                 pages.check_size(page, size)
 
-    def test_etag_follows_the_policy(self):
+    def test_etag_follows_the_page_and_the_policy(self):
         gz = pages.compress("page")
         before = pages.etag(gz)
         self.assertRegex(before, r"\A[0-9a-f]{16}\Z")
+        self.assertNotEqual(pages.etag(pages.compress("other page")), before)
         with mock.patch.object(pages, "POLICY", pages.POLICY + "; sandbox"):
             self.assertNotEqual(pages.etag(gz), before)
 

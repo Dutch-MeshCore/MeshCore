@@ -27,10 +27,28 @@ class WebConfigRoutesTest(unittest.TestCase):
         routes = body.count("_server->on(") + 1  # onNotFound
         self.assertEqual(body.count("dispatchRequest(r,"), routes)
 
+    # A route or handler added elsewhere would answer without the check.
+    def test_nothing_answers_outside_register_routes(self):
+        source = SOURCE.read_text(encoding="utf-8") + SOURCE.with_suffix(".h").read_text(encoding="utf-8")
+        source = re.sub(r"(?m)^\s*//.*", "", source)
+        body = function_body("registerRoutes")
+        for call in (r"(?:->|\.)\s*on\s*\(", r"\bonNotFound\s*\("):
+            self.assertEqual(len(re.findall(call, source)), len(re.findall(call, body)), call)
+        self.assertEqual(body.count("_server->onNotFound("), 1)
+        self.assertEqual(re.findall(r"\b(?:addHandler|serveStatic|\w*[rR]ewrite|onRequestBody|onFileUpload"
+                                    r"|AsyncWebSocket|AsyncEventSource|Async\w*Handler)\b", source), [])
+        self.assertEqual(re.findall(r"new\s+AsyncWebServer\b.*", source), ["new AsyncWebServer(80);"])
+
     def test_dispatch_checks_the_request_before_the_handler(self):
         body = function_body("dispatchRequest")
-        self.assertIn("WebConfigRequest::check(", body)
-        self.assertLess(body.index("WebConfigRequest::check("), body.index("_handler_refs++"))
+        call = ("  switch (WebConfigRequest::check(req->getHeaders(), req->method() == HTTP_GET, "
+                "req->url().c_str())) {\n"
+                "    case WebConfigRequest::Outcome::Allow:\n      break;\n")
+        self.assertEqual(body.count(call), 1)
+        before, after = body.split(call)
+        self.assertRegex(before, r"\{\n  wcLogReq\(req\);\n(?:  //.*\n)*\Z")
+        self.assertIn("_handler_refs++", after)
+        self.assertIn("(target->*handler)(req);", after)
 
     def refusal(self):
         body = function_body("dispatchRequest")
