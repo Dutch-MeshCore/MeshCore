@@ -23,6 +23,7 @@
 #endif
 #include <helpers/sensors/LPPDataHelpers.h>
 #include <helpers/UTF8Helpers.h>
+#include <helpers/OwnerInfoReply.h>
 #include <SHA256.h>
 
 /* ------------------------------ Config -------------------------------- */
@@ -529,8 +530,7 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
       return reply_offset;
     }
   } else if (payload[0] == REQ_TYPE_GET_OWNER_INFO) {
-    sprintf((char *) &reply_data[4], "%s\n%s\n%s", FIRMWARE_VERSION, _prefs.node_name, _prefs.owner_info);
-    return 4 + strlen((char *) &reply_data[4]);
+    return mesh::writeOwnerInfoReply(reply_data, 4, FIRMWARE_VERSION, _prefs.node_name, _prefs.owner_info);
   }
 
   return payload_len > 0 ? handleRequest(sender, sender_timestamp, payload[0], &payload[1], payload_len - 1) : 0;
