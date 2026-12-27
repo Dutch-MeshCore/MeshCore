@@ -125,7 +125,7 @@ Lets a repeater without GPS, NTP or a battery-backed clock set its clock from th
 - The page asks for a login: user `admin` and the admin password. Without an admin password the reply is `Error: set an admin password first` and the page does not open.
 - Change the factory password first (`password <new password>`). Use a long one with plain ASCII characters only.
 - A password changed while the page is open counts from the next `start ota`.
-- `start ota` while the page is open starts the 15 minutes again and ends all earlier logins. Opening the page or logging in does not extend them.
+- `start ota` while the page is open starts the 15 minutes again and ends all earlier logins. Opening the page or logging in does not extend them. If the reply is `Error: secure random source unavailable`, nobody can log in: run `start ota` again.
 - To upload with `curl`, add `--digest` and send the MD5 of the file before the file: `curl --digest -u admin -F "MD5=<md5 of the file>" -F "file=@firmware.bin" http://<address>/update`
 - The page uses plain HTTP and the hotspot has no password. Someone who listens on the same network or hotspot can reuse a captured login until the page closes or the next `start ota`, so run `stop ota` when you are done. The node restarts by itself after an upload. The page can stay at 100%: check the new version with `ver`.
 

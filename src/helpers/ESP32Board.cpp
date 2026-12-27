@@ -140,6 +140,7 @@ bool ESP32Board::startOTAUpdate(const char* id, char reply[], bool force_ap) {
     ip = WiFi.softAPIP();
 #else
     otaReleaseTransport();
+    inhibit_sleep = false;
     strcpy(reply, "Error: OTA requires an Ethernet address");
     return false;
 #endif

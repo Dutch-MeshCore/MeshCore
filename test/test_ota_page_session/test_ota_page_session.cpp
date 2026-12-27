@@ -45,6 +45,7 @@ struct Gate {
   static int sessions_without_entropy;
   static void setPassword(const char* p) { strncpy(password, p, sizeof(password) - 1); }
   static bool hasPassword() { return password[0] != 0; }
+  static void clearSession() { memset(nonce, 0, sizeof(nonce)); }
   static void newSession() {
     ++sessions;
     if (entropy_open == 0) ++sessions_without_entropy;
@@ -133,6 +134,8 @@ TEST_F(OtaPageSessionTest, NobodyLogsInWithoutRandomNumbers) {
   EXPECT_FALSE(accepted(login("abcd2345")));
   EXPECT_FALSE(renew());
   EXPECT_EQ(1, Gate::sessions);
+  Gate::setPassword("abcd2345");
+  EXPECT_FALSE(accepted(earlier));
 }
 
 // A connection that is still open when the page stops must not get in either.
@@ -145,6 +148,15 @@ TEST_F(OtaPageSessionTest, StoppingThePageEndsItsLogins) {
   EXPECT_FALSE(accepted(earlier));
   EXPECT_FALSE(accepted(login("")));
   EXPECT_FALSE(Gate::hasPassword());
+
+  // The next `start ota` sets the password again. It may be refused, for example because port 80 is in use.
+  Gate::setPassword("abcd2345");
+  EXPECT_EQ(nullptr, check(false));
+  EXPECT_FALSE(accepted(earlier));
+  EXPECT_FALSE(accepted(login("abcd2345")));
+  ASSERT_TRUE(renew());
+  EXPECT_FALSE(accepted(earlier));
+  EXPECT_TRUE(accepted(login("abcd2345")));
 }
 
 int main(int argc, char** argv) {

@@ -31,6 +31,8 @@ public:
   // Ends all earlier logins. Call it while Wi-Fi runs: only then is esp_random() truly random. Nobody can log in before
   // the first call.
   static void newSession() { OtaPageLogin::makeNonce(nonceBuf(), esp_random); }
+  // Nobody can log in until the next newSession().
+  static void clearSession() { memset(nonceBuf(), 0, OtaPageLogin::NonceSize); }
 
   bool canHandle(AsyncWebServerRequest* request) const override {
     return request->authType() != AsyncAuthType::AUTH_DIGEST ||
