@@ -5,7 +5,6 @@
 
 #include <string.h>
 
-#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -54,8 +53,14 @@ TEST(NeighbourPage, FiftyLargestRowsInAnyPieceSize) {
   }
   const std::string whole = json(s, 16384);
   EXPECT_LT(whole.size(), 9500u);
-  EXPECT_EQ(std::count(whole.begin(), whole.end(), '{'), 51);
-  EXPECT_EQ(whole.substr(whole.size() - 3), "}]}");
+  // Written out: a row that does not fit in the writer's buffer loses its last fields.
+  std::string name, expected = "{\"self\":[-90000000,-180000000],\"max\":50,\"list\":[";
+  for (int i = 0; i < 15; i++) name += "\\u0001";
+  for (int i = 0; i < 50; i++) {
+    expected += std::string(i ? "," : "") + "{\"key\":\"00000000\",\"name\":\"" + name +
+                "\",\"pos\":[-90000000,-180000000],\"snr4\":-128,\"age\":4294967294}";
+  }
+  EXPECT_EQ(whole, expected + "]}");
   for (size_t piece : {1, 7, 191, 1430}) EXPECT_EQ(json(s, piece), whole) << piece;
 }
 TEST(NeighbourPage, NamesAreCutAtAWholeCharacter) {

@@ -19,17 +19,10 @@ def function_body(source, name):
     return source[start:source.index("\n}\n", start)]
 
 
-def block_around(source, index):
-    """The innermost { } around index."""
-    depth, start = 0, index
-    while depth >= 0:
-        start -= 1
-        depth += {"}": 1, "{": -1}.get(source[start], 0)
-    depth, end = 0, index
-    while depth >= 0:
-        depth += {"{": 1, "}": -1}.get(source[end], 0)
-        end += 1
-    return source[start:end]
+def code(source, name):
+    """The body of a function on one line: no signature, no #if lines, single spaces."""
+    body = function_body(source, name)
+    return " ".join(re.sub(r"(?m)^\s*#.*$", "", body[body.index("{") + 1:]).split())
 
 
 # What the host tests of NeighbourPage.h cannot reach: MyMesh needs the firmware.
@@ -44,16 +37,45 @@ class NeighbourTableTest(unittest.TestCase):
                 self.assertEqual(body.count("neighbour->id = id;"), 1)
                 self.assertLess(body.index(clear), body.index("neighbour->id = id;"))
 
+    # Heard directly, not shared, a repeater, and in the repeater not on the second radio preset.
+    # The details go to the entry of the sender.
     def test_details_come_from_direct_adverts_only(self):
-        for path in ROLES:
+        for path, preset in zip(ROLES, (" && packet->_preset != RADIO2_ALT", "")):
             with self.subTest(path.parent.name):
                 source = read(path)
                 self.assertEqual(source.count("NeighbourPage::setDetails("), 1)
-                body = function_body(source, "onAdvertRecv")
-                self.assertEqual(body.count("putNeighbour("), 1)
-                block = block_around(body, body.index("putNeighbour("))
-                self.assertIn("NeighbourPage::setDetails(", block)
-                self.assertLess(block.index("putNeighbour("), block.index("NeighbourPage::setDetails("))
+                self.assertIn(
+                    "if (packet->getPathHashCount() == 0 && !isShare(packet)" + preset + ") { "
+                    "AdvertDataParser parser(app_data, app_data_len); "
+                    "if (parser.isValid() && parser.getType() == ADV_TYPE_REPEATER) { "
+                    "putNeighbour(id, timestamp, packet->getSNR()); "
+                    "for (int i = 0; i < MAX_NEIGHBOURS; i++) { "
+                    "if (!id.matches(neighbours[i].id)) continue; "
+                    "NeighbourPage::setDetails(neighbours[i].details, parser.getName(), parser.hasLatLon(), "
+                    "parser.getIntLat(), parser.getIntLon()); "
+                    "break; } } }", code(source, "onAdvertRecv"))
+
+    # Written out in full, as no host test can run it: every line decides what the page shows.
+    def test_the_snapshot_is_a_copy_of_the_table(self):
+        for path in ROLES:
+            with self.subTest(path.parent.name):
+                self.assertEqual(code(read(path), "fillNeighbours"),
+                    "const bool shared = _prefs.advert_loc_policy == ADVERT_LOC_SHARE && "
+                    "(sensors.node_lat != 0 || sensors.node_lon != 0); "
+                    "const double lat = shared ? sensors.node_lat : _prefs.node_lat; "
+                    "const double lon = shared ? sensors.node_lon : _prefs.node_lon; "
+                    "NeighbourPage::setPosition(out.self_lat, out.self_lon, "
+                    "(int32_t)(lat * 1E6), (int32_t)(lon * 1E6)); "
+                    "const uint32_t now = getRTCClock()->getCurrentTime(); "
+                    "out.count = 0; "
+                    "for (int i = 0; i < MAX_NEIGHBOURS; i++) { "
+                    "const NeighbourInfo& neighbour = neighbours[i]; "
+                    "if (neighbour.heard_timestamp == 0) continue; "
+                    "NeighbourPage::Row& row = out.rows[out.count++]; "
+                    "memcpy(row.key, neighbour.id.pub_key, sizeof(row.key)); "
+                    "row.snr4 = neighbour.snr; "
+                    "row.details = neighbour.details; "
+                    "row.age = NeighbourPage::heardAge(neighbour.heard_timestamp, now); }")
 
     # Not to MQTT, SNMP, the CLI or a file.
     def test_details_stay_on_the_page(self):

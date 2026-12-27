@@ -13,6 +13,12 @@ def function_body(name):
     return source[start:source.index("\n}\n", start)]
 
 
+def code(name):
+    """The body of a function on one line: no signature, no comments, single spaces."""
+    text = re.sub(r"//[^\n]*", "", function_body(name))
+    return " ".join(text[text.index("{") + 1:].split())
+
+
 class WebConfigRoutesTest(unittest.TestCase):
     # WebConfigRequest::check knows these two shapes of path only, and takes
     # "//..." as "/" because the library hands those to the "/" route.
@@ -72,20 +78,45 @@ class WebConfigRoutesTest(unittest.TestCase):
         self.assertIn("IPAddress ip(req->client()->getLocalAddress4().addr);", redirect)
         self.assertEqual(redirect.count("req->client()"), 1)
 
+    # Without its `return` a refusal is replaced by the list: send() keeps the last answer.
     def test_neighbours_answers_after_the_login(self):
-        body = function_body("handleNeighbours")
-        first_use = body.index("_neighbours")
-        for refusal in ("if (_mode == MODE_OFF) { req->send(503); return; }",
-                        "req->send(403,", "if (!checkAuth(req)) { req->send(401,"):
-            self.assertEqual(body.count(refusal), 1, refusal)
-            self.assertLess(body.index(refusal), first_use, refusal)
+        self.assertTrue(code("handleNeighbours").startswith(
+            'if (_mode == MODE_OFF) { req->send(503); return; } '
+            'if (_mode == MODE_SETUP) { '
+            'req->send(403, "application/json", "{\\"error\\":\\"available after setup\\"}"); return; } '
+            'if (!checkAuth(req)) { req->send(401, "application/json", "{\\"error\\":\\"auth\\"}"); return; } '
+            'if (!_cb->hasNeighbours()) { '
+            'req->send(501, "application/json", "{\\"error\\":\\"not supported\\"}"); return; } '
+            'std::shared_ptr<const NeighbourPage::Snapshot> snapshot;'), code("handleNeighbours"))
 
-    # It is still being sent when `stop webconfig` has freed the session.
+    # It is still being sent when tick() lets go of the snapshot, or `stop webconfig` has freed the session.
     def test_the_answer_does_not_need_the_session(self):
-        body = function_body("handleNeighbours")
-        calls = re.findall(r'beginChunkedResponse\(\s*"application/json",\s*\[([^\]]*)\]', body)
-        self.assertEqual(len(calls), 1)
-        self.assertEqual([capture.strip() for capture in calls[0].split(",")], ["snapshot", "writer"])
+        body = code("handleNeighbours")
+        calls = re.findall(r'beginChunkedResponse\( ?"application/json", \[([^\]]*)\]', body)
+        self.assertEqual(calls, ["snapshot, writer"])
+        # The captured name must be an owner, copied while _mux is held.
+        self.assertIn("std::shared_ptr<const NeighbourPage::Snapshot> snapshot; { WCLock lock(_mux);", body)
+        self.assertEqual(re.findall(r"\bsnapshot = [^;]*;", body), ["snapshot = _neighbours;"])
+        self.assertLess(body.index("WCLock lock(_mux);"), body.index("snapshot = _neighbours;"))
+        self.assertLess(body.index("snapshot = _neighbours;"), body.index("} if (!snapshot) {"))
+        self.assertIn("NeighbourPage::Writer writer(snapshot.get());", body)
+
+    # The web task reads the rows without _mux, so they may only change when no answer holds them.
+    def test_the_snapshot_changes_only_when_nobody_reads_it(self):
+        body = code("refreshNeighbours")
+        self.assertTrue(body.startswith(
+            "WCLock lock(_mux); switch (NeighbourPage::nextStep(_neighbours != nullptr, "
+            "_neighbours.use_count() > 1, _neighbours_wanted_until, _neighbours_built_at, now)) {"), body)
+        build = body.split("case NeighbourPage::Refresh::Build:")[1].split("case NeighbourPage::Refresh::")[0]
+        self.assertTrue(build.startswith(" std::atomic_thread_fence(std::memory_order_acquire); "), build)
+        self.assertEqual(build.count("_cb->fillNeighbours(*_neighbours);"), 1)
+        source = SOURCE.read_text(encoding="utf-8")
+        self.assertEqual(source.count("fillNeighbours("), 1)
+
+    def test_the_snapshot_is_let_go(self):
+        let_go = r"_neighbours\.reset\(\); _neighbours_wanted_until = 0;"
+        self.assertRegex(code("refreshNeighbours"), r"case NeighbourPage::Refresh::Free: " + let_go)
+        self.assertRegex(code("finalizeTeardown"), let_go)
 
 
 if __name__ == "__main__":
