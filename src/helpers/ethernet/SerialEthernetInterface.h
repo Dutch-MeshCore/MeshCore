@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../BaseSerialInterface.h"
+#include "../TcpFrameSender.h"
 
 #ifndef ETHERNET_TCP_PORT
   #define ETHERNET_TCP_PORT 5000
@@ -23,9 +24,11 @@ class SerialEthernetInterface : public BaseSerialInterface {
   #define FRAME_QUEUE_SIZE 4
   int send_queue_len;
   Frame send_queue[FRAME_QUEUE_SIZE];
+  TcpFrameSender sender;   // DMC
 
   void clearBuffers() {
     send_queue_len = 0;
+    sender.reset();
     _state = 0;
     _frame_len = 0;
     _rx_len = 0;
@@ -60,6 +63,10 @@ class SerialEthernetInterface : public BaseSerialInterface {
     virtual int available() = 0;
     virtual int read() = 0;
     virtual size_t write(const uint8_t *buf, size_t size) = 0;
+
+    // DMC: for TcpFrameSender. A driver that cannot tell if there is room waits in write().
+    virtual int writeWithoutWaiting(const uint8_t *buf, size_t size) { write(buf, size); return size; }
+    virtual void closeClient() { }
 };
 
 

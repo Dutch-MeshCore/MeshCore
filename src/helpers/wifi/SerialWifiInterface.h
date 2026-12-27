@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../BaseSerialInterface.h"
+#include "../TcpFrameSender.h"
 #include <WiFi.h>
 
 class SerialWifiInterface : public BaseSerialInterface {
@@ -29,8 +30,9 @@ class SerialWifiInterface : public BaseSerialInterface {
   Frame recv_queue[FRAME_QUEUE_SIZE];
   int send_queue_len;
   Frame send_queue[FRAME_QUEUE_SIZE];
+  TcpFrameSender sender;   // DMC
 
-  void clearBuffers() { recv_queue_len = 0; send_queue_len = 0; }
+  void clearBuffers() { recv_queue_len = 0; send_queue_len = 0; sender.reset(); }
 
 protected:
 

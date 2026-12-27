@@ -1,4 +1,5 @@
 #include "CH390EthernetInterface.h"
+#include "../../wifi/SendWithoutWaiting.h"
 
 void onWiFiEvent(WiFiEvent_t event) {
   switch(event){
@@ -66,6 +67,17 @@ int CH390EthernetInterface::read() {
 
 size_t CH390EthernetInterface::write(const uint8_t *buf, size_t size) {
   return client.write(buf, size);
+}
+
+// DMC
+int CH390EthernetInterface::writeWithoutWaiting(const uint8_t *buf, size_t size) {
+  SendWithoutWaiting socket = { client };
+  return socket(buf, size);
+}
+
+void CH390EthernetInterface::closeClient() {
+  client.stop();
+  _isConnected = false;
 }
 
 bool CH390EthernetInterface::isConnected() const {

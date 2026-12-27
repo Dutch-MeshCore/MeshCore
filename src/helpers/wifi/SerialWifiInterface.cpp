@@ -1,5 +1,6 @@
 #include "SerialWifiInterface.h"
 #include <WiFi.h>
+#include "SendWithoutWaiting.h"
 
 void SerialWifiInterface::begin(int port) {
   // wifi setup is handled outside of this class, only starts the server
@@ -11,6 +12,7 @@ void SerialWifiInterface::enable() {
   if (_isEnabled) return;
 
   _isEnabled = true;
+  if (sender.isPartSent()) client.stop();   // DMC: the app cannot read on after half a frame
   clearBuffers();
 }
 
@@ -40,7 +42,7 @@ size_t SerialWifiInterface::writeFrame(const uint8_t src[], size_t len) {
 }
 
 bool SerialWifiInterface::isWriteBusy() const {
-  return false;
+  return deviceConnected && sender.isWaiting();   // DMC: a contact list waits until the app reads again
 }
 
 bool SerialWifiInterface::hasReceivedFrameHeader() {
@@ -85,22 +87,25 @@ size_t SerialWifiInterface::checkRecvFrame(uint8_t dest[]) {
   }
 
   if (deviceConnected) {
+    // DMC: does not wait for an app that stopped reading
+    TcpFrameSender::Result sent = TcpFrameSender::Result::Wait;
     if (send_queue_len > 0) {   // first, check send queue
-      
       _last_write = millis();
-      int len = send_queue[0].len;
-
-      uint8_t pkt[3+len]; // use same header as serial interface so client can delimit frames
-      pkt[0] = '>';
-      pkt[1] = (len & 0xFF);  // LSB
-      pkt[2] = (len >> 8);    // MSB
-      memcpy(&pkt[3], send_queue[0].buf, send_queue[0].len);
-      client.write(pkt, 3 + len);
+      SendWithoutWaiting socket = { client };
+      sent = sender.send(socket, send_queue[0].buf, send_queue[0].len, _last_write);
+    }
+    if (sent == TcpFrameSender::Result::Close) {
+      WIFI_DEBUG_PRINTLN("App takes no frames, disconnecting");
+      client.stop();
+      deviceConnected = false;
+      resetReceivedFrameHeader();
+      clearBuffers();
+    } else if (sent == TcpFrameSender::Result::Sent) {
       send_queue_len--;
       for (int i = 0; i < send_queue_len; i++) {   // delete top item from queue
         send_queue[i] = send_queue[i + 1];
       }
-    } else {
+    } else if (send_queue_len < FRAME_QUEUE_SIZE) {   // DMC: else there is no place for a reply
 
       // check if we are waiting for a frame header
       if(!hasReceivedFrameHeader()){

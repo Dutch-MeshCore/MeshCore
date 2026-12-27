@@ -12,6 +12,7 @@ bool SerialEthernetInterface::begin() {
 void SerialEthernetInterface::enable() {
   if (_isEnabled) return;
   _isEnabled = true;
+  if (sender.isPartSent()) closeClient();   // DMC: the app cannot read on after half a frame
   clearBuffers();
 }
 
@@ -41,10 +42,11 @@ size_t SerialEthernetInterface::writeFrame(const uint8_t src[], size_t len) {
 }
 
 bool SerialEthernetInterface::isWriteBusy() const {
-  return false;
+  return isConnected() && sender.isWaiting();   // DMC: a contact list waits until the app reads again
 }
 
 void SerialEthernetInterface::onClientConnected() {
+  sender.reset();   // DMC
   _state = RECV_STATE_IDLE;
   _frame_len = 0;
   _rx_len = 0;
@@ -54,6 +56,8 @@ void SerialEthernetInterface::onClientConnected() {
 size_t SerialEthernetInterface::checkRecvFrame(uint8_t dest[]) {
 
   if (isConnected()) {
+    // DMC: does not wait for an app that stopped reading
+    TcpFrameSender::Result sent = TcpFrameSender::Result::Wait;
     if (send_queue_len > 0) {   // first, check send queue
 
       _last_write = millis();
@@ -63,23 +67,26 @@ size_t SerialEthernetInterface::checkRecvFrame(uint8_t dest[]) {
       ETHERNET_DEBUG_PRINTLN("TX line len=%d", len);
       client.write(send_queue[0].buf, len);
       client.write("\r\n", 2);
+      sent = TcpFrameSender::Result::Sent;
 #else
-      uint8_t pkt[3+len]; // use same header as serial interface so client can delimit frames
-      pkt[0] = '>';
-      pkt[1] = (len & 0xFF);  // LSB
-      pkt[2] = (len >> 8);    // MSB
-      memcpy(&pkt[3], send_queue[0].buf, send_queue[0].len);
       ETHERNET_DEBUG_PRINTLN("Sending frame len=%d", len);
       #if ETHERNET_DEBUG_LOGGING && ARDUINO
       ETHERNET_DEBUG_PRINTLN("TX frame len=%d", len);
       #endif
-      write(pkt, 3 + len);
+      auto socket = [this](const uint8_t* buf, size_t size) { return writeWithoutWaiting(buf, size); };
+      sent = sender.send(socket, send_queue[0].buf, len, _last_write);
 #endif
+    }
+    if (sent == TcpFrameSender::Result::Close) {
+      ETHERNET_DEBUG_PRINTLN("App takes no frames, disconnecting");
+      closeClient();
+      clearBuffers();
+    } else if (sent == TcpFrameSender::Result::Sent) {
       send_queue_len--;
       for (int i = 0; i < send_queue_len; i++) {   // delete top item from queue
         send_queue[i] = send_queue[i + 1];
       }
-    } else {
+    } else if (send_queue_len < FRAME_QUEUE_SIZE) {   // DMC: else there is no place for a reply
       while (available()) {
         int c = read();
         if (c < 0) break;
