@@ -119,6 +119,11 @@ NEIGHBOURS = [
     ('"quote"', (-120000, -20000), -44, 260000),
     ("\u0634\u0645\u0627\u0644", (18000, -96000), 7, 3500),
     ("Almost gone", (210000, 160000), -80, 5400),
+    # The longest an advert can carry: 31 bytes, or 23 with a position.
+    ("NL-UTR-Domtoren-Noord-Repeater1", None, 15, 240),
+    ("UtrechtOvervechtNoordRepeater01", None, -18, 4100),
+    ("Amersfoort Watertoren 1", (43000, 187000), 9, 150),    # differ in the last character
+    ("Amersfoort Watertoren 2", (47000, 193000), -3, 900),
 ]
 
 
@@ -1280,7 +1285,7 @@ def main():
                     help="serve the page of boards with 4 MB flash")
     ap.add_argument("--neighbours", type=int, default=len(NEIGHBOURS), metavar="N",
                     choices=range(MAX_NEIGHBOURS + 1),
-                    help="how many neighbours the node heard, 0 to 50 (default: 12)")
+                    help="how many neighbours the node heard, 0 to 50 (default: %(default)s)")
     ap.add_argument("--no-position", action="store_true",
                     help="the node has no position of its own")
     ap.add_argument("--no-neighbours", action="store_true",

@@ -49,24 +49,37 @@ TEST(NeighbourPage, FiftyLargestRowsInAnyPieceSize) {
   Snapshot s = {-90000000, -180000000, 50, {}};
   for (auto& r : s.rows) {
     r.snr4 = -128; r.age = kUnknownAge - 1;
-    setDetails(r.details, "\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01", true, -90000000, -180000000);
+    setDetails(r.details, std::string(40, '\x01').c_str(), true, -90000000, -180000000);
   }
   const std::string whole = json(s, 16384);
-  EXPECT_LT(whole.size(), 9500u);
+  EXPECT_EQ(whole.size(), 13699u);
   // Written out: a row that does not fit in the writer's buffer loses its last fields.
   std::string name, expected = "{\"self\":[-90000000,-180000000],\"max\":50,\"list\":[";
-  for (int i = 0; i < 15; i++) name += "\\u0001";
+  for (int i = 0; i < 31; i++) name += "\\u0001";
   for (int i = 0; i < 50; i++) {
     expected += std::string(i ? "," : "") + "{\"key\":\"00000000\",\"name\":\"" + name +
                 "\",\"pos\":[-90000000,-180000000],\"snr4\":-128,\"age\":4294967294}";
   }
   EXPECT_EQ(whole, expected + "]}");
-  for (size_t piece : {1, 7, 191, 1430}) EXPECT_EQ(json(s, piece), whole) << piece;
+  for (size_t piece : {1, 7, 272, 273, 274, 1430, 2872}) EXPECT_EQ(json(s, piece), whole) << piece;
 }
 TEST(NeighbourPage, NamesAreCutAtAWholeCharacter) {
   Details d;
-  setDetails(d, "12345678901234567", false, 0, 0);     EXPECT_STREQ(d.name, "123456789012345");
-  setDetails(d, "12345678901234\xC3\xA9", false, 0, 0); EXPECT_STREQ(d.name, "12345678901234");
+  auto kept = [&d](const std::string& name) { setDetails(d, name.c_str(), false, 0, 0); return std::string(d.name); };
+  const std::string longest = "NL-UTR-Domtoren-Noord-Repeater1";   // 31 bytes, the most an advert can carry
+  ASSERT_EQ(longest.size(), 31u);
+  EXPECT_EQ(kept(longest), longest);
+  EXPECT_EQ(kept(longest + "2"), longest);
+  EXPECT_EQ(kept(longest + longest), longest);
+  const std::string e = "\xC3\xA9", euro = "\xE2\x82\xAC", mast = "\xF0\x9F\x93\xA1";   // 2, 3 and 4 bytes
+  for (const std::string& c : {e, euro, mast}) {
+    const std::string fits(31 - c.size(), 'a');
+    EXPECT_EQ(kept(fits + c), fits + c);
+    EXPECT_EQ(kept(fits + c + "b"), fits + c);
+    for (size_t over = 1; over < c.size(); over++) {
+      EXPECT_EQ(kept(fits + std::string(over, 'a') + c), fits + std::string(over, 'a'));
+    }
+  }
   setDetails(d, "ab\xFF" "cd", false, 0, 0);            EXPECT_STREQ(d.name, "ab");
 }
 TEST(NeighbourPage, AnAdvertReplacesEverything) {

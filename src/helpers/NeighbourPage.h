@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../MeshCore.h"
 #include "MQTTConnectionPolicy.h"
 #include "UTF8Helpers.h"
 
@@ -20,6 +21,10 @@ static const int kMaxRows = 50;
 #endif
 static_assert(kMaxRows <= 255, "Snapshot::count is 8 bits");
 
+// The longest name an advert can carry: its data without the flags byte. With a position, which
+// takes 8 bytes, it is 23.
+static const int kMaxName = MAX_ADVERT_DATA_SIZE - 1;
+
 static const uint32_t kUnknownAge = 0xFFFFFFFF;
 static const uint32_t kWatchMs = 15000;    // a request keeps the snapshot this long
 static const uint32_t kRefreshMs = 5000;   // and it is filled again this often
@@ -28,7 +33,7 @@ static const uint32_t kRefreshMs = 5000;   // and it is filled again this often
 // memset, and that is an empty entry too.
 struct Details {
   int32_t lat, lon;   // millionths of a degree
-  char name[16];
+  char name[kMaxName + 1];
 };
 
 struct Row {
@@ -100,7 +105,7 @@ private:
   const Snapshot* _s;
   int _next;           // kHead, a row, _s->count for the tail, one more at the end
   size_t _len, _pos;
-  char _buf[192];      // the largest row is 177 bytes
+  char _buf[88 + 6 * kMaxName];   // the largest row: 87 bytes, the name with every byte as \u00xx, and a zero
 
   void put(const char* text) {
     const size_t n = strlen(text);
