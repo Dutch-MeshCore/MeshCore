@@ -168,6 +168,32 @@ TEST_F(ClientsTest, ConsoleAnswerNobodyAskedForIsNotKept) {
   EXPECT_EQ(0, c.queue_len);
 }
 
+// Older apps send a command as text type 1 too, for instance to a bot behind this companion.
+TEST_F(ClientsTest, CommandFromAPersonIsAnOrdinaryMessage) {
+  c.servers['e'] = true;
+  c.message('a', 1, "status please");
+  EXPECT_EQ(Texts{ WAITING }, take(phone)); EXPECT_EQ(Texts{ WAITING }, take(tcp));
+  EXPECT_EQ(Texts{ "status please" }, read(phone)); EXPECT_EQ(Texts{ "status please" }, read(tcp));
+  c.message('e', 1, "secret");
+  EXPECT_EQ(Texts{}, read(phone)); EXPECT_EQ(Texts{}, read(tcp));
+}
+
+// But a person's radio can also answer a console: "get wifi.pwd", if it allows that.
+TEST_F(ClientsTest, ConsoleAnswerOfAPersonsRadio) {
+  ask(phone, text('a', 3, "get wifi.pwd"));
+  c.message('a', 1, "> secret");
+  EXPECT_EQ(Texts{ "> secret" }, read(phone)); EXPECT_EQ(Texts{}, read(tcp));
+
+  ask(phone, text('a', 3, "get wifi.pwd"));
+  reconnect(phone);
+  c.message('a', 1, "> secret");
+  EXPECT_EQ(Texts{}, read(phone)); EXPECT_EQ(Texts{}, read(tcp));
+
+  c.now += 121000;
+  c.message('a', 1, "status please");
+  EXPECT_EQ(Texts{ "status please" }, read(tcp));
+}
+
 TEST_F(ClientsTest, PrefixTellsTwoAskersApart) {
   ask(phone, text('r', 1, "  01|ver")); ask(tcp, text('r', 1, "02|ver"));
   c.message('r', 1, "01|"); c.message('r', 1, "02|t");

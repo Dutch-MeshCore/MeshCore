@@ -82,7 +82,7 @@ struct Companion {
   CompanionClients<Frame, QUEUE> clients { queue };
 
   std::vector<char> contacts;             // the letter that fills the key
-  std::map<char, bool> repeaters;
+  std::map<char, bool> repeaters, servers;   // room servers and sensors
   char channels[4] = { 'P', 'Q', 'R', 'S' };
   bool screen_handles = false;
   std::vector<uint32_t> screen_got;       // tags of answers for the screen
@@ -117,6 +117,7 @@ struct Companion {
   void unread(int n) { if (n != queue_len) { queue_len = n; shown.push_back(n); } }
   bool contactKnown(const uint8_t* key) { return find(key[0]) >= 0; }
   bool isRepeater(const uint8_t* prefix) { return repeaters[(char)prefix[0]]; }
+  bool isServer(const uint8_t* prefix) { return isRepeater(prefix) || servers[(char)prefix[0]]; }
   bool channelKey(int slot, uint8_t* key) {
     if (slot < 0 || slot >= 4) return false;
     memset(key, channels[slot], 32);

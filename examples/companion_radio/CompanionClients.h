@@ -54,6 +54,7 @@ struct CompanionPending {
 //   void unread(int)                         number of messages for the display
 //   bool contactKnown(const uint8_t* key)    whole key
 //   bool isRepeater(const uint8_t* prefix)   6 bytes of the key
+//   bool isServer(const uint8_t* prefix)     repeater, room server or sensor
 //   bool channelKey(int slot, uint8_t* key)  32 bytes, false if there is no such slot
 template <class Frame, int SIZE>
 class CompanionClients {
@@ -91,7 +92,7 @@ public:
   void storeMessage(CompanionClientRouter& router, Host& host, const uint8_t* frame, int len, uint32_t now) {
     uint8_t readers = CompanionClientRouter::ALL;
     int only = -1;
-    int node = consoleAnswerAt(host, frame, len);
+    int node = consoleAnswerAt(host, frame, len, now);
     if (node >= 0) {
       char start[4];
       copyStart(start, &frame[node + 12], len - node - 12);
@@ -166,13 +167,17 @@ private:
   }
 
   // Where the node is in a message that answers a console command, -1 = another message.
-  // Older repeaters answer with plain text. From other nodes that is an ordinary message.
+  // Older repeaters answer with plain text. From other nodes that is an ordinary message. A person's
+  // radio sends an answer in the same form as a command of its app, so there it counts who asked.
   template <class Host>
-  static int consoleAnswerAt(Host& host, const uint8_t* frame, int len) {
+  int consoleAnswerAt(Host& host, const uint8_t* frame, int len, uint32_t now) {
     int node = frame[0] == 16 ? 4 : 1;
     if ((frame[0] != 16 && frame[0] != 7) || len < node + 12) return -1;
-    uint8_t type = frame[node + 7];
-    return type == 1 || (type == 0 && host.isRepeater(&frame[node])) ? node : -1;
+    const uint8_t* key = &frame[node];
+    bool answer = false;
+    if (key[7] == 0) answer = host.isRepeater(key);
+    if (key[7] == 1) answer = host.isServer(key) || _askers.isAsked(key, now);
+    return answer ? node : -1;
   }
 
   // Nothing of a connection may reach the next one.

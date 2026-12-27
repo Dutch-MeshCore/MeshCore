@@ -48,9 +48,14 @@ struct MyMesh::DmcClientHost {
 
   bool contactKnown(const uint8_t* key) { return mesh.lookupContactByPubKey(key, PUB_KEY_SIZE) != NULL; }
 
-  bool isRepeater(const uint8_t* prefix) {
+  uint8_t typeOf(const uint8_t* prefix) {
     ContactInfo* contact = mesh.lookupContactByPubKey(prefix, 6);
-    return contact && contact->type == ADV_TYPE_REPEATER;
+    return contact ? contact->type : ADV_TYPE_NONE;
+  }
+  bool isRepeater(const uint8_t* prefix) { return typeOf(prefix) == ADV_TYPE_REPEATER; }
+  bool isServer(const uint8_t* prefix) {
+    uint8_t type = typeOf(prefix);
+    return type == ADV_TYPE_REPEATER || type == ADV_TYPE_ROOM || type == ADV_TYPE_SENSOR;
   }
 
   bool channelKey(int slot, uint8_t* key) {

@@ -38,6 +38,16 @@ TEST_F(CliAskersTest, OneAskerNeedsNoPrefix) {
   EXPECT_TRUE(sameClient(A, a.owner(node, "> x", 1)));
 }
 
+TEST_F(CliAskersTest, OpenAndDroppedQuestionsAreKnown) {
+  uint8_t other[6] = {7};
+  EXPECT_FALSE(a.isAsked(node, 0));
+  a.note(A, node, "ver", 0);
+  EXPECT_TRUE(a.isAsked(node, 1)); EXPECT_FALSE(a.isAsked(other, 1));
+  fill(A, 2);
+  EXPECT_TRUE(a.isAsked(node, 3));                       // it lost its place
+  EXPECT_FALSE(a.isAsked(node, MAX_AGE + 1));
+}
+
 TEST_F(CliAskersTest, TwoAskersWithTheSamePrefix) {
   a.note(A, node, "01|get password", 0); a.note(B, node, "01|ver", 0);
   EXPECT_EQ(0u, a.owner(node, "01|x", 1).conn);
