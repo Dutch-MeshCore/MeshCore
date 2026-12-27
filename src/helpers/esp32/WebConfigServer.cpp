@@ -12,6 +12,8 @@
 #include <esp_system.h>
 #include <esp_heap_caps.h>
 #include <SHA256.h>
+#include <atomic>
+#include <new>
 
 #include <helpers/CommonCLI.h>
 #include <helpers/NetworkLink.h>
@@ -503,6 +505,8 @@ void WebConfigServer::finalizeTeardown() {
   _session_generation = 0;
   _session_token[0] = 0;
   _stats_json[0] = 0;
+  _neighbours.reset();  // an answer still being sent keeps its own copy
+  _neighbours_wanted_until = 0;
   _setup_code[0] = 0;
   _setup_reminder_at = 0;
   if (_network_locked) {
@@ -608,6 +612,8 @@ void WebConfigServer::tick(uint32_t now) {
     _stats_built_at = now;
   }
 
+  if (_neighbours_wanted_until || _neighbours) refreshNeighbours(now);
+
 #ifndef NETWORK_ETHERNET_ONLY
   // Idle timeout: only the setup AP auto-stops (a deployed node must not be
   // left broadcasting an open AP). LAN mode runs until `stop webconfig`.
@@ -616,6 +622,31 @@ void WebConfigServer::tick(uint32_t now) {
     requestStop();
   }
 #endif
+}
+
+void WebConfigServer::refreshNeighbours(uint32_t now) {
+  WCLock lock(_mux);
+  // No answer can start to use the snapshot while _mux is held, so a count of one stays one.
+  switch (NeighbourPage::nextStep(_neighbours != nullptr, _neighbours.use_count() > 1,
+                                  _neighbours_wanted_until, _neighbours_built_at, now)) {
+    case NeighbourPage::Refresh::Keep:
+      break;
+    case NeighbourPage::Refresh::Build:
+      // use_count() orders nothing: see the last reads of the web task before writing.
+      std::atomic_thread_fence(std::memory_order_acquire);
+      if (!_neighbours) {
+        NeighbourPage::Snapshot* fresh = new (std::nothrow) NeighbourPage::Snapshot();
+        if (!fresh) break;  // the page keeps reading "pending"
+        _neighbours.reset(fresh);
+      }
+      _cb->fillNeighbours(*_neighbours);
+      _neighbours_built_at = now;
+      break;
+    case NeighbourPage::Refresh::Free:
+      _neighbours.reset();
+      _neighbours_wanted_until = 0;
+      break;
+  }
 }
 
 void WebConfigServer::drainBatch(uint32_t now) {
@@ -866,6 +897,7 @@ void WebConfigServer::registerRoutes() {
   _server->on("/api/cli", HTTP_POST, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleCliPost); },
               NULL, collectBody);
   _server->on("/api/stats", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleStats); });
+  _server->on("/api/neighbours", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleNeighbours); });
   _server->on("/api/scan", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleScan); });
   _server->on("/api/reboot", HTTP_POST, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleReboot); });
   _server->on("/api/portal/exit", HTTP_POST, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handlePortalExit); });
@@ -978,6 +1010,7 @@ void WebConfigServer::handleStatus(AsyncWebServerRequest* req) {
   // batch's fixed slot, so the cap is MAX_BATCH — reported rather than
   // duplicated in the page, which cannot know how this build was sized.
   doc["max_cmds"] = MAX_BATCH;
+  if (_cb->hasNeighbours()) doc["neighbours"] = true;
 
   AsyncResponseStream* res = req->beginResponseStream("application/json");
   serializeJson(doc, *res);
@@ -1673,6 +1706,38 @@ void WebConfigServer::handleStats(AsyncWebServerRequest* req) {
     return;
   }
   req->send(200, "application/json", _stats_json);
+}
+
+void WebConfigServer::handleNeighbours(AsyncWebServerRequest* req) {
+  if (_mode == MODE_OFF) { req->send(503); return; }
+  if (_mode == MODE_SETUP) {  // no login there
+    req->send(403, "application/json", "{\"error\":\"available after setup\"}");
+    return;
+  }
+  if (!checkAuth(req)) { req->send(401, "application/json", "{\"error\":\"auth\"}"); return; }
+  if (!_cb->hasNeighbours()) {
+    req->send(501, "application/json", "{\"error\":\"not supported\"}");
+    return;
+  }
+
+  std::shared_ptr<const NeighbourPage::Snapshot> snapshot;
+  {
+    WCLock lock(_mux);
+    const uint32_t until = millis() + NeighbourPage::kWatchMs;
+    _neighbours_wanted_until = until ? until : 1;  // tick() refreshes the snapshot while polled
+    snapshot = _neighbours;
+  }
+  if (!snapshot) {
+    req->send(200, "application/json", "{\"state\":\"pending\"}");
+    return;
+  }
+  // Written after this handler returned, and without _mux. The captured pointer
+  // keeps the snapshot alive and unchanged until the response is deleted.
+  NeighbourPage::Writer writer(snapshot.get());
+  req->send(req->beginChunkedResponse("application/json",
+      [snapshot, writer](uint8_t* out, size_t max, size_t) mutable {
+        return writer.read((char*)out, max);
+      }));
 }
 
 void WebConfigServer::handleScan(AsyncWebServerRequest* req) {

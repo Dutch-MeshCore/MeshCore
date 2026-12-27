@@ -39,7 +39,7 @@ var jsBlock={full:1};
 
 
 def real_pages():
-    text = (ROOT / "webui" / "index.html").read_text(encoding="utf-8")
+    text = pages.load_source(str(ROOT / "webui"))
     return {page: pages.build_page(text, page) for page in pages.LIMITS}
 
 
@@ -128,6 +128,26 @@ class SelectionTest(unittest.TestCase):
 
     def test_same_page_same_bytes(self):
         self.assertEqual(pages.compress("page")[4:8], bytes(4))  # no time stamp
+
+
+class IncludeTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        (self.folder / "index.html").write_text(
+            PAGE.replace("var both=1;", "var both=1;\n/* include: extra.js */\nboot();"), encoding="utf-8")
+
+    def test_include(self):
+        (self.folder / "extra.js").write_text("var extra='\u00e9';\n", encoding="utf-8")
+        text = pages.load_source(str(self.folder))
+        self.assertNotIn("include:", text)
+        for page in pages.LIMITS:
+            self.assertIn("var both=1;\nvar extra='\u00e9';\nboot();", pages.build_page(text, page))
+
+    def test_include_missing_file(self):
+        with self.assertRaisesRegex(ValueError, r"extra\.js"):
+            pages.load_source(str(self.folder))
 
 
 class RealPageTest(unittest.TestCase):
@@ -275,6 +295,16 @@ class GeneratorTest(unittest.TestCase):
             self.build("4MB")
         self.assertEqual(stop.exception.code, 2)
         self.assertEqual(os.listdir(self.output), [])
+
+    def test_changed_include_is_written(self):
+        self.write_page(PAGE.replace("var both=1;", "/* include: neighbours.js */"))
+        script = self.folder / "webui" / "neighbours.js"
+        script.write_text("var one=1;\n", encoding="utf-8")
+        self.generate("lite")
+        before = self.lite.read_bytes()
+        script.write_text("var two=2;\n", encoding="utf-8")
+        self.generate("lite")
+        self.assertNotEqual(self.lite.read_bytes(), before)
 
     def test_changed_policy_is_written(self):
         self.generate("full")

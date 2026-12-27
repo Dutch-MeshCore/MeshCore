@@ -797,6 +797,9 @@ void MyMesh::putNeighbour(const mesh::Identity &id, uint32_t timestamp, float sn
   }
 
   // update neighbour info
+#ifdef WITH_WEBCONFIG
+  if (!neighbour->id.matches(id)) NeighbourPage::clear(neighbour->details);
+#endif
   neighbour->id = id;
   neighbour->advert_timestamp = timestamp;
   neighbour->heard_timestamp = getRTCClock()->getCurrentTime();
@@ -819,6 +822,14 @@ void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32
     AdvertDataParser parser(app_data, app_data_len);
     if (parser.isValid() && parser.getType() == ADV_TYPE_REPEATER) { // just keep neigbouring Repeaters
       putNeighbour(id, timestamp, packet->getSNR());
+#if defined(WITH_WEBCONFIG)
+      for (int i = 0; i < MAX_NEIGHBOURS; i++) {
+        if (!id.matches(neighbours[i].id)) continue;
+        NeighbourPage::setDetails(neighbours[i].details, parser.getName(), parser.hasLatLon(),
+                                  parser.getIntLat(), parser.getIntLon());
+        break;
+      }
+#endif
     }
   }
 }
@@ -1438,6 +1449,30 @@ bool MyMesh::stopWebConfig(char* reply) {
   strcpy(reply, "OK - webconfig stopping");
   return true;
 }
+
+#if defined(WITH_MQTT_NEIGHBORS)
+// Neighbour snapshot for GET /api/neighbours. Runs on the loop task (from tick()).
+void MyMesh::fillNeighbours(NeighbourPage::Snapshot& out) {
+  // The position in its own advert, else the stored one.
+  const bool shared = _prefs.advert_loc_policy == ADVERT_LOC_SHARE &&
+                      (sensors.node_lat != 0 || sensors.node_lon != 0);
+  const double lat = shared ? sensors.node_lat : _prefs.node_lat;
+  const double lon = shared ? sensors.node_lon : _prefs.node_lon;
+  NeighbourPage::setPosition(out.self_lat, out.self_lon, (int32_t)(lat * 1E6), (int32_t)(lon * 1E6));
+
+  const uint32_t now = getRTCClock()->getCurrentTime();
+  out.count = 0;
+  for (int i = 0; i < MAX_NEIGHBOURS; i++) {
+    const NeighbourInfo& neighbour = neighbours[i];
+    if (neighbour.heard_timestamp == 0) continue;
+    NeighbourPage::Row& row = out.rows[out.count++];
+    memcpy(row.key, neighbour.id.pub_key, sizeof(row.key));
+    row.snr4 = neighbour.snr;
+    row.details = neighbour.details;
+    row.age = NeighbourPage::heardAge(neighbour.heard_timestamp, now);
+  }
+}
+#endif
 
 // Stats snapshot for GET /api/stats. Runs on the loop task (from tick());
 // same sources as the stats CLI replies and `get mqtt.stats`.

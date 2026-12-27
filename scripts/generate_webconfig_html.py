@@ -35,6 +35,7 @@
 # or served directly by the mock backend with its --minify flag.
 
 import argparse
+import glob
 import hashlib
 import os
 import sys
@@ -66,12 +67,12 @@ def status(msg):
 
 
 def content_hash():
-    # Hash the source page, this generator and its two modules so any change to
-    # any of them forces a regenerate, independent of file timestamps.
+    # Hash the source page and its scripts, this generator and its two modules so
+    # any change to any of them forces a regenerate, independent of file timestamps.
     h = hashlib.sha256()
     with open(SOURCE, "rb") as f:
         h.update(f.read())
-    for path in (SCRIPT, MINIFIER, PAGES):
+    for path in [SCRIPT, MINIFIER, PAGES] + sorted(glob.glob(os.path.join("webui", "*.js"))):
         if os.path.isfile(path):
             h.update(b"\0")
             with open(path, "rb") as f:
@@ -97,8 +98,7 @@ def stored_header(page):
 
 def shipped_page(page):
     """The source page, and the exact text the device serves for this page."""
-    with open(SOURCE, "r", encoding="utf-8") as f:
-        raw = f.read()
+    raw = pages.load_source(os.path.dirname(SOURCE))
     return raw, pages.build_page(raw, page)
 
 

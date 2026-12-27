@@ -1,10 +1,14 @@
 import re
+import sys
 import unittest
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PAGE = (ROOT / "webui" / "index.html").read_text(encoding="utf-8")
+sys.path.insert(0, str(ROOT / "scripts"))
+import webconfig_pages as pages  # noqa: E402
+
+PAGE = pages.load_source(str(ROOT / "webui"))
 CSS = re.sub(r"/\*.*?\*/", "", PAGE.split("<style>")[1].split("</style>")[0], flags=re.S)
 
 # shell/tokens.css of the Branding repository, industrial light and dark.
@@ -135,6 +139,15 @@ class LookTest(unittest.TestCase):
             for beside in ("--in-bg", "--card", "--bg", "--knob"):
                 with self.subTest("%s: --in-line beside %s" % (mode, beside)):
                     self.assertGreaterEqual(ratio(rgb(colours["--in-line"]), rgb(colours[beside])), 3)
+
+    def test_dots_on_the_neighbour_map(self):
+        """3:1 for the dots, the node and the rings on the card they are drawn on."""
+        self.assertRegex(CSS, r"\.nb-ring\{[^}]*stroke:var\(--in-line\)")
+        for mode, colours in (("light", LIGHT), ("dark", DARK)):
+            for number, name in enumerate(("--ok", "--warn", "--err", "--ink")):
+                self.assertIn(".nb-k%d{color:var(%s)}" % (number, name), CSS)
+                with self.subTest("%s: %s" % (mode, name)):
+                    self.assertGreaterEqual(ratio(rgb(colours[name]), rgb(colours["--card"])), 3)
 
     def test_changed_field_differs_by_shape(self):
         """In light, amber and the grey edge differ too little in brightness."""
