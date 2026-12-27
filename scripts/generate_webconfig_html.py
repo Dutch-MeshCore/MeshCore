@@ -18,19 +18,27 @@
 # The source page is heavily commented by house style and none of it is worth
 # flash, so the page ships smaller than it reads.
 #
-# Output: src/helpers/esp32/WebConfigHtml.h
+# Two pages come from the one source, see webconfig_pages.py: "lite" for boards
+# with 4 MB flash (the build then also gets DMC_WEBUI_LITE), "full" for larger
+# ones. The build stops when a page is over its size limit.
+#
+# Output: src/helpers/esp32/WebConfigHtmlFull.h or WebConfigHtmlLite.h. Each
+# page has its own file, so builds after each other keep their own page.
 #   WEBCONFIG_HTML_GZ[]   - gzipped page (PROGMEM)
 #   WEBCONFIG_HTML_GZ_LEN - byte length
-#   WEBCONFIG_HTML_ETAG   - quoted strong ETag (sha256 prefix of the gz body)
+#   WEBCONFIG_HTML_ETAG   - quoted strong ETag (sha256 prefix of gz body + policy)
+#   WEBCONFIG_HTML_POLICY - Content-Security-Policy to send with the page
 #
 # Runnable outside SCons to inspect exactly what gets shipped:
-#   python3 scripts/generate_webconfig_html.py --emit /tmp/shipped.html
+#   python3 scripts/generate_webconfig_html.py --emit /tmp/shipped.html [--page lite]
+#   python3 scripts/generate_webconfig_html.py --check    # sizes, writes nothing
 # or served directly by the mock backend with its --minify flag.
 
-import gzip
+import argparse
 import hashlib
 import os
 import sys
+import time
 
 try:
     Import("env")  # noqa: F821
@@ -38,14 +46,19 @@ except NameError:
     pass           # running standalone (--emit), not as a PIO extra_script
 
 SOURCE = os.path.join("webui", "index.html")
-OUTPUT = os.path.join("src", "helpers", "esp32", "WebConfigHtml.h")
+OUTPUTS = {
+    "full": os.path.join("src", "helpers", "esp32", "WebConfigHtmlFull.h"),
+    "lite": os.path.join("src", "helpers", "esp32", "WebConfigHtmlLite.h"),
+}
 # __file__ is not defined inside PIO/SCons-executed extra_scripts
 SCRIPT = os.path.join("scripts", "generate_webconfig_html.py")
 MINIFIER = os.path.join("scripts", "webconfig_minify.py")
+PAGES = os.path.join("scripts", "webconfig_pages.py")
 HASH_MARKER = "// build-inputs-sha256: "
+LEN_MARKER = "const uint32_t WEBCONFIG_HTML_GZ_LEN = "
 
 sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
-from webconfig_minify import check_stripped, strip_source  # noqa: E402
+import webconfig_pages as pages  # noqa: E402
 
 
 def status(msg):
@@ -53,12 +66,12 @@ def status(msg):
 
 
 def content_hash():
-    # Hash the source page, this generator and the minifier so any change to
+    # Hash the source page, this generator and its two modules so any change to
     # any of them forces a regenerate, independent of file timestamps.
     h = hashlib.sha256()
     with open(SOURCE, "rb") as f:
         h.update(f.read())
-    for path in (SCRIPT, MINIFIER):
+    for path in (SCRIPT, MINIFIER, PAGES):
         if os.path.isfile(path):
             h.update(b"\0")
             with open(path, "rb") as f:
@@ -66,55 +79,44 @@ def content_hash():
     return h.hexdigest()
 
 
-def stored_hash():
+def stored_header(page):
+    """(build-inputs hash, gzipped size) of the header on disk, or (None, None)."""
+    stored = size = None
     try:
-        with open(OUTPUT, "r") as f:
+        with open(OUTPUTS[page], "r") as f:
             for line in f:
                 if line.startswith(HASH_MARKER):
-                    return line[len(HASH_MARKER):].strip()
-                if line.startswith("#"):  # reached the C preprocessor lines
+                    stored = line[len(HASH_MARKER):].strip()
+                elif line.startswith(LEN_MARKER):
+                    size = int(line[len(LEN_MARKER):].strip(" ;\n"))
                     break
-    except OSError:
-        return None
-    return None
+    except (OSError, ValueError):
+        return None, None
+    return stored, size
 
 
-def shipped_page():
-    """The exact bytes the device serves: the source page, stripped."""
+def shipped_page(page):
+    """The source page, and the exact text the device serves for this page."""
     with open(SOURCE, "r", encoding="utf-8") as f:
         raw = f.read()
-    stripped = strip_source(raw)
-    problem = check_stripped(raw, stripped)
-    if problem:
-        status("ERROR: comment stripping corrupted the page (%s)" % problem)
-        sys.exit(2)
-    return raw, stripped
+    return raw, pages.build_page(raw, page)
 
 
-def main():
-    if not os.path.isfile(SOURCE):
-        status("ERROR: %s not found" % SOURCE)
-        sys.exit(2)
+def put_in_place(temporary, page, src_hash):
+    # Windows refuses to replace a file that another build is reading or
+    # replacing. Good enough when that build wrote the same header.
+    for _ in range(50):
+        try:
+            os.replace(temporary, OUTPUTS[page])
+            return
+        except PermissionError:
+            if stored_header(page)[0] == src_hash:
+                return
+            time.sleep(0.1)
+    raise ValueError("%s stays in use by another program" % OUTPUTS[page])
 
-    if "--emit" in sys.argv:
-        dest = sys.argv[sys.argv.index("--emit") + 1]
-        src, stripped = shipped_page()
-        with open(dest, "w", encoding="utf-8") as f:
-            f.write(stripped)
-        status("%s -> %s (%d -> %d bytes)" % (SOURCE, dest, len(src), len(stripped)))
-        return
 
-    src_hash = content_hash()
-    if os.path.isfile(OUTPUT) and stored_hash() == src_hash:
-        return
-
-    src, stripped = shipped_page()
-    raw = stripped.encode("utf-8")
-
-    # mtime=0 keeps the gzip output (and therefore the ETag) deterministic
-    gz = gzip.compress(raw, compresslevel=9, mtime=0)
-    etag = hashlib.sha256(gz).hexdigest()[:16]
-
+def write_header(page, src_hash, gz):
     lines = []
     lines.append("// Auto-generated by scripts/generate_webconfig_html.py from %s" % SOURCE.replace(os.sep, "/"))
     lines.append("// DO NOT EDIT - edit webui/index.html instead.")
@@ -123,8 +125,9 @@ def main():
     lines.append("#include <stdint.h>")
     lines.append("#include <pgmspace.h>")
     lines.append("")
-    lines.append("const uint32_t WEBCONFIG_HTML_GZ_LEN = %d;" % len(gz))
-    lines.append('const char WEBCONFIG_HTML_ETAG[] = "\\"%s\\"";' % etag)
+    lines.append("%s%d;" % (LEN_MARKER, len(gz)))
+    lines.append('const char WEBCONFIG_HTML_ETAG[] = "\\"%s\\"";' % pages.etag(gz))
+    lines.append('const char WEBCONFIG_HTML_POLICY[] = "%s";' % pages.POLICY)
     lines.append("const uint8_t WEBCONFIG_HTML_GZ[] PROGMEM = {")
     for i in range(0, len(gz), 16):
         chunk = gz[i:i + 16]
@@ -132,12 +135,76 @@ def main():
     lines.append("};")
     lines.append("")
 
-    os.makedirs(os.path.dirname(OUTPUT), exist_ok=True)
-    with open(OUTPUT, "w") as f:
-        f.write("\n".join(lines))
+    # Put in place in one go: a build that stops halfway leaves no half header.
+    output = OUTPUTS[page]
+    os.makedirs(os.path.dirname(output), exist_ok=True)
+    temporary = "%s.%d.tmp" % (output, os.getpid())
+    try:
+        with open(temporary, "w") as f:
+            f.write("\n".join(lines))
+        put_in_place(temporary, page, src_hash)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
 
-    status("%s -> %s (%d bytes source, %d stripped, %d gzipped)"
-           % (SOURCE, OUTPUT, len(src.encode("utf-8")), len(raw), len(gz)))
+
+def generate(page, note=""):
+    """Bring this page's header up to date and say what is in it."""
+    src_hash = content_hash()
+    stored, size = stored_header(page)
+    state = "up to date"
+    if stored != src_hash or size is None:
+        gz = pages.compress(shipped_page(page)[1])
+        size, state = len(gz), "written"
+        pages.check_size(page, size)
+        write_header(page, src_hash, gz)
+    status("%s page%s, %d bytes gzipped, %s %s" % (page, note, size, OUTPUTS[page], state))
+
+
+def build():
+    """Inside PlatformIO: the board's flash size picks the page."""
+    flash = env.BoardConfig().get("upload.flash_size", None)  # noqa: F821
+    page = pages.page_for_flash(flash)
+    if page == "lite":
+        env.Append(CPPDEFINES=["DMC_WEBUI_LITE"])  # noqa: F821
+    generate(page, " for %s flash" % (flash or "unknown"))
+
+
+def by_hand():
+    parser = argparse.ArgumentParser(description="Embed the settings page, or inspect it")
+    parser.add_argument("--page", choices=sorted(pages.LIMITS), default="full")
+    parser.add_argument("--emit", metavar="PATH", help="write the page the device serves to PATH")
+    parser.add_argument("--check", action="store_true",
+                        help="build both pages, print their sizes, write nothing")
+    args = parser.parse_args()
+
+    if args.check:
+        for page in pages.LIMITS:
+            size = len(pages.compress(shipped_page(page)[1]))
+            status("%s page, %d bytes gzipped, limit %d" % (page, size, pages.LIMITS[page]))
+            pages.check_size(page, size)
+    elif args.emit:
+        src, stripped = shipped_page(args.page)
+        with open(args.emit, "w", encoding="utf-8", newline="\n") as f:
+            f.write(stripped)
+        status("%s -> %s (%s page, %d -> %d bytes)"
+               % (SOURCE, args.emit, args.page, len(src), len(stripped)))
+    else:
+        generate(args.page)
+
+
+def main():
+    if not os.path.isfile(SOURCE):
+        status("ERROR: %s not found" % SOURCE)
+        sys.exit(2)
+    try:
+        if "env" in globals():
+            build()
+        else:
+            by_hand()
+    except ValueError as e:
+        status("ERROR: %s" % e)
+        sys.exit(2)
 
 
 main()
