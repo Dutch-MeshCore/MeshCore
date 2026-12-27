@@ -19,6 +19,7 @@
 #include <helpers/MQTTNeighborsPolicy.h>
 #include <helpers/MQTTPresets.h>
 #include <helpers/WebConfigKeys.h>
+#include <helpers/WebConfigRequest.h>
 #include <helpers/WifiPowerSavePolicy.h>
 #include <helpers/bridges/MQTTBridge.h>
 
@@ -815,6 +816,29 @@ uint32_t WebConfigServer::handlerRefCount() const {
 void WebConfigServer::dispatchRequest(AsyncWebServerRequest* req, RequestHandler handler,
                                       bool locked) {
   wcLogReq(req);
+  // Ahead of the session: a refused request takes no lock and no reference, does
+  // not keep the hotspot open, and is answered while the server stops too.
+  switch (WebConfigRequest::check(req->getHeaders(), req->method() == HTTP_GET, req->url().c_str())) {
+    case WebConfigRequest::Outcome::Allow:
+      break;
+    case WebConfigRequest::Outcome::RedirectHome: {
+      // IPv4 only, on both cores: localIP() hands out IPv6 addresses on ESP-IDF 5.
+      IPAddress ip(req->client()->getLocalAddress());
+      if (ip == IPAddress()) ip = activeNetworkLink().localIP();  // IPv6 connection
+      if (!(ip == IPAddress())) {
+        req->redirect(String("http://") + ip.toString() + "/");
+        return;
+      }
+    }  // no address to send the browser to
+    // fall through
+    case WebConfigRequest::Outcome::WrongHost:
+      req->send(421, "application/json",
+                "{\"error\":\"unknown host name, open this page by the IP address of the node\"}");
+      return;
+    case WebConfigRequest::Outcome::WrongOrigin:
+      req->send(403, "application/json", "{\"error\":\"request from another site\"}");
+      return;
+  }
   WebConfigServer* target = NULL;
   portENTER_CRITICAL(&s_wc_route_mux);
   if (_active != NULL) {

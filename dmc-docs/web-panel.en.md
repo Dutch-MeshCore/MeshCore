@@ -22,6 +22,16 @@ external connection. Available only on ESP32 observer builds.
 2. Open the panel in a browser.
 3. Log in with the admin password.
 
+Open the panel by the IP address of the node or by a local name: a name without a dot, or a
+name that ends in `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`, `.localdomain` or
+`.fritz.box`. The node does not announce a name itself, so a name works only if your network
+knows it. If you use any other name, the node sends your browser to the IP address.
+
+A reverse proxy with a public name in front of the panel must send the IP address of the
+node as `Host` and remove the `Origin` header.
+
+The panel cannot be shown inside another website, for example in a frame on a dashboard.
+
 ## What it edits
 
 Device name, WiFi, MQTT identity and brokers, and other observer settings that the CLI

@@ -23,6 +23,17 @@ configureren en controleren. Alleen beschikbaar op ESP32-observer-builds.
 2. Open het paneel in de browser.
 3. Log in met het admin-wachtwoord.
 
+Open het paneel op het IP-adres van de node of op een lokale naam: een naam zonder punt, of
+een naam die eindigt op `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`, `.localdomain`
+of `.fritz.box`. De node maakt zelf geen naam bekend; een naam werkt alleen als je netwerk
+die kent. Gebruik je een andere naam, dan stuurt de node je browser door naar het IP-adres.
+
+Zit er een reverse proxy met een publieke naam voor, laat die dan het IP-adres van de node
+als `Host` meesturen en de `Origin`-header verwijderen.
+
+Het paneel kan niet binnen een andere website worden getoond, bijvoorbeeld in een frame op
+een dashboard.
+
 ## Wat het bewerkt
 
 Apparaatnaam, wifi, MQTT-identiteit en -brokers, en andere observer-instellingen die de
