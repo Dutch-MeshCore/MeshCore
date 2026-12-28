@@ -54,6 +54,8 @@ filter help limits|route|content
 filter on
 filter off
 filter reset
+filter dryrun
+filter dryrun on|off
 
 filter malformed
 filter malformed on|off
@@ -117,6 +119,18 @@ filter on
 `filter off` keeps every setting but filters nothing. `filter reset` restores the
 defaults (everything off, all lists empty). The counters stay, except those of the
 key rules and the always shown senders.
+
+## Dry-run: count, hide nothing
+
+```text
+filter dryrun on
+> Filter: dry-run on
+```
+
+Every rule counts what it would hide, and everything is still shown. Try a new rule
+this way for a day, look at its counter, then switch it off with `filter dryrun off`.
+While it is on, the reply to `filter` ends in `(dry-run)`. It is saved, so it is still
+on after a restart. `filter help` does not name it, because that reply does not change.
 
 ---
 
@@ -206,8 +220,9 @@ commands and replies.
 * A long list is read in pages: a reply that ends in `more: <n>` goes on with
   `filter forged list <n>`.
 
-These are real repeaters. Someone whose messages really start at three of them in a
-row is hidden too. If a real route near you starts with listed hashes, remove those.
+**These are real repeaters, so a real sender whose route starts with 3 of them is
+hidden too.** Try the list with `filter dryrun on` first, and look at the counter in
+`filter stats forged`. If a real route near you starts with listed hashes, remove those.
 Do not put this list in `filter path`: that drops everything that passes one of them.
 
 ---
@@ -359,7 +374,6 @@ These rules of the repeater are therefore not here:
 | `channel`, `whitelist`, `watch` | The app only shows the channels you added, and the companion can read all of those. |
 | `advert <hours>`, `advert time` | They need 4 and 2 KB of memory. Contacts already ignore an advert that is older than the last one; for one noisy node there is `filter key`. |
 | `multipart`, `flow sweep`, `flow dead` | About traffic that a repeater passes on for others. |
-| `dryrun` | It only counts, and a count does not tell which message would have gone. |
 
 ---
 
@@ -369,6 +383,7 @@ These rules of the repeater are therefore not here:
 | --- | --- |
 | `> Filter: command error` | unknown subcommand |
 | `> Filter: syntax error 'filter malformed <on \| off>'` | bad `malformed` argument |
+| `> Filter: syntax error 'filter dryrun <on \| off>'` | bad `dryrun` argument |
 | `> Filter: error <minutes> range is 1-10080, or off` | bad `age` argument |
 | `> Filter: error path prefix is 2-8 hex digits` | bad path prefix |
 | `> Filter: error <pattern> max N chars` | sender pattern over 15, text pattern over 23 characters |

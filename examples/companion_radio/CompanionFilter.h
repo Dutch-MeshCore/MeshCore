@@ -58,6 +58,7 @@ public:
   AllowRule allow_rules[FILTER_ALLOW_COUNT] = {};       // always `any`: for every channel
   KeyRule key_rules[CFILTER_KEY_COUNT] = {};
   ForgedPrefs forged;
+  bool dryrun = false;                                  // count what the rules match, hide nothing
 
   CompanionFilterPrefs() : _sender(sender_rules), _text(text_rules), _allow(allow_rules), _key(key_rules), _forged(forged) { }
   CompanionFilterPrefs(const CompanionFilterPrefs&) = delete;   // the list serializers point into this object
@@ -149,6 +150,7 @@ protected:
     if (!write || FilterRules::anyAllow(allow_rules, FILTER_ALLOW_COUNT)) def("allow", _allow);
     if (!write || anyKey()) def("key", _key);
     if (!write || FilterForged::count(forged) > 0 || forged.run != FILTER_FORGED_RUN_DEFAULT) def("forged", _forged);
+    if (!write || dryrun) def("dryrun", dryrun);
   }
 };
 
@@ -183,6 +185,9 @@ public:
   // and one in another node's name must not use that up.
   bool hidesAdvert(const mesh::Packet* packet, const uint8_t* pub_key, uint32_t now_ms);
   uint32_t keyDrops() const { return _keys.total(); }
+
+  // What to do with a verdict of the two checks: nothing during a dry run.
+  CFilterVerdict enforced(CFilterVerdict verdict) const { return _prefs.dryrun ? CFilterVerdict::PASS : verdict; }
 
   // `data` is a decrypted GRP_TXT plaintext (timestamp, flags, "Sender: text").
   // `roll` is a random 0..99 for the rules' probability.
