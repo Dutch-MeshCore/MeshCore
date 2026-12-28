@@ -23,6 +23,8 @@ assert.deepEqual(all.device.filter(([name]) => name !== "Device time"), [["Conta
 // Only the rules that hid something.
 assert.deepEqual(all.filter, [["Message Filter", "On"], ["Hidden as broken", 3], ["Hidden by sender", 41], ["Hidden by made-up hops", 17]]);
 
+assert.deepEqual(overviewRows({contacts:0, filter:{on:true, dry:true, counts:[]}}).filter, [["Message Filter", "Only counts"]]);
+
 // An older radio answers less. No battery is no row, not 0 V.
 const little = overviewRows({core:{mv:0, uptime:0, errors:0, queue:0}, battery:{mv:0}, contacts:0});
 assert.deepEqual(little.tiles, [["On for", "0 min"]]);

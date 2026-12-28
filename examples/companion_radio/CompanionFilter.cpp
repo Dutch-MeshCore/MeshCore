@@ -50,6 +50,7 @@ void CompanionFilterPrefs::reset() {
   memset(allow_rules, 0, sizeof(allow_rules));
   memset(key_rules, 0, sizeof(key_rules));
   FilterForged::reset(forged);
+  dryrun = false;
 }
 
 void CompanionFilterPrefs::sanitize() {
@@ -150,7 +151,7 @@ CFilterVerdict CompanionFilter::checkPath(const mesh::Packet* packet) {
 bool CompanionFilter::hidesAdvert(const mesh::Packet* packet, const uint8_t* pub_key, uint32_t now_ms) {
   if (!_prefs.enabled || packet == nullptr || !packet->isRouteFlood()) return false;
   int slot = FilterKeys::findMatch(_prefs.key_rules, CFILTER_KEY_COUNT, pub_key);
-  return slot >= 0 && !_keys.allow(_prefs.key_rules, slot, now_ms);
+  return slot >= 0 && !_keys.allow(_prefs.key_rules, slot, now_ms) && !_prefs.dryrun;
 }
 
 CFilterVerdict CompanionFilter::checkGroupText(const uint8_t* data, int len, uint32_t now_secs, uint32_t now_ms, uint8_t roll) {
@@ -231,12 +232,13 @@ bool CompanionFilter::isCommand(const char* command) {
   return command != nullptr && strncmp(command, "filter", 6) == 0 && (command[6] == '\0' || command[6] == ' ');
 }
 
-static void formatSummary(char* out, const Counters& c, bool enabled) {
+static void formatSummary(char* out, const Counters& c, bool enabled, bool dryrun) {
   FilterStat::Buf b(out, CFILTER_REPLY_SIZE);
   b.add("> Filter %s: Hidden [ Malformed: %lu | Age: %lu | Path: %lu | Sender: %lu | Text: %lu ]",
         enabled ? "on" : "off",
         (unsigned long)c.malformed, (unsigned long)c.age, (unsigned long)c.path,
         (unsigned long)c.sender, (unsigned long)c.text);
+  if (dryrun) b.add(" (dry-run)");   // after the bracket, as on the repeater
   b.markTruncated("..");
 }
 
@@ -352,7 +354,7 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
   bool changed = false;
 
   if (n <= 1) {
-    formatSummary(reply, _cnt, _prefs.enabled);
+    formatSummary(reply, _cnt, _prefs.enabled, _prefs.dryrun);
     return false;
   }
 
@@ -374,6 +376,8 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
       changed = true;
     } else if (strcmp(sub, "stats") == 0) {
       strcpy(reply, CFILTER_STATS_HELP);
+    } else if (strcmp(sub, "dryrun") == 0) {
+      strcpy(reply, _prefs.dryrun ? "> Filter: dry-run on" : "> Filter: dry-run off");
     } else if (strcmp(sub, "malformed") == 0) {
       sprintf(reply, "> Filter: malformed text scan %s", _prefs.malformed ? "on" : "off");
     } else if (strcmp(sub, "age") == 0) {
@@ -437,6 +441,15 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
     changed = FilterKeys::command(_prefs.key_rules, CFILTER_KEY_COUNT, _keys, parts, n, reply, CFILTER_REPLY_SIZE);
   } else if (strcmp(sub, "allow") == 0) {
     changed = allowCommand(_prefs.allow_rules, _cnt, parts, n, reply);
+
+  } else if (strcmp(sub, "dryrun") == 0) {
+    if (strcmp(arg, "on") == 0 || strcmp(arg, "off") == 0) {
+      _prefs.dryrun = strcmp(arg, "on") == 0;
+      strcpy(reply, _prefs.dryrun ? "> Filter: dry-run on" : "> Filter: dry-run off");
+      changed = true;
+    } else {
+      strcpy(reply, "> Filter: syntax error 'filter dryrun <on | off>'");
+    }
 
   } else if (strcmp(sub, "malformed") == 0) {
     if (strcmp(arg, "on") == 0 || strcmp(arg, "off") == 0) {

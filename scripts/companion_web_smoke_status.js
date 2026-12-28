@@ -97,6 +97,11 @@ const cases = {
     // Rules of the user stay as they were.
     assert.deepEqual(await page.locator("#senderRules code").allTextContents(), ["Mine", "Bot*", "Loud Node"]);
 
+    // Only counting stays as the user had it, and the page says so.
+    await ask(page, [cli("filter dryrun on")]);
+    await page.click("#templateApply");
+    await said(page, "Template set. The filter only counts and hides nothing.");
+
     await page.selectOption("#templateList", {label:"Other"});
     await page.check("#templateErase");
     await page.click("#templateApply");

@@ -31,7 +31,7 @@ function overviewRows({core, radio, packets, battery, clock, contacts, maxContac
       [T`Storage`, battery?.total ? T`${battery.used} of ${battery.total} KB` : undefined],
       [T`Free memory`, free && Math.round(free[1] / 1024) + " KB"], [T`Device time`, clock && new Date(clock.time * 1000).toLocaleString(T.locale)],
       [T`Error flags`, core?.errors ? "0x" + core.errors.toString(16) : undefined]]),
-    filter:!filter ? [] : known([[T`Message Filter`, filter.on ? T`On` : T`Off`],
+    filter:!filter ? [] : known([[T`Message Filter`, !filter.on ? T`Off` : filter.dry ? T`Only counts` : T`On`],
       ...counts.filter(([, count]) => count).map(([name, count]) => [labels[name] || name, count])])
   };
 }

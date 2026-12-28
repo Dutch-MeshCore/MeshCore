@@ -174,7 +174,8 @@ function setupTemplates({bind, $, element, readings, confirmAction, isCurrent, c
       // Also when the radio refuses one: the panel shows what it has.
       if (isCurrent()) await reload();
     }
-    return $("filterOn").checked ? T`Template set. The filter is on.` : T`Template set. The filter itself is off.`;
+    if (!$("filterOn").checked) return T`Template set. The filter itself is off.`;
+    return $("filterDry").checked ? T`Template set. The filter only counts and hides nothing.` : T`Template set. The filter is on.`;
   });
 }
 

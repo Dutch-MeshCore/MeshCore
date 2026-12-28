@@ -76,6 +76,7 @@ bool MyMesh::dmcFilterFlood(mesh::Packet* packet) {
     }
   }
 
+  verdict = _cfilter.enforced(verdict);
   if (verdict == CFilterVerdict::PASS) return false;
 
   if (verdict == CFilterVerdict::HIDE && _prefs.isRepeatEn()) {
