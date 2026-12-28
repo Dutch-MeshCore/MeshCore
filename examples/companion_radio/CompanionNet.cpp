@@ -19,6 +19,7 @@ void CompanionNetPrefs::reset() {
   snmp_on = false;
   strcpy(snmp_community, "public");
   ota_channel = OTA_CHANNEL_NATIVE;
+  had_wifi = false;
 }
 
 void CompanionNetPrefs::sanitize() {

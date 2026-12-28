@@ -44,11 +44,16 @@ void importMeshcomodSettings(NodePrefs& prefs, DataStore& store) {
     changed = true;
   }
 
+  if (changed) store.savePrefs(prefs);
+}
+
+bool importMeshcomodWifi(NodePrefs& prefs, DataStore& store, bool& had_wifi) {
 #if defined(ESP32) && defined(ENABLE_WIFI_INTERFACE)
+  const bool before = had_wifi;
   // meshcomod's runtime Wi-Fi credentials (WifiRuntimeStore: NVS "meshcomod").
   // NVS survives an app-only flash; read-only, so meshcomod's copy stays intact.
   nvs_handle_t nvs;
-  if (nvs_open("meshcomod", NVS_READONLY, &nvs) == ESP_OK) {
+  if (!had_wifi && prefs.wifi_ssid[0] == 0 && nvs_open("meshcomod", NVS_READONLY, &nvs) == ESP_OK) {
     char ssid[sizeof(prefs.wifi_ssid)] = { 0 };
     char pwd[sizeof(prefs.wifi_pwd)] = { 0 };
     size_t n = sizeof(ssid);
@@ -56,13 +61,15 @@ void importMeshcomodSettings(NodePrefs& prefs, DataStore& store) {
     n = sizeof(pwd);
     if (nvs_get_str(nvs, "wifi_pwd", pwd, &n) != ESP_OK) pwd[0] = 0;
     nvs_close(nvs);
-    if (MeshcomodPrefs::shouldImportWifi(prefs.wifi_ssid, ssid)) {
+    if (MeshcomodPrefs::shouldImportWifi(prefs.wifi_ssid, ssid, had_wifi)) {
       memcpy(prefs.wifi_ssid, ssid, sizeof(prefs.wifi_ssid));
       memcpy(prefs.wifi_pwd, pwd, sizeof(prefs.wifi_pwd));
-      changed = true;
+      store.savePrefs(prefs);
     }
   }
+  had_wifi = MeshcomodPrefs::hadWifi(prefs.wifi_ssid, had_wifi);
+  return had_wifi != before;
+#else
+  return false;
 #endif
-
-  if (changed) store.savePrefs(prefs);
 }
