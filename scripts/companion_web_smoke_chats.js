@@ -320,7 +320,7 @@ const cases = {
     assert.equal(await heading("silent").getAttribute("aria-expanded"), "true");
     assert.deepEqual(await names(page), ["Camp", "River", "Summit", "Unknown eeeeeeeeeeee", "Weather Station"]);
     await page.fill("#filter", "nobody");
-    await page.locator("#threads").getByText("No matching chats. Try a shorter name.", {exact:true}).waitFor();
+    await page.locator("#threads").getByText("Nothing found. Try a shorter text.", {exact:true}).waitFor();
   },
 
   async "a favorite channel"(page) {
@@ -427,6 +427,49 @@ const cases = {
     // Known chats do not have it.
     await chat(page, "River");
     assert.equal(await page.locator("#removeChat").count(), 0);
+  },
+
+  async "search in the messages of all chats"(page) {
+    await enter(page);
+    await radio({messages:[...Array.from({length:30}, (_, i) => ({from:2, text:"River: line " + i, time:time()})),
+      {from:0, text:"River: the summit is clear today", time:time()}]});
+    await until(async () => /30|31/.test(await page.locator("#threads button").filter({hasText:"#ridge"}).locator(".count").textContent()), "all messages");
+    const hits = page.locator("#threads .hit");
+    await page.fill("#filter", "l");
+    assert.equal(await hits.count(), 0);
+    await page.fill("#filter", "SUMMIT is");
+    assert.equal(await hits.count(), 1);
+    assert.equal(await hits.locator("b").textContent(), "Public");
+    assert.equal(await hits.locator("mark").textContent(), "summit is");
+    // A result opens the chat at the message, with it in view.
+    await page.fill("#filter", "line 3");
+    await hits.first().click();
+    assert.equal(await page.textContent("#title"), "#ridge");
+    const found = page.locator("#log .message.found");
+    assert.match(await found.textContent(), /line 3/);
+    const inView = () => found.evaluate(el => {
+      const box = el.getBoundingClientRect(), log = document.querySelector("#log").getBoundingClientRect();
+      return box.top >= log.top && box.bottom <= log.bottom;
+    });
+    assert(await inView());
+    await radio({messages:[{from:2, text:"River: one more", time:time()}]});
+    await bubble(page, "one more").waitFor();
+    assert(await inView(), "it stays in view when a message arrives");
+    assert.equal(await page.inputValue("#filter"), "line 3");
+    await page.fill("#filter", "");
+    await chat(page, "Public");
+    assert.equal(await found.count(), 0);
+
+    // Also in an archived thread.
+    await page.click("[data-view=channels]");
+    await page.locator("#groups .entry").filter({hasText:"#ridge"}).locator("button.link").click();
+    await page.click("#removeGroup");
+    await page.click("#removeChannel .danger");
+    await page.locator("#archived .entry").waitFor();
+    await page.click("[data-view=chats]");
+    await page.fill("#filter", "line 12");
+    await hits.click();
+    await page.locator("#channelInfo .transcript .found").getByText("River: line 12").waitFor();
   },
 
   async "a temporary radio, and back"(page) {

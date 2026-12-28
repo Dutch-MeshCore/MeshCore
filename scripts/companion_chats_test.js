@@ -5,6 +5,7 @@ globalThis.T = require("../webui/companion/text.js");
 globalThis.Companion = require("../webui/companion/protocol.js");
 const {tempState} = require("../webui/companion/tempradio.js");
 const {KnownRegions} = require("../webui/companion/regions.js");
+const {findMessages, excerpt} = require("../webui/companion/search.js");
 const {ChatOptions} = require("../webui/companion/chatoptions.js");
 
 // What the browser keeps, per chat.
@@ -78,5 +79,17 @@ for (const [end, sent] of [[0, 1], [0xffff, 0xfffe]]) {
 assert.equal(regions.name(Companion.cmd.sessionScope(Companion.regionKey("nl-ut"))), "nl-ut");
 assert.equal(regions.name(Companion.cmd.sessionScope(null)), "no region");
 assert.equal(regions.name(Companion.cmd.sessionScope("ab".repeat(16))), "another region");
+
+// The search in messages: newest first, from two letters, not the hidden ones.
+const said = ["Good morning", "good evening", "Hello", "GOOD night"].map((body, seq) => ({seq, body}));
+assert.deepEqual(findMessages(said, " good ").found.map(m => m.seq), [3, 1, 0]);
+assert.deepEqual(findMessages(said, "good", m => m.seq === 1).found.map(m => m.seq), [3, 0]);
+assert.deepEqual(findMessages(said, "good", undefined, 2), {found:[said[3], said[1]], more:true});
+assert.deepEqual(findMessages(said, "good", undefined, 3).more, false);
+assert.deepEqual(findMessages(said, "g").found, []);
+assert.deepEqual(excerpt("Good morning", "MORN"), ["Good ", "morn", "ing"]);
+const long = excerpt("There are many words in this message before the one that counts is here", "counts");
+assert.deepEqual(long, ["…the one that ", "counts", " is here"]);
+assert.deepEqual(excerpt("x".repeat(60) + "yes", "yes"), ["…" + "x".repeat(12), "yes", ""]);
 
 console.log("Chat options passed.");

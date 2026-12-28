@@ -59,6 +59,7 @@ The connection is not encrypted. Use the page on a network that you trust.
 | --- | --- |
 | Sending again | A direct message without a confirmation goes out again by itself. With a known route: twice over that route, then twice as a flood. Without one: three times as a flood. |
 | Chat list | In sections: favorites, channels, direct messages, room servers, repeaters and sensors, unknown senders, and contacts without messages. Tap a heading to close or open one; the last one starts closed. Beside the search: only unread chats, and the order (newest, unread first or name). |
+| Search | The field above the list finds chats by name and, from two letters, messages of all chats and archived threads in this browser. A result opens the chat at that message. |
 | Favorite channels | The star above a channel. This browser keeps it, the radio only has favorite contacts. |
 | Remove chat | Above the chat of an unknown sender: deletes its messages from this browser. |
 | Chat settings | A region, a path hash size and mute for one chat, see below. |

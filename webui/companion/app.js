@@ -1115,9 +1115,43 @@
       nodes.push(heading,...shown.map(row => threadRow(row,today,muted(row.id))));
     }
     for (const id of threadRows.keys()) if (!entries.has(id)) threadRows.delete(id);
-    if (!nodes.length) nodes.push(element("p", search ? T`No matching chats. Try a shorter name.` : unreadOnly ? T`No unread messages.` :
+    if (!unreadOnly) nodes.push(...foundRows($("filter").value,today));
+    if (!nodes.length) nodes.push(element("p", search ? T`Nothing found. Try a shorter text.` : unreadOnly ? T`No unread messages.` :
       T`Add a channel or wait for a contact advert.`));
     fillChatList($("threads"),nodes);
+  }
+
+  // What the search finds in the messages of all chats, also in archived threads.
+  function foundRows(text, today) {
+    const {found, more} = findMessages(archive.order,text);
+    if (!found.length) return [];
+    const names = targets();
+    const heading = element("h3", ""), label = element("span", "", "fold");
+    heading.dataset.head = "messages";
+    label.append(icon("open"),element("span",T`Messages`),element("span",found.length + (more ? "+" : ""),"number"));
+    heading.append(label);
+    return [heading,...found.map(message => {
+      const thread = archive.chats.get(message.id), row = element("button", "", "hit");
+      row.chatId = "message-" + message.seq;
+      const top = element("span", "", "line"), words = element("small", "");
+      top.append(element("b", names.get(message.id) || thread.label || T`Unknown ${message.id}`),
+        element("time", day(message.time) === today ? timeOnly(message.time) : day(message.time)));
+      const [before, match, after] = excerpt(message.body,text);
+      words.append((message.mine ? T`You · ` : "") + before,element("mark",match),after);
+      row.append(container("grow",top,words));
+      row.onclick = () => openAt(message);
+      return row;
+    })];
+  }
+
+  function openAt({id, seq}) {
+    const archived = archive.chats.get(id)?.archived;
+    if (archived) viewRecord("channels",id);
+    else openChat(id);
+    foundAt = seq;
+    const row = $(archived ? "channelInfo" : "log").querySelector('[data-seq="' + seq + '"]');
+    row?.classList.add("found");
+    row?.scrollIntoView({block:"center"});
   }
 
   // The rows of the chat list. One that looks the same is used again, so that a long list stays quick.
@@ -1155,7 +1189,10 @@
     return item;
   }
 
+  // The message that the search opened, marked until another chat opens.
+  let foundAt;
   function openChat(id, origin, manage = false) {
+    foundAt = undefined;
     if (active !== id) firstNew = undefined;
     active = id;
     chatOrigin = origin;
@@ -1538,6 +1575,7 @@
         if (message.seq === firstNew) log.append(element("div", T`New`, "date new"));
         const row = element("div", "", message.mine ? "message mine" : "message");
         row.dataset.seq = message.seq;
+        if (message.seq === foundAt) row.classList.add("found");
         const split = senderEnd(message);
         const sender = split > 0 ? message.body.slice(0,split) : message.sender;
         if (sender) row.append(split > 0 && target ? mention(sender,"sender") : element("strong",sender));
@@ -2501,6 +2539,7 @@
     const entries = element("ol","","transcript");
     for (const m of thread.messages) {
       const item = element("li","");
+      item.dataset.seq = m.seq;
       const small = m.mine ? T`You · ${stamp(m.time)} · ${T(m.status)}` : stamp(m.time);
       item.append(element("small",small),element("p",m.body));
       entries.append(item);

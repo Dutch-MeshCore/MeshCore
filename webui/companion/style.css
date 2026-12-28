@@ -142,6 +142,11 @@ button.fold:hover { color:var(--ink); background:var(--hover) }
   scroll-margin-top:3rem; vertical-align:top;
 }
 #threads > button + button { border-top:1px solid var(--rule) }
+.hit b { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.hit small { display:block; font-weight:400 }
+mark { background:none; color:var(--blue); font-weight:650 }
+.message.found { border-color:var(--blue); box-shadow:0 0 0 1px var(--blue) }
+.transcript .found { box-shadow:inset 3px 0 var(--blue); padding-left:.75rem }
 #threads > button[aria-current] { background:var(--tint) }
 #threads > button[aria-current] strong { color:var(--blue) }
 .line strong { font-size:1rem }
