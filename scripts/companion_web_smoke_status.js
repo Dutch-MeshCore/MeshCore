@@ -98,7 +98,7 @@ const cases = {
     assert.deepEqual(await page.locator("#senderRules code").allTextContents(), ["Mine", "Bot*", "Loud Node"]);
 
     // Only counting stays as the user had it, and the page says so.
-    await ask(page, [cli("filter dryrun on")]);
+    await ask(await page.context().newPage(), [cli("filter dryrun on")]);
     await page.click("#templateApply");
     await said(page, "Template set. The filter only counts and hides nothing.");
 
@@ -110,7 +110,7 @@ const cases = {
     assert.equal(await page.inputValue("#filterAge"), "60");
     assert.equal(await page.isChecked("#filterMalformed"), false);
     assert.equal(await page.locator("#senderRules code").count(), 0);
-    await page.locator("#forgedCount").getByText("No hashes.", {exact:true}).waitFor();
+    await page.locator("#forgedCount").getByText("No hashes. Hidden: 0", {exact:true}).waitFor();
     await freshRadio(page);
   },
 
