@@ -79,6 +79,8 @@ gps default on    src/helpers/CommonCLI.{cpp,h}, examples/companion_radio/{MyMes
                   variants/sensecap_solar/platformio.ini, docs/cli_commands.md
 mesh clock sync   src/helpers/CommonCLI.h (NodePrefs "clock"), examples/simple_repeater/MyMesh.{cpp,h},
                   docs/cli_commands.md
+boot logo         src/helpers/ui/{companion-new,companion-orig,companion-tiny,server}/UITask.cpp,
+                  variants/heltec_meshpocket_v2/ui-{companion,server}/UITask.cpp
 variant tweaks    variants/minewsemi_me25ls01/platformio.ini, variants/tenstar_c3/target.h
 ```
 
