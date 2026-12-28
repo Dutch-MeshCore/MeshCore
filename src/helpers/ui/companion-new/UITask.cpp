@@ -36,6 +36,7 @@
 #define CTL_TYPE_NODE_DISCOVER_RESP     0x90
 
 #include "icons.h"
+#include "../DmcBootLogo.h"
 
 class SplashScreen : public UIScreen {
   UITask* _task;
@@ -60,18 +61,7 @@ public:
   }
 
   int render(DisplayDriver& display) override {
-    // meshcore logo
-    display.setColor(UIColor::corp_blue);
-    int logoWidth = 128;
-    display.drawXbm((display.width() - logoWidth) / 2, 3, meshcore_logo, logoWidth, 13);
-
-    // meshcore website
-    const char* website = "https://meshcore.io";
-    display.setColor(UIColor::primary_txt);
-    display.setTextSize(1);
-    uint16_t websiteWidth = display.getTextWidth(website);
-    display.setCursor((display.width() - websiteWidth) / 2, 22);
-    display.print(website);
+    drawDmcBootLogo(display);
 
     // version info
     display.setColor(UIColor::primary_txt);
