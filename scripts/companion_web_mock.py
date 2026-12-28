@@ -188,7 +188,11 @@ class Radio:
         self.tuning = struct.pack("<II", 0, 1000)
         self.auto = bytes([4, 0])
         self.variables = {b"gps": b"1", b"gps_interval": b"60"}
-        self.scope = self.override = b""
+        self.scope = b""
+        # For the messages of one browser, gone with its connection: CMD 54 and CMD 61, 1.
+        self.overrides, self.path_sizes = {}, {}
+        self.sent = []  # what went out: text, key of the region ("" for none) and bytes per hop
+        self.temp = None  # frequency, bandwidth, SF and CR of tempradio, and when it ends
         self.restarting = False
         self.slots = [channel("Public", bytes.fromhex("8b3387e9c5cdea6ac9e5edbaa115cd72")),
                       bytes(48), channel("#ridge", hashlib.sha256(b"#ridge").digest()), bytes(48)]
@@ -250,7 +254,35 @@ class Radio:
         if client and len(arg) > arg[0]:
             self.clients[writer] = client[:31].decode(errors="replace")
 
-    def echoes(self, data, peer=None):
+    def region_of(self, writer):
+        """The region key of a flood from this browser, see MyMesh::sendFloodScoped."""
+        override = self.overrides.get(writer, b"\0")
+        return b"" if override == b"\1" else override[1:] or self.scope[31:]
+
+    def path_width(self, writer):
+        size = self.path_sizes.get(writer, 255)
+        return 1 + (self.path_mode if size == 255 else size)
+
+    def temp_radio(self, args):
+        """`tempradio`, as on a repeater, with `off` and `get tempradio`."""
+        if args == "off":
+            self.temp = None
+            return "OK"
+        try:
+            freq, bw, sf, cr, mins = args.split(",")
+            freq, bw, sf, cr, mins = float(freq), float(bw), int(sf), int(cr), int(mins)
+        except ValueError:
+            return "Error, invalid params"
+        if not (150 <= freq <= 2500 and 7 <= bw <= 500 and 5 <= sf <= 12 and 5 <= cr <= 8 and 1 <= mins <= 10080):
+            return "Error, invalid params"
+        self.temp = f"{freq:g},{bw:g},{sf},{cr}", time.monotonic() + mins * 60
+        return f"OK - temp params for {mins} mins"
+
+    def temp_state(self):
+        left = self.temp and math.ceil((self.temp[1] - time.monotonic()) / 60)
+        return f"> {self.temp[0]} {left}" if left and left > 0 else "> off"
+
+    def echoes(self, data, writer, peer=None):
         # Cycle through 1, 2, 3, 0 repeats so quiet sends are reproducible.
         self.echo_count = (self.echo_count + 1) % 4
         timestamp = data[3:7]
@@ -261,20 +293,28 @@ class Radio:
         else:
             secret = self.slots[data[2]][32:]
             payload = group_payload(secret, timestamp, self.name + b": " + data[7:])
+        flood = not peer or peer[34] == 255
+        region, width = self.region_of(writer), self.path_width(writer)
+        self.sent.append({"text": data[13 if peer else 7:].decode(errors="replace"), "flood": flood,
+                          "region": region.hex(), "bytes": width})
+        code = b""
+        if region:
+            # TransportKey::calcTransportCode, 0000 and FFFF are reserved.
+            code = hmac.digest(region, bytes([2 if peer else 5]) + payload, "sha256")[:2]
+            code = {b"\0\0": b"\1\0", b"\xff\xff": b"\xfe\xff"}.get(code, code) + bytes(2)
         for i in range(self.echo_count):
-            if peer and peer[34] != 255:
+            if not flood:
                 # Direct forwarding removes one address from the path at each hop.
                 count, width = peer[34] & 63, 1 + (peer[34] >> 6)
                 if i >= count:
                     break
                 path = bytes([peer[34]-i-1]) + peer[35+(i+1)*width:35+count*width]
-                header = 0x0a
+                header = bytes([0x0a])
             else:
                 hops = [bytes([2])*3, bytes.fromhex("a5719e"), bytes.fromhex("6ba141")]
-                path = bytes([(self.path_mode << 6) | (i+1)]) + b"".join(
-                    hop[:self.path_mode+1] for hop in hops[:i+1])
-                header = 0x09 if peer else 0x15
-            frame = struct.pack("<BbbB", 0x88, 15-i*13, -87-i*8, header) + path + payload
+                path = bytes([(width - 1 << 6) | (i+1)]) + b"".join(hop[:width] for hop in hops[:i+1])
+                header = bytes([(0x08 if peer else 0x14) + (not region)]) + code
+            frame = struct.pack("<Bbb", 0x88, 15-i*13, -87-i*8) + header + path + payload
             if len(frame) <= 176:
                 asyncio.get_running_loop().call_later(0.35 + i*0.55, self.broadcast, frame)
 
@@ -534,6 +574,10 @@ class Radio:
         web = self.web_command(line)
         if web:
             return web
+        if line.startswith("tempradio "):
+            return self.temp_radio(line[10:])
+        if line == "get tempradio":
+            return self.temp_state()
         if verb in ("get", "set") and key in UNSUPPORTED_KEYS:
             return "Error: unsupported"
         if line.split(" ")[0] == "filter":
@@ -547,6 +591,7 @@ class Radio:
             except ValueError:
                 return "Error, invalid radio params"
             self.params = struct.pack("<IIBB", round(freq * 1000), round(bw * 1000), sf, cr)
+            self.temp = None
             return "OK - reboot to apply"
         if line.startswith("set path.hash.mode "):
             if value not in ("0", "1", "2"):
@@ -686,12 +731,12 @@ class Radio:
                 return [struct.pack("<BBII", 6, 0, 0, 3000)]
             self.sequence += 1
             ack = self.sequence
-            self.echoes(data, self.people[key])
+            self.echoes(data, writer, self.people[key])
             if not self.confirms or self.confirms.pop(0):
                 asyncio.get_running_loop().call_later(0.6, send_frame, writer, struct.pack("<BII", 130, ack, 600))
             return [struct.pack("<BBII", 6, int(self.people[key][34] == 255), ack, self.estimate)]
         if code == 3 and len(data) >= 7 and data[2] < len(self.slots):
-            self.echoes(data)
+            self.echoes(data, writer)
             return [OK]
         if code == 5:
             return [struct.pack("<BI", 9, now() + self.clock_offset)]
@@ -773,12 +818,14 @@ class Radio:
             self.auto = arg if len(arg) == 2 else arg + self.auto[1:]
         elif code == 61 and len(arg) == 2 and not arg[0] and arg[1] < 3:
             self.path_mode = arg[1]
+        elif code == 61 and len(arg) == 2 and arg[0] == 1 and arg[1] in (0, 1, 2, 255):
+            self.path_sizes[writer] = arg[1]
         elif code == 63 and len(arg) in (0, 47):
             if arg and (not arg[0] or arg[30]):
                 return [INVALID]
             self.scope = arg
         elif code == 54 and (arg in (bytes([1]), bytes([0])) or len(arg) == 17 and not arg[0]):
-            self.override = arg
+            self.overrides[writer] = arg
         elif (code == 19 and arg == b"reboot") or (code == 51 and arg == b"reset"):
             if code == 51:
                 on_web, on_login, login = self.on_web, self.on_login, self.login
@@ -795,6 +842,7 @@ class Radio:
             if not (300000 <= freq <= 2500000 and 7000 <= bw <= 500000 and 5 <= sf <= 12 and 5 <= cr <= 8):
                 return [INVALID]
             self.params, self.repeat = arg[:10], arg[10]
+            self.temp = None
         elif code == 12 and len(arg) == 1:
             self.power = struct.unpack("b", arg)[0]
         elif code == 6 and len(arg) == 4:
@@ -929,7 +977,8 @@ class Mock:
 
     def leave(self, writer):
         self.owners.pop(writer, None)
-        self.radio.clients.pop(writer, None)
+        for kept in (self.radio.clients, self.radio.overrides, self.radio.path_sizes):
+            kept.pop(writer, None)
         if not self.owners and self.pushes:
             self.pushes.cancel()
             self.pushes = None
@@ -940,6 +989,7 @@ class Mock:
         silent: a browser only notices when it sends something, as after esp_restart().
         """
         self.radio.start = time.monotonic()
+        self.radio.temp = None
         self.radio.restarting = self.radio.updating = False
         self.sessions.clear()
         self.tickets.clear()
@@ -1021,6 +1071,8 @@ class Mock:
         if "confirms" in order:
             self.radio.confirms = order["confirms"]
             self.radio.estimate = order.get("estimate", 3000)
+        if "tempradio" in order:
+            self.radio.temp_radio(order["tempradio"])  # from another app
         if "air" in order:
             self.radio.air = order["air"]
         if "store" in order:
@@ -1054,7 +1106,7 @@ class Mock:
         if "close" in order:
             for writer in list(self.owners):
                 self.close(writer, order["close"])
-        return {"clients": sorted(self.radio.clients.values())}
+        return {"clients": sorted(self.radio.clients.values()), "sent": self.radio.sent}
 
     def expire(self):
         t = time.monotonic()
