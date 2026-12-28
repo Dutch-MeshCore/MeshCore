@@ -62,6 +62,7 @@ The connection is not encrypted. Use the page on a network that you trust.
 | New | A line above the first message that you have not read. |
 | Air | How busy the air was in the last five minutes, and how much of that was this radio. |
 | Listening & Sending | Listen before sending (CAD), wait for noise, boosted reception, the receive amplifier of the board, and the sending time by the rule for the frequency. |
+| Temporary Radio | Other radio settings for 1 minute up to 7 days, under Settings. The radio goes back by itself. A bar above every page shows the time left and has a button to go back now, also when another app started it. Until then you miss the messages on your normal settings. Only with firmware that has `tempradio`. |
 | Status | How this radio is doing, on one page: battery, how long it is on, how busy the air is, noise, last signal, sending time, packets, network, memory and what the filter hid. The numbers follow every 10 seconds while the page is open. |
 | Default Region | The region that your messages carry, such as `nl-nh`. The name is enough: the key follows from it, as on a repeater. Only a private region (`$...`) needs its key. |
 | Message Filter | The [receive filter](companion_filter_reference.md) as a form, with counters. |

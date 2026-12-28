@@ -201,6 +201,66 @@ const cases = {
     await row.getByText("Muted", {exact:true}).waitFor({state:"attached"});
     await chat(page, "Public");
     await page.locator("#log .new").waitFor();
+  },
+
+  async "a temporary radio, and back"(page) {
+    await enter(page);
+    assert(await page.isHidden("#tempNotice"));
+    await page.click("[data-view=device]");
+    assert.equal(await page.inputValue("#tempFreq"), "915.125");
+    assert(await page.isHidden("#tempStop"));
+    await page.selectOption("#tempPreset", "869.618");
+    await page.fill("#tempMinutes", "90");
+    await page.click("#tempRadio .primary");
+    await page.locator("#tempRadio output").getByText("Temporary radio started.", {exact:true}).waitFor();
+    assert((await localLines(page)).includes("tempradio 869.618,62.5,8,5,90"));
+    for (const view of ["contacts", "channels", "overview", "chats"]) {
+      await page.click("[data-view=" + view + "]");
+      assert.equal(await page.textContent("#tempNotice strong"), "Temporary radio · 1 h 30 min left");
+      assert.match(await page.textContent("#tempNotice"), /869\.618 MHz · 62\.5 kHz · SF8 · 4\/5\. Messages on the normal settings are missed\./);
+      assert(await page.isVisible("#tempNotice"));
+    }
+    // The settings that the radio keeps are the same.
+    await page.reload();
+    await connected(page);
+    await page.locator("#tempNotice").waitFor();
+    assert.equal(await page.inputValue("#freq"), "915.125");
+    await page.click("#tempBack");
+    await page.locator("#notice").getByText("Back on the normal settings.", {exact:true}).waitFor();
+    assert(await page.isHidden("#tempNotice"));
+    assert((await localLines(page)).includes("tempradio off"));
+
+    // Saving other settings ends it too.
+    await page.click("[data-view=device]");
+    await page.click("#tempRadio .primary");
+    await page.locator("#tempStop").waitFor();
+    await page.fill("#sf", "9");
+    await page.click("#radio .primary");
+    await page.locator("#radio output").getByText("Radio saved.", {exact:true}).waitFor();
+    assert(await page.isHidden("#tempNotice"));
+  },
+
+  async "a temporary radio from another app"(page) {
+    await freshRadio(page);
+    await shorten(page, 15000, 300);
+    await login(page);
+    await radio({tempradio:"868.1,125,7,5,42"});
+    await page.locator("#tempNotice").getByText("Temporary radio · 42 min left", {exact:true}).waitFor();
+    await radio({tempradio:"off"});
+    await page.locator("#tempNotice").waitFor({state:"hidden"});
+  },
+
+  async "firmware without a temporary radio"(page) {
+    await freshRadio(page);
+    await page.addInitScript(() => window.rewrite = data => {
+      const line = new TextDecoder().decode(Uint8Array.from(window.sent.at(-1).slice(1)));
+      if (data[0] === 29 && line === "get tempradio") return Uint8Array.of(29, ...new TextEncoder().encode("Unknown command"));
+    });
+    await login(page);
+    await page.click("[data-view=device]");
+    assert(await page.isHidden("#tempRadio"));
+    assert.doesNotMatch(await page.textContent("#sections"), /Temporary Radio/);
+    assert(await page.isHidden("#tempNotice"));
   }
 };
 

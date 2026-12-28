@@ -756,7 +756,7 @@
     $("localConsoleForm").replaceChildren();
     $("localConsoleForm").onsubmit = null;
     $("status").classList.remove("online");
-    $("voltage").hidden = $("air").hidden = true;
+    $("voltage").hidden = $("air").hidden = $("tempNotice").hidden = true;
     document.querySelector("nav").hidden = true;
     main.querySelectorAll("section").forEach(section => section.hidden = true);
     endScan();

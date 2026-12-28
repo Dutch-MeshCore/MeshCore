@@ -51,6 +51,7 @@ try {
   </header>
   <div id="notice" role="status"></div>
   <div id="update" hidden><strong role="status"></strong> <span></span> <button hidden>Reconnect</button></div>
+  <div id="tempNotice" role="status" hidden><strong></strong> <span></span> <button id="tempBack">Back to normal now</button></div>
   <small id="volatile" role="status" hidden>Browser storage unavailable. New messages only stay in this tab.</small>
   <section id="chats" hidden>
     <aside>
@@ -223,6 +224,21 @@ try {
           <small id="ranges"></small>
         </div>
         <button class="primary">Save radio</button>
+        <output></output>
+      </form>
+      <form class="panel" id="tempRadio" hidden>
+        <h3>Temporary Radio</h3>
+        <p>Other radio settings for a while. The radio goes back by itself when the time is over, and after a restart.</p>
+        <label>Radio preset<select id="tempPreset"></select></label>
+        <div class="pair">
+          <label>Frequency (MHz)<input id="tempFreq" required type="number" min="150" max="2500" step="0.001"></label>
+          <label>Bandwidth (kHz)<input id="tempBw" required type="number" min="7" max="500" step="0.001" list="bandwidths"></label>
+          <label>Spreading Factor<input id="tempSf" required type="number" min="5" max="12"></label>
+          <label>Coding Rate (4/x)<input id="tempCr" required type="number" min="5" max="8"></label>
+          <label>How long (minutes)<input id="tempMinutes" required type="number" min="1" max="10080"></label>
+        </div>
+        <small>Until then this radio misses all messages on its normal settings. Everybody you want to reach needs the same settings.</small>
+        <div class="actions"><button class="primary">Start</button><button id="tempStop" type="button" hidden>Back to normal now</button></div>
         <output></output>
       </form>
       <form class="panel" id="tuning">
@@ -648,6 +664,7 @@ try {
 <script src="dmc.js"></script>
 <script src="templates.js"></script>
 <script src="overview.js"></script>
+<script src="tempradio.js"></script>
 <script src="regions.js"></script>
 <script src="chatoptions.js"></script>
 <script src="history.js"></script>

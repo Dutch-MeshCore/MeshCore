@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 globalThis.T = require("../webui/companion/text.js");
 globalThis.Companion = require("../webui/companion/protocol.js");
+const {tempState} = require("../webui/companion/tempradio.js");
 const {ChatOptions} = require("../webui/companion/chatoptions.js");
 
 // What the browser keeps, per chat.
@@ -39,5 +40,10 @@ assert.equal(options.set("a", {muted:true}), false);
 assert.deepEqual(options.get("a"), {muted:true});
 options.unfinished = true;
 assert.equal(options.unfinished, true);
+
+// The answers of `get tempradio`.
+assert.equal(tempState("off"), null);
+assert.deepEqual(tempState("869.618,62.5,8,8 42"), {freq:869.618, bw:62.5, sf:8, cr:8, minutes:42});
+for (const text of [undefined, null, "", "Unknown command", "??: tempradio", "869.618,62.5,8,8"]) assert.equal(tempState(text), undefined);
 
 console.log("Chat options passed.");

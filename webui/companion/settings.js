@@ -30,6 +30,8 @@ function statusRows({remote, core = remote, radio = remote, packets = remote}) {
   return device.concat(traffic);
 }
 
+const radioPreset = freq => freq && {freq, bw:62.5, sf:freq === "910.525" ? 7 : 8, cr:5};
+
 async function setupSettings({link, device, self, firmware, $, element, readings, now, clearHistory, confirmAction, notice, isCurrent}) {
   const {cmd} = Companion;
   const request = link.request.bind(link);
@@ -37,7 +39,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   const check = id => $(id).checked;
   const panels = $("panels");
   for (const panel of panels.children) {
-    if (["localConsole","messageFilter","filterTemplates","wifi","firmwareUpdate","snmp"].includes(panel.id)) {
+    if (["localConsole","messageFilter","filterTemplates","wifi","firmwareUpdate","snmp","tempRadio"].includes(panel.id)) {
       panel.hidden = version < 14;
       continue;
     }
@@ -298,7 +300,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   $("preset").onchange = () => {
     const choice = $("preset").value;
     if (!choice) return;
-    const values = choice === "current" ? self : {freq:choice, bw:62.5, sf:choice === "910.525" ? 7 : 8, cr:5};
+    const values = choice === "current" ? self : radioPreset(choice);
     for (const key of ["freq","bw","sf","cr"]) $(key).value = values[key];
     $("preset").value = "";
   };
@@ -325,6 +327,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
       if (differs("power")) await request(cmd.power(next.power));
       if (differs("pathMode")) await request(cmd.pathMode(next.pathMode));
     });
+    await link.checkTempRadio?.();
     return T`Radio saved.`;
   });
   $("tuning").hidden = !tuning;
@@ -455,6 +458,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   });
 
   const loadDmc = version >= 14 ? await setupDmc({link, read, bind, $, element, readings, confirmAction, isCurrent, tuning}) : null;
+  if (version >= 14) await setupTempRadio({link, read, bind, $, self, notice, isCurrent});
   if (!isCurrent()) return;
 
   $("language").replaceChildren(...Object.entries(T.languages).map(([id, name]) => new Option(name, id, false, id === T.language)));

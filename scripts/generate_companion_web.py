@@ -33,6 +33,7 @@ ASSETS = {
     '<script src="dmc.js"></script>': ("dmc.js", "script"),
     '<script src="templates.js"></script>': ("templates.js", "script"),
     '<script src="overview.js"></script>': ("overview.js", "script"),
+    '<script src="tempradio.js"></script>': ("tempradio.js", "script"),
     '<script src="regions.js"></script>': ("regions.js", "script"),
     '<script src="chatoptions.js"></script>': ("chatoptions.js", "script"),
     '<script src="console.js"></script>': ("console.js", "script"),
