@@ -33,3 +33,17 @@ assert.deepEqual(fitting(repeaters, "6b"), []);
   answers.receive({tag:1});
   console.log("Paths passed.");
 })();
+
+// Mesh::onRecvPacket and MyMesh::onTraceRecv: 63 signals, and an answer of 176 bytes.
+const {traceRoute, traceLinks, mostTraced} = require("../webui/companion/trace.js");
+assert.deepEqual([1, 2].map(mostTraced), [63, 54]);
+assert.deepEqual(traceRoute(["a5", "02", "6b"], true), ["a5", "02", "6b", "02", "a5"]);
+assert.deepEqual(traceRoute(["a5"], true), ["a5"]);
+assert.deepEqual(traceRoute(["a5", "02"], false), ["a5", "02"]);
+// Each signal is of who hears it: hop 1 hears this radio, and at the end this radio hears the last hop.
+assert.deepEqual(traceLinks({hashes:["a5", "02", "a5"], snrs:[8, -2, 3], snr:5}),
+  [{to:"a5", there:8, back:5}, {from:"a5", to:"02", there:-2, back:3}]);
+assert.deepEqual(traceLinks({hashes:["a5"], snrs:[8], snr:5}), [{to:"a5", there:8, back:5}]);
+assert.deepEqual(traceLinks({hashes:["a5", "02"], snrs:[8, -2], snr:5}),
+  [{to:"a5", there:8}, {from:"a5", to:"02", there:-2}, {from:"02", there:5}]);
+assert.deepEqual(traceLinks({hashes:["a5", "02", "6b"], snrs:[8, -2, 1], snr:5}).length, 4);

@@ -250,8 +250,14 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 #ownerInfo { color:var(--ink); font-size:.875rem; padding-left:.75rem; border-left:3px solid var(--blue) }
 #contactForm .actions { margin-top:1rem }
 #contactForm .actions button { flex:1 }
-#pathEditor { width:min(94%,34rem) }
-#routeForm > * + *, #pathHops > div > * + * { margin-top:1rem }
+#pathEditor, #traceView { width:min(94%,34rem) }
+#routeForm > * + *, #traceForm > * + *, #traceRoute > * + *, .hops > * + * { margin-top:1rem }
+summary { min-height:44px; padding:.5rem 0; cursor:pointer; color:var(--blue); font-size:.875rem }
+table { width:100%; border-collapse:collapse; margin-bottom:.5rem }
+th, td { padding:.5rem 0; border-bottom:1px solid var(--rule); text-align:left; vertical-align:top }
+th { color:var(--muted); font-size:.875rem }
+td + td, th + th { padding-left:.75rem; text-align:right; white-space:nowrap }
+td code { color:var(--direct) }
 #routeForm > small { margin-top:.5rem }
 #pathFound { grid-template-columns:auto 1fr }
 #pathFound dt { padding-right:1rem }

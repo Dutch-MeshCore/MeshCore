@@ -43,6 +43,9 @@ const fits = async (page, dialog) => {
   }
 };
 
+const traceProblem = (page, text) => page.locator("#traceError").getByText(text, {exact:true}).waitFor();
+const links = page => page.locator("#traceRows tbody tr").evaluateAll(rows => rows.map(row => [...row.cells].map(cell => cell.textContent).join("|")));
+
 const cases = {
   async "a path by hand"(page) {
     await enter(page);
@@ -211,6 +214,135 @@ const cases = {
     await page.waitForTimeout(700);
     assert.deepEqual(await hops(page), ["12", "34"]);
     assert.equal(await page.textContent("#pathState"), "");
+  },
+
+  async "a trace to a repeater and back"(page) {
+    await enter(page);
+    await hearRidge(page);
+    await contact(page, "Summit");
+    assert(await page.isHidden("#pingContact"));
+    await page.click("#setPath");
+    await add(page, "a5");
+    await page.click("#pathEditor .primary");
+    await page.locator("#notice").getByText("Path saved for Summit.", {exact:true}).waitFor();
+    await page.click("#traceContact");
+    assert.equal(await page.textContent("#traceTitle"), "Trace to Summit");
+    assert.equal(await page.textContent("#traceRoute summary"), "Route: Ridge a5 → Summit 02");
+    // Somebody else's trace, which has another tag.
+    await page.click("#traceStart");
+    await page.locator("#traceState").getByText(/^Waiting for the answer, up to \d+ s\.$/).waitFor();
+    await radio({push:"89000100" + "01020304" + "00000000" + "a5" + "7070"});
+    await page.locator("#traceState").getByText(/^Answer after \d\.\d s\.$/).waitFor();
+    assert.deepEqual(await links(page), ["This radio → Ridge a5|4.5 dB|3 dB", "Ridge a5 → Summit 02|3.5 dB|5 dB"]);
+    const [[code, ...data]] = await frames(page, 36);
+    assert.equal(code, 36);
+    assert.equal(Buffer.from(data.slice(4)).toString("hex"), "00000000" + "00" + "a502a5");
+    await fits(page, "#traceView");
+
+    // One at a time, with a pause. The same dialog for another node waits too.
+    await page.click("#traceStart");
+    const from = Date.now();
+    await page.locator("#traceState").getByText("One moment. There is a pause between two traces.", {exact:true}).waitFor();
+    assert(await page.isDisabled("#traceStart"));
+    await page.click("#traceView .close");
+    await page.click("#traceContact");
+    await page.click("#traceStart");
+    assert.equal((await frames(page, 36)).length, 1);
+    await page.locator("#traceState").getByText(/^Answer after/).waitFor();
+    assert(Date.now() - from > 1500, "a pause");
+    // The one whose dialog was closed did not go out.
+    await page.waitForTimeout(2300);
+    assert.equal((await frames(page, 36)).length, 2);
+  },
+
+  async "a trace along a route of your own"(page) {
+    await enter(page);
+    await hearRidge(page);
+    await page.click("[data-view=overview]");
+    await page.click("#overviewTrace");
+    await page.click("#traceStart");
+    await traceProblem(page, "Add a repeater first.");
+    assert.deepEqual(await page.locator("#traceView .hops-size option:enabled").allTextContents(), ["1 byte", "2 bytes"]);
+    await page.selectOption("#traceView .hops-size", "2");
+    await add(page, "Summit");
+    await add(page, "a571");
+    await page.uncheck("#traceBack");
+    await page.click("#traceStart");
+    await page.locator("#traceState").getByText(/^Answer after/).waitFor();
+    assert.deepEqual(await links(page), ["This radio → Summit 0202|4.5 dB", "Summit 0202 → Ridge a571|3.5 dB", "Ridge a571 → This radio|3 dB"]);
+    // The size code of 2 bytes is 1.
+    assert.equal(Buffer.from((await frames(page, 36))[0].slice(5)).toString("hex"), "00000000" + "01" + "0202a571");
+    await fits(page, "#traceView");
+    // 28 hops there and 27 back is one too many for an answer.
+    await page.click("#traceRoute summary");
+    await page.check("#traceBack");
+    await add(page, Array(26).fill("0202").join());
+    await page.click("#traceStart");
+    await traceProblem(page, "Too long. With this size a trace has at most 54 hops, there and back together.");
+    await page.locator("#traceView .remove").first().click();
+    await page.click("#traceStart");
+    await page.locator("#traceState").getByText(/^Answer after/).waitFor();
+    assert.equal((await links(page)).length, 27);
+  },
+
+  async "a trace that nobody answers"(page) {
+    await enter(page);
+    await radio({traced:false, estimate:200});
+    await contact(page, "Summit");
+    await page.click("#traceContact");
+    await page.locator("#traceState").getByText("The path to this repeater is not known. Add the repeaters in between, or find its path first.", {exact:true}).waitFor();
+    await page.click("#traceStart");
+    await traceProblem(page, "No answer after 2 s. A repeater on the route did not hear it, or this radio does not hear the last one.");
+    assert(await page.isHidden("#traceResult"));
+    assert(await page.isEnabled("#traceStart"));
+    // The connection ends meanwhile.
+    await radio({traced:false, estimate:9000});
+    await page.click("#traceStart");
+    await page.locator("#traceState").getByText("Waiting for the answer, up to 10 s.", {exact:true}).waitFor();
+    await radio({close:1001});
+    await page.locator("#traceView").waitFor({state:"hidden"});
+    await page.getByText("Connected", {exact:true}).waitFor();
+    await radio({traced:true});
+    await contact(page, "Summit");
+    await page.click("#traceContact");
+    await page.click("#traceStart");
+    await page.locator("#traceState").getByText(/^Answer after/).waitFor();
+  },
+
+  async "hashes of 3 bytes in a trace"(page) {
+    await enter(page);
+    await hearRidge(page);
+    await contact(page, "Summit");
+    await page.click("#setPath");
+    await page.selectOption("#pathEditor .hops-size", "3");
+    await add(page, "Ridge");
+    await page.click("#pathEditor .primary");
+    await page.locator("#notice").getByText("Path saved for Summit.", {exact:true}).waitFor();
+    assert.equal(await saved(page, SUMMIT), "81a5719e");
+    await page.click("#traceContact");
+    await page.click("#traceRoute summary");
+    await page.locator("#traceCut").getByText("A trace has no hashes of 3 bytes, so it uses the first 2 of each.", {exact:true}).waitFor();
+    await page.click("#traceStart");
+    await page.locator("#traceState").getByText(/^Answer after/).waitFor();
+    assert.equal(Buffer.from((await frames(page, 36))[0].slice(9)).toString("hex"), "01" + "a5710202a571");
+  },
+
+  async "a ping"(page) {
+    await enter(page);
+    await page.click("[data-view=contacts]");
+    await page.click("#discover");
+    await page.click("#discoverTypes [data-mask='4']");
+    await page.locator("#found").getByText("Summit").waitFor();
+    await page.click("#closeNearby");
+    await contact(page, "Summit");
+    await page.click("#pingContact");
+    await page.locator("#traceState").getByText(/^Answer after/).waitFor();
+    assert(await page.isHidden("#traceRoute"));
+    assert.deepEqual(await links(page), ["This radio → Summit 0202|4.5 dB|3 dB"]);
+    assert.equal(Buffer.from((await frames(page, 36))[0].slice(9)).toString("hex"), "01" + "0202");
+    await radio({traced:false, estimate:200});
+    await page.getByRole("button", {name:"Ping again"}).click();
+    await traceProblem(page, "No answer after 2 s. Summit did not hear it, or its answer did not reach this radio. Repeaters older than version 1.11 only know 1 byte per hop.");
   }
 };
 

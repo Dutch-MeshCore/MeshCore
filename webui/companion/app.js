@@ -520,6 +520,8 @@
           archive.status(entry, "Confirmed");
           refreshDelivery(entry);
         }
+      } else if (frame.code === 0x89) {
+        tracer.receive(frame);
       } else if (frame.code === 0x8d) {
         pathEditor.receive(frame);
       } else if (frame.code === 0x8e) {
@@ -771,6 +773,7 @@
 
   function offline() {
     for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+    tracer.stop();
     link?.admin?.close();
     $("localConsoleForm").replaceChildren();
     $("localConsoleForm").onsubmit = null;
@@ -2026,6 +2029,11 @@
       1 + (path?.length ? contact.path >> 6 : device.pathMode || 0), search);
   }
 
+  const tracer = setupTrace(routeTools);
+  $("overviewTrace").onclick = () => tracer.open(undefined,undefined,1 + (device.pathMode || 0));
+  // Its path has no repeaters, or it answered the last scan.
+  const hearsUs = contact => storedPath(contact)?.length === 0 || lastScan?.results.has(contact.key);
+
   const contactEditor = $("contactEditor"), contactKey = $("contactKey"), contactName = $("contactName");
   const contactType = $("contactType"), fetchName = $("fetchName"), saveContact = $("saveContact");
   const ownerInfo = $("ownerInfo"), contactError = $("contactError");
@@ -2267,6 +2275,16 @@
       const button = control(id,label,name,() => editPath(contacts.get(key),search));
       button.setAttribute("aria-haspopup","dialog");
       routing.append(button);
+    }
+    if (contact.type === 2) {
+      const trace = control("traceContact",T`Trace`,name,() => {
+        const latest = contacts.get(key), path = storedPath(latest);
+        tracer.open({key,name},path,1 + (path?.length ? latest.path >> 6 : device.pathMode || 0));
+      });
+      const ping = control("pingContact",T`Ping`,name,() => tracer.ping({key,name}));
+      trace.setAttribute("aria-haspopup","dialog");
+      ping.setAttribute("aria-haspopup","dialog");
+      routing.append(trace,...(hearsUs(contact) ? [ping] : []));
     }
     routing.append(control("advertPath",T`Last advert path`,name,async () => {
       let text;

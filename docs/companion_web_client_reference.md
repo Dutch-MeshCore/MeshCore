@@ -97,6 +97,24 @@ one with the next message. "Copy path" and "Copy reverse" copy what you see in t
 A repeater or room server only answers "Find path" after you logged in to it, and a person only when they share their
 telemetry with you. The radio replaces a path that you made as soon as it learns another one.
 
+### Trace and ping
+
+A trace is a packet that goes past the repeaters of a route. Each one adds how well it heard the one before it (SNR).
+
+| Where | What it does |
+| --- | --- |
+| Contacts, a repeater, "Trace" | Over the path that the radio has for it, and back the same way. Open "Route" to change it. |
+| Status, "Trace" | Along a route that you make yourself. |
+| Contacts, a repeater, "Ping" | There and back over one hop. The button is there when the path to the repeater is direct, or when it answered the last "Discover nearby". |
+
+The result shows each part of the route with the signal there and back, and the time until the answer. The answer
+only arrives when your radio hears the last repeater of the route itself. The page says so when nothing came back
+within the time that the radio expects.
+
+One trace runs at a time, with a pause of two seconds after it, because each one takes airtime on the whole route.
+A trace has no hashes of 3 bytes: the page uses the first 2. It has at most 63 hops of 1 byte or 54 of 2 bytes,
+there and back together. Repeaters older than version 1.11 only know 1 byte per hop.
+
 ### Chat settings
 
 The gear above a chat opens its settings. The browser keeps them, per channel key or contact, and the
