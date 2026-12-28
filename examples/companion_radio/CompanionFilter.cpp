@@ -153,6 +153,25 @@ static void formatSummary(char* out, const Counters& c, bool enabled) {
   b.markTruncated("..");
 }
 
+// One rule per reply. The pattern comes last, so nothing that is in it can be read as something else.
+template <typename Rule>
+static void formatRule(char* out, const char* number, const Rule* rules, const uint32_t* drops, const uint32_t* passes) {
+  FilterStat::Buf b(out, CFILTER_REPLY_SIZE);
+  long n;
+  if (!FilterRules::parseUint(number, FILTER_RULE_COUNT, &n) || n == 0) {
+    b.add("> Filter: error <rule> range is 1-%d", FILTER_RULE_COUNT);
+    return;
+  }
+  const Rule& rule = rules[n - 1];
+  const char* pattern = FilterRules::patternOf(rule);
+  if (pattern[0] == '\0') {
+    b.add("> empty");
+  } else {
+    b.add("> %u %u %lu %lu %s", (unsigned)rule.secs, (unsigned)rule.prob,
+          (unsigned long)drops[n - 1], (unsigned long)passes[n - 1], pattern);
+  }
+}
+
 bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t now_secs) {
   char buf[CFILTER_REPLY_SIZE];
   strncpy(buf, command, sizeof(buf) - 1);
@@ -261,6 +280,12 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
         FilterStat::formatRuleList(reply, CFILTER_REPLY_SIZE, _prefs.sender_rules, FILTER_RULE_COUNT, nullptr, nullptr);
       } else {
         FilterStat::formatRuleList(reply, CFILTER_REPLY_SIZE, _prefs.text_rules, FILTER_RULE_COUNT, nullptr, nullptr);
+      }
+    } else if (n >= 4 && strcmp(arg, "get") == 0) {
+      if (is_sender) {
+        formatRule(reply, parts[3], _prefs.sender_rules, _cnt.sender_slot, _cnt.sender_pass);
+      } else {
+        formatRule(reply, parts[3], _prefs.text_rules, _cnt.text_slot, _cnt.text_pass);
       }
     } else if (n >= 4 && strcmp(arg, "add") == 0) {
       uint16_t secs;

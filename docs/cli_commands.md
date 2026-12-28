@@ -728,6 +728,7 @@ Find more information in [companion_filter_reference.md](companion_filter_refere
 - `filter path list|add|remove <hex>` — drop flood adverts and group traffic relayed by a repeater whose ID starts with the prefix (2–8 hex digits, up to 8)
 - `filter sender list|add <name> [secs] [prob]|remove <name>` — hide group text by sender (up to 8; `Bot*` = prefix)
 - `filter text list|add <pattern> [secs] [prob]|remove <pattern>` — hide group text by content (up to 8; `^` = start of message)
+- `filter sender get <1-8>` / `filter text get <1-8>` — one rule in full: `> <secs> <prob> <hidden> <let through> <pattern>`, or `> empty`
 - `filter stats malformed|age|path|sender|text` — what each setting filtered, in the same formats as the repeater filter
 
 **Note:** Malformed, age and path filtering *drop* a packet: with repeat enabled it is not repeated either. Sender and text rules only *hide* it: it is still repeated for others.

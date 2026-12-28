@@ -64,10 +64,12 @@ filter path remove <hex>
 filter sender list
 filter sender add <name> [secs] [prob]
 filter sender remove <name>
+filter sender get <1-8>
 
 filter text list
 filter text add <pattern> [secs] [prob]
 filter text remove <pattern>
+filter text get <1-8>
 
 filter stats
 filter stats malformed|age|path|sender|text
@@ -169,6 +171,16 @@ decides hides the message.
 ```text
 filter text list
 ^!ping throttle 300s
+```
+
+A list that does not fit in one reply ends in `..`. `filter sender get <1-8>` and
+`filter text get <1-8>` give one rule in full: its secs, its prob, how many
+messages it hid, how many it let through as a throttle, and the pattern. An
+unused place answers `> empty`.
+
+```text
+filter text get 1
+> 300 100 41 7 ^!ping
 ```
 
 ---
