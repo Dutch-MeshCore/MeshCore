@@ -76,7 +76,7 @@ const page = read("index.html").replace(/<!--[\s\S]*?-->|<(script|style)[\s\S]*?
 const plain = text => text.replace(/\s+/g, " ").replace(/&amp;/g, "&").trim();
 const inPage = new Set([...page.matchAll(/>([^<]+)</g), ...page.matchAll(/(?:placeholder|title|aria-label)="([^"]*)"/g)].map(m => plain(m[1])));
 // The same in each language, or an example of what to type.
-const same = /^$|^[^A-Za-z]*$|DutchMeshCore|MeshCore Companion|^dmc$|^\/ companion$|MHz ·|^get web\.password$|^(stable|dev|help|copy|clear|run|Bluetooth|SNMP|&gt;)$|^(Quick action|Console output|Command suggestions|Run command)$|^A1B2(C3D4)?$|^011E,|^Bot\*$|^\^!ping$|^#|OpenStreetMap contributors/;
+const same = /^$|^[^A-Za-z]*$|DutchMeshCore|MeshCore Companion|^dmc$|^\/ companion$|MHz ·|^get web\.password$|^(stable|dev|help|copy|clear|run|Bluetooth|SNMP|&gt;)$|^(Quick action|Console output|Command suggestions|Run command)$|^A1B2(C3D4)?$|^011E,|^Bot\*$|^\^!ping$|^#|OpenStreetMap contributors|^meshcore:\/\/$/;
 assert.deepEqual([...inPage].filter(text => !keys.has(text) && !same.test(text)), []);
 
 // Made of parts, so not found above: T("..."), T.count and the words that are kept with a message.

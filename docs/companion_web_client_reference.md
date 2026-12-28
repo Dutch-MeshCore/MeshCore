@@ -64,6 +64,7 @@ The connection is not encrypted. Use the page on a network that you trust.
 | Remove chat | Above the chat of an unknown sender: deletes its messages from this browser. |
 | Chat settings | A region, a path hash size and mute for one chat, see below. |
 | Region of a message | Under a message, when the page knows it: the region of the radio, those of your chats, and `nl` with the provinces. A message that came in while the page was closed does not show it. |
+| Share and add | A contact, a channel or this radio as a `meshcore://` link with a QR code, and "Paste a link" to add one. See below. |
 | Block a sender | "⋯" under a channel message, then "Block". Messages with that name are hidden in all channels and not counted, in this browser only. The line under the name of the channel shows how many, and opens the list to unblock. |
 | Quick messages | "+" beside the message field. Write your own short texts, one on each line. A tap puts one in your message; you send it yourself. This browser keeps them. |
 | Positions | `52.0908,5.1222` in a message, with three decimals or more, opens the map there. "Position of this radio" under "+" puts your own in the message. |
@@ -96,6 +97,17 @@ The page sets the region and size right before a message and puts them back righ
 of its own in between. The later tries of a direct message keep the region and size of the first one. When
 the radio does not confirm that they are back, the page makes a new connection, which starts with the
 region of the radio. The line under the name of the chat shows what differs from the radio.
+
+### Links and QR codes
+
+"Share link" at a contact or channel, and "Share this radio" above the contacts, show a link and its QR code in the
+[form that the MeshCore app reads](qr_codes.md). The page makes the code itself, without another server. Anyone with
+the link of a channel can read that channel. When the chat has a region of its own, the link has its name too.
+
+"Paste a link" is above the contacts and the channels. The page first shows what the link holds, and adds it after your
+"Add". The region in a link goes into the settings of that chat, in this browser. The older links with a whole advert in
+hex work too. A browser cannot use the camera on a page over HTTP: scan with the camera app of the phone and copy the
+link.
 
 ### Filter templates
 

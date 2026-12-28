@@ -137,6 +137,8 @@ try {
         <div class="actions">
           <button id="newContact" class="primary" data-icon="plus" aria-haspopup="dialog">Add by public key</button>
           <button id="discover" data-icon="tower" aria-haspopup="dialog" hidden>Discover nearby</button>
+          <button id="pasteContact" aria-haspopup="dialog">Paste a link</button>
+          <button id="shareSelf" data-icon="qr" aria-haspopup="dialog">Share this radio</button>
         </div>
       </div>
       <div class="bar" id="sorting">
@@ -162,6 +164,7 @@ try {
           <h2 class="grow" data-icon="hash">Channels</h2>
           <button id="newChannel" class="primary" data-icon="plus" aria-haspopup="dialog">Join a channel</button>
         </div>
+        <div class="actions"><button id="pasteChannel" aria-haspopup="dialog">Paste a link</button></div>
         <small id="capacity" role="status"></small>
       </div>
       <ul id="groups" aria-label="Channels"></ul>
@@ -633,6 +636,25 @@ try {
   <input id="shareValue" class="mono" readonly hidden>
   <div class="actions"><button id="closeSharing" class="close" autofocus>Cancel</button><button id="copyValue" class="primary">Copy key</button></div>
 </dialog>
+<dialog id="shareView" aria-labelledby="shareTitle">
+  <div class="bar"><h2 id="shareTitle" class="grow"></h2><button class="close" autofocus>Close</button></div>
+  <div id="shareCode"></div>
+  <p id="shareNote"></p>
+  <label>Link<input id="shareLink" class="mono" readonly></label>
+  <div class="actions"><button id="copyLink" class="primary">Copy link</button></div>
+  <output id="shareCopied" role="status"></output>
+</dialog>
+<dialog id="linkAdd" aria-labelledby="linkTitle">
+  <form id="linkForm" autocomplete="off" novalidate>
+    <h2 id="linkTitle">Add from a link</h2>
+    <label>Link<textarea id="linkText" rows="3" class="mono" placeholder="meshcore://" autocapitalize="none" spellcheck="false"></textarea></label>
+    <small>A link to a contact or channel, from the MeshCore app or from a page like this one. Nothing changes until you add it.</small>
+    <dl id="linkRows"></dl>
+    <p id="linkNote" role="status"></p>
+    <output id="linkError" class="error" role="alert"></output>
+    <div class="actions"><button id="linkSave" class="primary"></button><button type="button" class="close">Cancel</button></div>
+  </form>
+</dialog>
 <dialog id="contactEditor" aria-labelledby="contactHeading">
   <form id="contactForm" autocomplete="off">
     <h2 id="contactHeading"></h2>
@@ -715,6 +737,8 @@ try {
 <script src="tempradio.js"></script>
 <script src="regions.js"></script>
 <script src="chatoptions.js"></script>
+<script src="qr.js"></script>
+<script src="share.js"></script>
 <script src="history.js"></script>
 <script src="session.js"></script>
 <script src="map.js"></script>

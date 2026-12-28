@@ -413,6 +413,10 @@ h1 svg, .recordHeader svg { width:1.65rem; height:1.65rem }
 .record code { display:block; user-select:all; margin:.25rem 0 }
 .record p, #channelEditor p, #sharing p, #removeChannel p { font-size:.9375rem; color:var(--muted); max-width:65ch }
 .record .warning, #channelEditor #collision, #channelEditor #identityChange { color:var(--orange); margin-top:.75rem }
+#shareView > * + *, #linkForm > * + * { margin-top:1rem }
+#shareNote, #linkNote { font-size:.9375rem; color:var(--muted) }
+#linkText { display:block; resize:vertical }
+.qr { display:block; width:min(100%,20rem); height:auto; margin:auto; stroke:none; border-radius:4px }
 .permissions .check { font-size:.9375rem; gap:.75rem }
 .permissions small { margin-left:auto; font-weight:400 }
 .permissions { margin-top:.5rem }

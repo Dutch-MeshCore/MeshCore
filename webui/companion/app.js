@@ -51,6 +51,7 @@
     search:"M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6",
     back:"M20 12H4l7-7m-7 7 7 7", send:"M3 3l18 9-18 9 3-9-3-9Zm3 9h15",
     pin:"M12 21q-7-7-7-12a7 7 0 0 1 14 0q0 5-7 12Zm2-12a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z",
+    qr:"M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zm4 4h2v2h-2zm0-4h2m-6 6h2",
     plus:"M4 12h16M12 4v16", minus:"M4 12h16", close:"M6 6l12 12M18 6 6 18", clock:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2",
     mute:"M9 5a6 5 0 0 1 9 4v5m0 4H4q2-2 2-5V9m4 12h4M3 3l18 18",
     open:"m9 5 7 7-7 7", down:"m5 9 7 7 7-7",
@@ -2226,6 +2227,8 @@
       edit.setAttribute("aria-haspopup","dialog");
       actions.append(edit);
     } else actions.append(control("addHeard",T`Add contact`,name,() => addHeard(contact),"primary"));
+    if (types[contact.type] && contact.type) actions.append(shareButton("shareContact",name,contactLink({...contact,name}),
+      T`Whoever opens this link or scans the code can add this contact.`));
     box.append(actions,element("h3",T`Identity`),element("small",T`Public key`),element("code",key));
     if (contact.lat || contact.lon) box.append(element("small", T`Position · ${contact.lat}, ${contact.lon}${fromHere(contact)}`));
     if (hasPosition(contact)) box.append(container("actions", control("showOnMap",T`Show on map`,name,() => openMap(key)), mapAnchor(contact)));
@@ -2664,14 +2667,76 @@
     box.append(element("p",description));
     const collision = sameName(slot.name,slot.index);
     if (collision) box.append(element("p",T`Also named ${slot.name} · ${slotLabel(collision)}. Check the slot before sending.`,"warning"));
-    const share = container("actions");
+    const share = container("actions"), {region} = options.get(slot.tag);
     if (access === "Hashtag") share.append(control("copyHashtag",T`Copy hashtag`,name,() => shareChannel(slot,true)));
+    share.append(shareButton("shareChannel",slotName(slot),channelLink({...slot,name:slotName(slot)},region),
+      T`Anyone with this link can read the channel.` + (region ? " " + T`It also holds the region of this chat: ${region}.` : "")));
     if (access !== "Public") share.append(control("shareKey",T`Share key`,name,() => shareChannel(slot,false)));
-    if (share.childElementCount) box.append(share);
+    box.append(share);
     box.append(container("actions maintenance",
       control("removeGroup",T`Remove channel`,name,() => removeChannel(slot),"link danger")));
     return box;
   }
+
+  // A link and its QR code.
+  function shareButton(id, name, link, note) {
+    const button = control(id,T`Share link`,name,() => links.share(name,link,note));
+    button.prepend(icon("qr"));
+    button.setAttribute("aria-haspopup","dialog");
+    return button;
+  }
+
+  // What a link would add to this radio, or what the radio has already.
+  function checkLink(link) {
+    const contact = contacts.get(link.key), {kind, name, secret, region} = link;
+    if (kind === "contact") {
+      const {key, type} = link;
+      const rows = [[types[type],name],[T`Public key`,key]];
+      if (key === self.key) throw Error(T`This link is to this radio itself.`);
+      if (contact) return {rows, note:T`You have this contact: ${contactNameOf(contact)}.`, label:T`View contact`,
+        go:() => () => viewRecord("contacts",key)};
+      if ([...contacts.values()].some(c => prefix(c) === key.slice(0,12))) {
+        throw Error(T`Another contact shares this key prefix. The radio can’t address them separately.`);
+      }
+      if (device.maxContacts && contacts.size >= device.maxContacts) throw Error(T`Contact storage full. Remove a contact to make space.`);
+      return {rows, label:T`Add contact`, async go() {
+        const saved = await changeContact(key,latest => latest ? null :
+          cmd.contact(discovered.get(key) || {key}, {name, type, favorite:false}));
+        return () => {
+          notice(T`${contactNameOf(saved)} added to contacts.`);
+          viewRecord("contacts",key);
+        };
+      }};
+    }
+    const rows = [[T`Channel`,name],[T`Channel key`,secret],...(region ? [[T`Region`,region]] : [])];
+    const known = slots.find(slot => channelUsed(slot) && slot.secret === secret);
+    if (known) return {rows, note:T`Already joined · ${slotIdentity(known)}.`, label:T`Open chat`,
+      go:() => () => openChat(known.index)};
+    if (!freeSlot()) throw Error(T`All slots are full. Remove a channel first.`);
+    const collision = sameName(name);
+    const notes = [region && T`The region goes into the settings of this chat, in this browser.`,
+      collision && T`Another channel has this name · ${slotLabel(collision)}. Use the slot to tell them apart.`];
+    return {rows, note:notes.filter(Boolean).join(" "), label:T`Add channel`, async go() {
+      const slot = await addChannel(name,secret), {tag} = slots[slot];
+      const kept = !region || options.set(tag,{...options.get(tag),region});
+      if (region) regions.add(region);
+      return () => {
+        renderLists();
+        viewRecord("channels",slot);
+        notice(T`${name}${T` joined`} in slot ${slot}.` + (kept ? "" : " " + T`Browser storage unavailable.`),!kept);
+      };
+    }};
+  }
+  // Resolves with the slot that it got.
+  async function addChannel(name, secret) {
+    const slot = freeSlot();
+    if (!slot) throw Error(T`All slots are full. Remove a channel first.`);
+    await changeChannel(slot,cmd.setChannel(slot.index,name,secret),true,secret);
+    return slot.index;
+  }
+  const links = setupShare({$, readings, check:checkLink});
+  $("pasteContact").onclick = $("pasteChannel").onclick = links.paste;
+  $("shareSelf").onclick = () => links.share(self.name,contactLink(self),T`Whoever opens this link or scans the code can add this radio as a contact.`);
 
   async function shareChannel(slot, hashtag) {
     const dialog = $("sharing"), field = $("shareValue"), copy = $("copyValue");
