@@ -2,7 +2,8 @@
 "use strict";
 
 // Shared by companion_web_smoke_dmc.js, companion_web_smoke_clients.js,
-// companion_web_smoke_updates.js, companion_web_smoke_additions.js and companion_web_smoke_languages.js.
+// companion_web_smoke_updates.js, companion_web_smoke_additions.js, companion_web_smoke_languages.js and
+// companion_web_smoke_chats.js.
 // Every case starts from a fresh page. BROWSER_CHANNEL works as in companion_web_smoke.js.
 // The first argument is the address of the mock. A second one runs only the cases with that
 // text in their name.

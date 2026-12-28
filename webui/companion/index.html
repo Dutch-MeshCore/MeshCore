@@ -543,6 +543,21 @@ try {
     </fieldset>
   </form>
 </dialog>
+<dialog id="chatSettings" aria-labelledby="chatSettingsTitle">
+  <form id="chatForm" autocomplete="off" novalidate>
+    <h2 id="chatSettingsTitle"></h2>
+    <div id="chatRouting">
+      <label>Region<select id="chatRegion"><option value="radio"></option><option value="custom">Use another region</option><option value="none">Send without a region</option></select></label>
+      <label hidden>Name of the region<input id="chatRegionName" maxlength="30" list="regions" autocapitalize="none" spellcheck="false"></label>
+      <label>Path hash size<select id="chatSize"><option value="radio"></option><option value="0">1 byte</option><option value="1">2 bytes</option><option value="2">3 bytes</option></select></label>
+      <small>For what you send in this chat. A message over a known route uses neither.</small>
+    </div>
+    <label class="check"><input id="chatMuted" type="checkbox">Mute: do not count new messages</label>
+    <small>This browser keeps these settings. The radio does not store them.</small>
+    <output id="chatError" class="error" role="alert"></output>
+    <div class="actions"><button class="primary">Save</button><button type="button" class="close">Cancel</button></div>
+  </form>
+</dialog>
 <dialog id="removeChannel" aria-labelledby="removeTitle">
   <h2 id="removeTitle"></h2>
   <p id="removeHint"></p>
@@ -633,6 +648,8 @@ try {
 <script src="dmc.js"></script>
 <script src="templates.js"></script>
 <script src="overview.js"></script>
+<script src="regions.js"></script>
+<script src="chatoptions.js"></script>
 <script src="history.js"></script>
 <script src="session.js"></script>
 <script src="map.js"></script>

@@ -58,6 +58,7 @@ The connection is not encrypted. Use the page on a network that you trust.
 | Part | What it does |
 | --- | --- |
 | Sending again | A direct message without a confirmation goes out again by itself. With a known route: twice over that route, then twice as a flood. Without one: three times as a flood. |
+| Chat settings | A region, a path hash size and mute for one chat, see below. |
 | New | A line above the first message that you have not read. |
 | Air | How busy the air was in the last five minutes, and how much of that was this radio. |
 | Listening & Sending | Listen before sending (CAD), wait for noise, boosted reception, the receive amplifier of the board, and the sending time by the rule for the frequency. |
@@ -67,6 +68,22 @@ The connection is not encrypted. Use the page on a network that you trust.
 | Filter Templates | Ready-made filter settings, see below. |
 | Firmware Update | The radio looks for a new version and installs it by itself. |
 | Language | English, Dutch or German. Starts with the language of the browser. |
+
+### Chat settings
+
+The gear above a chat opens its settings. The browser keeps them, per channel key or contact, and the
+radio stores nothing.
+
+| Setting | What it does |
+| --- | --- |
+| Region | As the radio, another region by its name, or without a region. |
+| Path hash size | As the radio, or 1, 2 or 3 bytes per hop. Only with firmware that has it per connection. |
+| Mute | New messages of this chat are not counted. |
+
+The page sets the region and size right before a message and puts them back right after it, with nothing
+of its own in between. The later tries of a direct message keep the region and size of the first one. When
+the radio does not confirm that they are back, the page makes a new connection, which starts with the
+region of the radio. The line under the name of the chat shows what differs from the radio.
 
 ### Filter templates
 
@@ -113,13 +130,17 @@ them there.
 
 # Build and test
 
-The page is in `webui/companion`; `scripts/generate_companion_web.py` packs it into the firmware.
+The page is in `webui/companion`; `scripts/generate_companion_web.py` packs it into the firmware. Packed it
+may take 144 KiB.
 `scripts/companion_web_mock.py` is a simulated radio to try the page without hardware.
 
 ```
 python scripts/companion_web_mock.py
 node scripts/companion_words_test.js
 ```
+
+`scripts/companion_web_smoke_*.js` are the browser tests, against that simulated radio. The first lines of each
+file say how to run it.
 
 A new text on the page goes in as ``T`...` `` and needs its Dutch and German in
 `webui/companion/words.js`. `companion_words_test.js` tells which ones are missing.

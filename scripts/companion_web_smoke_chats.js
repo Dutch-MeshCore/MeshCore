@@ -1,0 +1,207 @@
+"use strict";
+
+// What a chat can do: a region and path hash size of its own, muted chats, blocked senders, search, quick messages,
+// positions, and the temporary radio. Needs its own mock, so that it can run beside the other browser tests:
+//   python scripts/companion_web_mock.py --port 8088 --ws-port 8773 --interval 1000
+process.env.MOCK_URL ??= "http://127.0.0.1:8088";
+const {
+  assert, url, login, connected, localLines, radio, until, chat, bubble, shorten, freshRadio, runCases
+} = require("./companion_web_smoke_common.js");
+globalThis.T = require("../webui/companion/text.js");
+const {regionKey} = require("../webui/companion/protocol.js");
+
+const enter = async page => {
+  await freshRadio(page);
+  await login(page);
+};
+const time = () => Math.floor(Date.now() / 1000);
+const say = async (page, text) => {
+  await page.fill("#body", text);
+  await page.press("#body", "Enter");
+  await bubble(page, text).getByText(/Sent|Confirmed/).first().waitFor();
+};
+// What the radio sent: text, region key and bytes per hop.
+const onAir = async (...texts) => {
+  const response = await fetch(url + "/mock", {method:"POST", body:"{}"});
+  return (await response.json()).sent.filter(row => texts.includes(row.text)).map(({region, bytes}) => [region, bytes]);
+};
+const choose = async (page, {region, name, size, muted}) => {
+  await page.click("#chatOptions");
+  if (region) await page.selectOption("#chatRegion", region);
+  if (name !== undefined) await page.fill("#chatRegionName", name);
+  if (size) await page.selectOption("#chatSize", size);
+  if (muted !== undefined) await page.setChecked("#chatMuted", muted);
+  await page.click("#chatForm .primary");
+};
+const applyRegion = async (page, name) => {
+  await page.click("[data-view=device]");
+  await page.selectOption("#scopeMode", "custom");
+  await page.fill("#sessionRegion, #sessionKey", name);
+  await page.click("#override .primary");
+  await page.locator("#override output").getByText("Region applied until this connection ends.", {exact:true}).waitFor();
+  await page.click("[data-view=chats]");
+};
+// Follows the settings of the connection over all frames of the page. Every message must find those of its chat.
+const states = page => page.evaluate(() => {
+  let region = "", size = 255;
+  const rows = [];
+  for (const data of window.sent) {
+    const rest = data.slice(2);
+    if (data[0] === 54) region = data[1] ? "none" : rest.map(b => b.toString(16).padStart(2, "0")).join("");
+    if (data[0] === 61 && data[1] === 1) size = data[2];
+    if (data[0] === 2 || data[0] === 3) rows.push([new TextDecoder().decode(Uint8Array.from(data.slice(data[0] === 2 ? 13 : 7))), region, size]);
+  }
+  return {rows, region, size};
+});
+
+const cases = {
+  async "a chat with a region and path hash size of its own"(page) {
+    await enter(page);
+    await chat(page, "#ridge");
+    await choose(page, {region:"custom", name:"nl-ut", size:"1"});
+    await page.locator("#route").getByText(/ · nl-ut · 2 bytes$/).waitFor();
+    await say(page, "In Utrecht");
+    await chat(page, "Public");
+    assert.doesNotMatch(await page.textContent("#route"), /bytes/);
+    await say(page, "To everybody");
+    assert.deepEqual(await onAir("In Utrecht", "To everybody"), [[regionKey("nl-ut"), 2], ["", 1]]);
+
+    // The region that this page uses comes back after a message, not the one of the radio.
+    await applyRegion(page, "nl-nh");
+    await say(page, "In Holland");
+    await chat(page, "#ridge");
+    await say(page, "Utrecht again");
+    await page.click("#chatOptions");
+    assert.equal(await page.textContent("#chatRegion option"), "As the radio · nl-nh");
+    await page.click("#chatForm .close");
+    await choose(page, {region:"none", size:"radio"});
+    await page.locator("#route").getByText(/ · no region$/).waitFor();
+    await say(page, "Without");
+    await chat(page, "Public");
+    await say(page, "Holland again");
+    assert.deepEqual(await onAir("In Holland", "Utrecht again", "Without", "Holland again"),
+      [[regionKey("nl-nh"), 1], [regionKey("nl-ut"), 2], ["", 1], [regionKey("nl-nh"), 1]]);
+    const {region, size} = await states(page);
+    assert.deepEqual([region, size], [regionKey("nl-nh"), 255]);
+
+    await page.reload();
+    await connected(page);
+    await chat(page, "#ridge");
+    // This radio has no region either, so nothing differs now.
+    assert.doesNotMatch(await page.textContent("#route"), /region/);
+    await page.click("#chatOptions");
+    assert.equal(await page.inputValue("#chatRegion"), "none");
+    await page.click("#chatForm .close");
+    // Never the key of a channel.
+    const {createHash} = require("node:crypto");
+    const secret = createHash("sha256").update("#ridge").digest("hex").slice(0, 32);
+    assert(!(await page.evaluate(() => JSON.stringify(localStorage))).includes(secret));
+    await choose(page, {region:"radio"});
+    assert.equal(await page.evaluate(() => localStorage.getItem("chatSettings")), "{}");
+  },
+
+  async "what a chat can not have"(page) {
+    await enter(page);
+    await chat(page, "#ridge");
+    await choose(page, {region:"custom", name:"$club"});
+    await page.locator("#chatError").getByText(/^(A region that starts|Regions that start) with \$/).waitFor();
+    await page.fill("#chatRegionName", "");
+    await page.click("#chatForm .primary");
+    await page.locator("#chatError").getByText("Enter a region.", {exact:true}).waitFor();
+    await page.click("#chatForm .close");
+    assert(await page.isHidden("#chatSettings"));
+    await say(page, "Plain");
+    assert.deepEqual(await onAir("Plain"), [["", 1]]);
+  },
+
+  async "messages, retries and settings do not mix"(page) {
+    await enter(page);
+    await radio({confirms:[false, false, false, true], estimate:100});
+    await chat(page, "River");
+    await choose(page, {region:"custom", name:"nl-ge", size:"2"});
+    await chat(page, "#ridge");
+    await choose(page, {region:"none", size:"1"});
+    await chat(page, "River");
+    await page.fill("#body", "Try and try");
+    await page.press("#body", "Enter");
+    await chat(page, "#ridge");
+    for (let i = 0; i < 12; i++) {
+      await page.fill("#body", "Ridge " + i);
+      await page.press("#body", "Enter");
+      if (i === 5) await applyRegion(page, "nl-fr");
+      await page.waitForTimeout(150);
+    }
+    await chat(page, "River");
+    // Another choice counts for the next message, not for the tries of this one.
+    await choose(page, {region:"custom", name:"nl-ze"});
+    await bubble(page, "Try and try").getByText(/Confirmed · try 4/).waitFor();
+    const {rows, region, size} = await states(page);
+    assert.equal(rows.length, 16);
+    for (const row of rows) assert.deepEqual(row.slice(1), row[0].startsWith("Ridge") ? ["none", 1] : [regionKey("nl-ge"), 2], row[0]);
+    assert.deepEqual([region, size], [regionKey("nl-fr"), 255]);
+  },
+
+  async "a region that does not go back ends the connection"(page) {
+    await freshRadio(page);
+    await page.addInitScript(() => window.rewrite = data => {
+      const last = window.sent.at(-1);
+      if (window.refuse && last[0] === 54 && last.length === 2) return Uint8Array.of(1, 4);
+    });
+    await login(page);
+    await chat(page, "#ridge");
+    await choose(page, {region:"custom", name:"nl-ut"});
+    await page.evaluate(() => window.refuse = true);
+    await page.fill("#body", "Stuck");
+    await page.press("#body", "Enter");
+    await until(() => page.evaluate(() => window.sockets[0].readyState > 1), "the connection ends");
+    await page.evaluate(() => window.refuse = false);
+    await until(() => page.evaluate(() => window.sockets.length === 2), "a new connection");
+    await connected(page);
+    // The message went out, once.
+    await chat(page, "#ridge");
+    await bubble(page, "Stuck").getByText(/· Sent/).waitFor();
+    assert.equal((await onAir("Stuck")).length, 1);
+    await chat(page, "Public");
+    await say(page, "Free");
+    assert.deepEqual((await onAir("Free")), [["", 1]]);
+    // The new connection starts with the region of the radio.
+    const {rows} = await states(page);
+    assert.deepEqual(rows.at(-1), ["Free", "", 255]);
+    assert(await page.evaluate(() => {
+      const from = window.sent.map(data => data[0]).lastIndexOf(22);
+      return window.sent.slice(from).some(data => data.join() === "54,0");
+    }));
+  },
+
+  async "firmware without a path hash size per connection"(page) {
+    await freshRadio(page);
+    await page.addInitScript(() => window.rewrite = data => {
+      const last = window.sent.at(-1);
+      if (last[0] === 61 && last[1] === 1) return Uint8Array.of(1, 1);
+    });
+    await login(page);
+    await chat(page, "#ridge");
+    await page.click("#chatOptions");
+    assert(await page.isHidden("#chatSize"));
+    assert(await page.isVisible("#chatRegion"));
+  },
+
+  async "a muted chat does not count"(page) {
+    await enter(page);
+    await until(async () => await page.textContent("#unread") === "4", "the queued messages");
+    await chat(page, "Public");
+    await choose(page, {muted:true});
+    await chat(page, "River");
+    await until(async () => await page.textContent("#unread") === "2", "two chats were read");
+    await radio({messages:[{from:0, text:"River: psst", time:time()}]});
+    const row = page.locator("#threads button").filter({hasText:"psst"});
+    await row.waitFor();
+    assert.equal(await page.textContent("#unread"), "2");
+    assert.equal(await row.locator(".count").count(), 0);
+    await row.getByText("Muted", {exact:true}).waitFor({state:"attached"});
+    await chat(page, "Public");
+    await page.locator("#log .new").waitFor();
+  }
+};
+
+runCases(cases);

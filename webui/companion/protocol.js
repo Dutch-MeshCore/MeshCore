@@ -236,6 +236,8 @@ const Companion = (() => {
     setAutoAdd: (flags, limit) => bytes(58, flags, optionalByte(limit)),
     repeatRanges: () => bytes(60),
     pathMode: mode => bytes(61, 0, mode),
+    // Only for this connection, and not stored. 255 follows the radio again.
+    chatPathMode: (mode = 255) => bytes(61, 1, mode),
     clock: () => bytes(5),
     stats: type => bytes(56, type),
     telemetry: () => bytes(39, 0, 0, 0),

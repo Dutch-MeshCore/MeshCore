@@ -14,6 +14,7 @@
   // waiting: why the radio is away. "restart", or "update" for one that another client started.
   let worked = false, waiting = "", waitingSince, goodbye = "";
   const clientId = createClientId();
+  const options = new ChatOptions(), regions = new KnownRegions();
 
   function element(tag, text, style = "") {
     const el = document.createElement(tag);
@@ -51,6 +52,7 @@
     back:"M20 12H4l7-7m-7 7 7 7", send:"M3 3l18 9-18 9 3-9-3-9Zm3 9h15",
     pin:"M12 21q-7-7-7-12a7 7 0 0 1 14 0q0 5-7 12Zm2-12a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z",
     plus:"M4 12h16M12 4v16", minus:"M4 12h16", close:"M6 6l12 12M18 6 6 18", clock:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2",
+    mute:"M9 5a6 5 0 0 1 9 4v5m0 4H4q2-2 2-5V9m4 12h4M3 3l18 18",
     refresh:"M21 4v6h-6m6 0A9 9 0 1 0 20 16",
     star:"m12 2 3 6.5 7 1-5 5 1.2 7-6.2-3.4-6.2 3.4 1.2-7-5-5 7-1Z",
     person:"M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21a8 6 0 0 1 16 0Z",
@@ -212,6 +214,10 @@
       // What is left to try for a direct message that is not confirmed yet. Not stored: after a reconnect nothing is
       // sent again by itself.
       this.tries = new Map();
+      // The frame with the region of this page, see Temporary Region. At first that is the region of the radio.
+      this.scope = cmd.sessionScope("");
+      // The region and path hash size of each message, for its next tries. In memory: nothing is tried again after a reconnect.
+      this.routing = new WeakMap();
       socket.onmessage = event => {
         if (link !== this) return;
         // A push can hold what somebody sent over the mesh. One that makes no sense must not end the connection.
@@ -294,8 +300,27 @@
       this.drop();
     }
 
+    // One thing at a time. A task can hold several exchanges, with nothing of this page in between.
+    queue(task) {
+      const next = this.tail.then(task);
+      this.tail = next.catch(() => {});
+      return next;
+    }
+
     request(data, ...expected) {
-      const next = this.tail.then(() => new Promise((resolve, reject) => {
+      return this.queue(async () => {
+        const reply = await this.exchange(data,...expected);
+        // The region of the radio and the one of this page, as Settings reads and changes them.
+        if (reply?.code === 28) this.region = reply;
+        if (data[0] === 63) this.region = parse(Uint8Array.of(28,...data.subarray(1)).buffer);
+        if (data[0] === 54) this.scope = data;
+        if (this.region?.name) regions.add(this.region.name.replace(/^#/,""));
+        return reply;
+      });
+    }
+
+    exchange(data, ...expected) {
+      return new Promise((resolve, reject) => {
         if (link !== this || this.socket.readyState !== WebSocket.OPEN) {
           reject(Error(T`Radio disconnected.`));
           return;
@@ -335,9 +360,50 @@
           finish(null);
           return disconnect;
         };
-      }));
-      this.tail = next.catch(() => {});
-      return next;
+      });
+    }
+
+    // Sends a message with the region and path hash size of its chat. The radio has one of each for the whole
+    // connection, so they go right before the message and back right after it. wanted: false if the message is no
+    // longer to be sent when its turn comes. Then this resolves with nothing.
+    transmit(message, data, expected, wanted = () => true) {
+      return this.queue(async () => {
+        if (!wanted()) return;
+        const route = this.routing.get(message);
+        route.scope ??= this.scope;
+        const before = [], after = [];
+        if (String(route.scope) !== String(this.scope)) {
+          before.push(route.scope);
+          after.push(this.scope);
+        }
+        if (this.sizes && route.size !== undefined) {
+          before.push(cmd.chatPathMode(route.size));
+          after.push(cmd.chatPathMode());
+        }
+        if (before.length) options.unfinished = true;
+        try {
+          for (const frame of before) await this.exchange(frame).catch(error => {
+            if (error.radio !== undefined) error.message = T`The radio did not take the region or path hash size of this chat.`;
+            throw error;
+          });
+          return await this.exchange(data,expected);
+        } finally {
+          if (before.length) await this.restore(after);
+        }
+      });
+    }
+
+    // Never goes on in the region of one chat: without an OK from the radio, a new connection starts clean.
+    async restore(frames) {
+      try {
+        for (const frame of frames) await this.exchange(frame).catch(error => {
+          if (link !== this || error.radio === undefined) throw error;
+          return this.exchange(frame);
+        });
+        options.unfinished = false;
+      } catch (error) {
+        if (link === this) this.fail(error);
+      }
     }
 
     // Names this browser to the radio. The reply holds the current settings.
@@ -389,7 +455,7 @@
         if (message.status !== "Sent" || !archive.order.has(message)) return this.settle(message);
         if (!contact) throw Error(T`Contact no longer available.`);
         const path = storedPath(contact);
-        const response = await this.request(cmd.direct(message.id,message.time,message.body,attempt), 6);
+        const response = await this.transmit(message,cmd.direct(message.id,message.time,message.body,attempt),6);
         message.attempt = attempt;
         message.outPath = path;
         // Each try is a packet of its own.
@@ -577,6 +643,17 @@
     async initialize() {
       device = await this.request(cmd.query(), 13);
       self = await this.start();
+      // An earlier connection ended between a message and its region. The radio can still have that one.
+      if (options.unfinished && device.version >= 8) {
+        await this.request(cmd.sessionScope(""));
+        options.unfinished = false;
+      }
+      try {
+        if (device.pathMode !== undefined) this.sizes = await this.request(cmd.chatPathMode());
+      } catch (error) {
+        // This firmware has one path hash size for everybody.
+        if (error.radio === undefined) throw error;
+      }
       await this.syncClock();
       await this.restoreHistory(self.key);
       $("status").textContent = T`Loading contacts and channels…`;
@@ -947,13 +1024,34 @@
     return mark;
   }
 
+  // The settings of a chat are kept under its channel or contact, not under its place in the radio.
+  const optionsKey = id => typeof id === "number" ? slots[id]?.tag : [...contacts.values()].find(c => prefix(c) === id)?.key;
+  const chatOptions = id => options.get(optionsKey(id));
+  const scopeOf = region => region === undefined ? undefined : cmd.sessionScope(region ? Companion.regionKey(region) : null);
+  // The region of a message without one of its own: that of this page, or else the one of the radio.
+  const usualScope = () => link.scope.length > 2 || link.scope[1] ? link.scope : cmd.sessionScope(link.region?.key || null);
+  // What this chat has different from the radio.
+  function differences(id) {
+    const {region, size} = chatOptions(id), rows = [];
+    if (region !== undefined && String(scopeOf(region)) !== String(usualScope())) rows.push(region || T`no region`);
+    if (link.sizes && size !== undefined && size !== device.pathMode) rows.push($("chatSize").options[size + 1].textContent);
+    return rows;
+  }
+  for (const {value} of $("regions").options) regions.add(value);
+  for (const name of options.regions()) regions.add(name);
+  const openChatSettings = setupChatSettings({$, options, notice, saved() {
+    for (const name of options.regions()) regions.add(name);
+    renderChat(true);
+  }});
+
   function renderThreads() {
     const entries = targets();
     const byId = new Map([...contacts.values()].map(c => [prefix(c), c]));
+    const muted = id => options.get(typeof id === "number" ? slots[id]?.tag : byId.get(id)?.key).muted;
     let total = 0;
     for (const [id, thread] of archive.chats) {
       if (thread.archived) continue;
-      total += thread.unread;
+      if (!muted(id)) total += thread.unread;
       if (!entries.has(id) && thread.messages.length) entries.set(id, thread.label || T`Unknown ${id}`);
     }
     $("unread").textContent = total || "";
@@ -998,7 +1096,8 @@
           const stampText = day(last.time) === today ? timeOnly(last.time) : day(last.time);
           top.append(element("time", stampText));
         }
-        if (thread?.unread) bottom.append(element("span", thread.unread, "count"));
+        if (muted(id)) bottom.append(icon("mute"),element("span",T`Muted`,"sr"));
+        else if (thread?.unread) bottom.append(element("span", thread.unread, "count"));
         caption.append(top,bottom);
         item.append(duplicate ? channelBadge(slot) : badge(type),caption);
         if (duplicate) item.setAttribute("aria-label",slotIdentity(slot) + " · " + preview);
@@ -1297,6 +1396,8 @@
       }
       $("route").textContent = group ? (slots[active] ? slotLabel(slots[active]) : T`Channel · Slot ${active}`) :
         contact ? types[contact.type] + " · " + route(contact) : T`Contact unavailable`;
+      const different = target && !admin && link ? differences(active) : [];
+      if (different.length) $("route").append(" · ",element("b",different.join(" · ")));
       const actions = $("chatActions");
       const focus = [...actions.children].indexOf(document.activeElement);
       actions.replaceChildren();
@@ -1308,6 +1409,15 @@
       }));
       if (target) actions.append(control("chatInfo", group ? T`Channel info` : T`Contact info`, target,
         () => group ? viewRecord("channels",active) : viewRecord("contacts",contact.key)));
+      if (target && !admin) {
+        const settings = control("chatOptions","",target,() => openChatSettings({key:optionsKey(active),title:T`Chat settings · ${target}`},{
+          region:regions.name(usualScope()), size:device.pathMode,
+          scopes:device.version >= 8, unscoped:device.version >= 12, sizes:!!link.sizes}));
+        settings.append(icon("settings"));
+        settings.title = T`Chat settings`;
+        settings.setAttribute("aria-label",settings.title + " · " + target);
+        actions.append(settings);
+      }
       if (focus >= 0) actions.children[focus]?.focus({preventScroll:true});
       if (admin) return renderThreads();
       const thread = archive.chat(active);
@@ -1416,6 +1526,7 @@
   async function send(id, body, resend = false) {
     const group = typeof id === "number";
     const change = group && await checkSlot(id);
+    const current = link, {region, size} = chatOptions(id);
     if (change) {
       throw Error(T`${change.text} Nothing was sent.${change.renamed ? T` Check the name and send again.` : change.draft}`);
     }
@@ -1426,7 +1537,8 @@
       if (prior.mine && prior.body === body && prior.time >= time) time = prior.time + 1;
     }
     const data = group ? cmd.group(id,time,body,self.name) : cmd.direct(id,time,body);
-    const message = {id, time, body, mine:true, status:"Sending…"};
+    const message = {id, time, body, mine:true, status:"Sending…", ...(region !== undefined && {region})};
+    current?.routing.set(message,{scope:scopeOf(region),size});
     if (group) message.fromName = self.name;
     else {
       const contact = messageContact(message);
@@ -1439,17 +1551,18 @@
       $("log").focus({preventScroll:true});
     } else delete thread.sending;
     try {
-      const response = await request(data, group ? 0 : 6);
+      if (!current) throw Error(T`Wait for the radio to reconnect.`);
+      const response = await current.transmit(message,data,group ? 0 : 6);
       if (!archive.order.has(message)) return;
       // Over a known path: twice, then forget it and flood twice. Without one: three floods.
-      if (!group) link.tries.set(message,message.outPath && !response.flood ? ["same","reset","same"] : ["same","same"]);
+      if (!group) current.tries.set(message,message.outPath && !response.flood ? ["same","reset","same"] : ["same","same"]);
       if (response.flood) delete message.outPath;
       message.sentAt = Date.now();
       // logRxRaw caps the entire push at 176 bytes, including the header.
       if (message.outPath?.length !== 0 && Companion.cipherLength(message) <= 160) message.receptions = [];
       message.status = "Sent";
-      if (group) link.track(message);
-      else link.sent(message,response);
+      if (group) current.track(message);
+      else current.sent(message,response);
       archive.save(message);
     } catch (error) {
       archive.status(message,error.radio != null || error.disabled ? "Failed" : "Send uncertain");
