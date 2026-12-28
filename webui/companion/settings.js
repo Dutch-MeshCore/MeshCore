@@ -134,7 +134,10 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     const probe = await read(cmd.localCli("get radio.fem.rxgain"),29);
     if (!isCurrent()) return;
     const fem = /^> (on|off)$/.test(probe?.body);
-    setupLocalConsole({link, $, element, confirmAction, isCurrent, fem});
+    const buzzer = await read(cmd.localCli("get buzzer"),29), screen = await read(cmd.localCli("get ui.show_clock"),29);
+    if (!isCurrent()) return;
+    const has = {fem, buzzer:/^> (on|off)$/.test(buzzer?.body), screen:/^> \d/.test(screen?.body)};
+    setupLocalConsole({link, $, element, confirmAction, isCurrent, has});
   }
   $("key").value = self.key;
   $("key").onclick = () => $("key").select();
@@ -496,7 +499,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
 }
 
 // Only what MyMesh::handleCommand and the board answer. The USB rescue console has commands of its own.
-function localCommands(fem) {
+function localCommands({fem, buzzer, screen} = {}) {
   const table = [
     ["ver","Firmware version"], ["board","Board and hardware"], ["get freq","Frequency in MHz"],
     ["get mac","Wi-Fi and Bluetooth address"], ["get wifi.status","Wi-Fi connection"],
@@ -546,6 +549,13 @@ function localCommands(fem) {
     ["tz.offset","UTC offset in hours"], ["snmp","SNMP agent","on off"]
   ];
   if (fem) keys.push(["radio.fem.rxgain","Front-end RX gain","on off"]);
+  if (buzzer) keys.push(["buzzer","Buzzer","on off"]);
+  if (screen) {
+    keys.push(["ui.auto_off_delay","Seconds before the display turns off"], ["ui.auto_off_keep_msgs","Keep the display on for messages","0 1"],
+      ["ui.auto_off_blank","Blank page before the display turns off","0 1"], ["ui.show_clock","Clock on the display","0 1"],
+      ["ui.backlight_delay","Seconds before the backlight turns off"], ["ui.backlight_on_keys","Backlight on a key press","0 1"],
+      ["ui.backlight_on_msgs","Backlight on a message","0 1"], ["ui.gps_action","What the GPS button does","toggle once"]);
+  }
   return addSettings(table,keys);
 }
 
@@ -556,7 +566,7 @@ function localCommand(line) {
   return {command, disconnect, tag:line.slice(0,line.length - command.length)};
 }
 
-function setupLocalConsole({link, $, element, confirmAction, isCurrent, fem}) {
+function setupLocalConsole({link, $, element, confirmAction, isCurrent, has}) {
   const session = {lines:[], history:[]};
   const actions = [
     ["Read name","get name"], ["Read radio","get radio"],
@@ -615,7 +625,7 @@ function setupLocalConsole({link, $, element, confirmAction, isCurrent, fem}) {
     }
   });
   cli.select(session,{
-    title:() => "Local radio · " + $("node").textContent, table:localCommands(fem), firmware:"board and firmware",
+    title:() => "Local radio · " + $("node").textContent, table:localCommands(has), firmware:"board and firmware",
     about:"ver / board            Firmware and hardware",
     examples:["get radio              Radio settings",
       "get wifi.status        Wi-Fi connection",

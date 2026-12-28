@@ -30,7 +30,7 @@ function setupConsole({form, prefix = "", limit, element, confirmAction, actions
   command.setAttribute("aria-describedby",fields.commandHint.id);
   command.maxLength = limit;
   actions = [
-    ["Quick actions", "", "Command", "Tab to complete · ↑ ↓ for history · Esc to dismiss"],
+    ["Quick actions", "", "Command", "? for all commands · Tab to complete · ↑ ↓ for history · Esc to dismiss"],
     ["Change name", "set name ", "Node name", "Up to 31 UTF-8 bytes"],
     ["Change radio", "set radio ", "MHz, kHz, SF, CR", "For example, 915.125,62.5,8,5. Reboot to apply."],
     ...actions
@@ -46,7 +46,7 @@ function setupConsole({form, prefix = "", limit, element, confirmAction, actions
     fields.commandPrefix.textContent = start;
     command.disabled = !!pending || !label;
     command.setAttribute("aria-label",label || "Command");
-    command.placeholder = start ? label || "" : "type a command";
+    command.placeholder = start ? label || "" : "type a command, or ?";
     fields.commandHint.textContent = hint || "Press run to send this command.";
     command.value = draft = "";
     command.type = privateLine(start) ? "password" : "text";
@@ -167,10 +167,14 @@ function setupConsole({form, prefix = "", limit, element, confirmAction, actions
     hideSuggestions();
     position = -1;
     const query = command.value.trimStart().toLowerCase();
-    if (!query || quick.value !== "0") return;
-    matches = config.table.filter(([line]) => line.startsWith(query));
-    const count = matches.length ? query.length : 0;
-    if (!count && !/^set\s+\S+\s/.test(query)) {
+    if (quick.value !== "0") return;
+    // Behind a command that needs a value: what to fill in.
+    const [start,value] = config.table.find(([line]) => line.endsWith(" ") && query.startsWith(line)) || [];
+    fields.commandHint.textContent = start ? start + "… · " + value : actions[0][3];
+    if (!query) return;
+    matches = config.table.filter(([line]) => query === "?" || line.startsWith(query));
+    const count = matches.length && query !== "?" ? query.length : 0;
+    if (!matches.length && !/^set\s+\S+\s/.test(query)) {
       const parts = query.trim().split(/\s+/);
       matches = config.table.filter(([line]) => parts.every(part => line.includes(part)));
     }

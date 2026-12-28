@@ -162,7 +162,10 @@ class Radio:
         self.password = password
         # Writer of each connected browser to its client id.
         self.clients = {} if clients is None else clients
-        self.settings = {"af": "1", "dutycycle": "50.0% (manual)", "int.thresh": "0", "rxdelay": "0", "multi.acks": "0", "cad": "on",
+        self.settings = {"buzzer": "on", "ui.auto_off_delay": "15", "ui.auto_off_keep_msgs": "0",
+                         "ui.auto_off_blank": "0", "ui.show_clock": "0", "ui.backlight_delay": "15", "ui.backlight_on_keys": "0",
+                         "ui.backlight_on_msgs": "0", "ui.gps_action": "toggle",
+                         "af": "1", "dutycycle": "50.0% (manual)", "int.thresh": "0", "rxdelay": "0", "multi.acks": "0", "cad": "on",
                          "radio.rxgain": "on", "radio.fem.rxgain": "on", "wifi.ssid": "Trail Wi-Fi",
                          "wifi.enabled": "1", "tz.offset": "1.0", "snmp": "off"}
         self.web = True  # web.enabled, see Mock.set_web

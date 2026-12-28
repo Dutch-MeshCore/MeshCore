@@ -49,7 +49,7 @@ const http1 = (method, path, headers = {}, body = "") => new Promise((resolve, r
   request.end(body);
 });
 
-const table = page => page.evaluate(() => localCommands(window.fem).map(row => row[0]));
+const table = page => page.evaluate(() => localCommands({fem:window.fem}).map(row => row[0]));
 
 // The middle of a dot, in one step: the map draws its dots again at any moment.
 const dotAt = (page, style) => page.evaluate(style => {
@@ -77,8 +77,8 @@ const cases = {
     assert.deepEqual((await table(page)).sort(), [...suggested, ...frontEnd].sort());
     await page.fill("#localCommand", "get radio.fem");
     await page.locator("#localSuggestions").getByText("get radio.fem.rxgain", {exact:true}).waitFor();
-    for (const gone of ["memory", "gps", "fan", "stats-radio", "web.password", "set ui.", "set txd",
-        "wifi.apply", "ws.auth", "set buzzer", "set adc", "set ble.name", "set agc", "set direct"]) {
+    for (const gone of ["memory", "gps sync", "fan", "stats-radio", "web.password", "set txd",
+        "wifi.apply", "ws.auth", "set adc", "set ble.name", "set agc", "set direct"]) {
       await page.fill("#localCommand", gone);
       assert(await page.isHidden("#localSuggestions"), gone);
     }
@@ -340,9 +340,9 @@ const cases = {
 
   async "the mock answers every suggested command"(page) {
     await freshRadio(page);
-    const table = await page.evaluate(() => localCommands(true).map(row => row[0]));
+    const table = await page.evaluate(() => localCommands({fem:true, buzzer:true, screen:true}).map(row => row[0]));
     // A value for each suggestion that ends where one is typed. A new one without a value fails here.
-    const values = {"set name ":"Trail Radio", "set radio ":"915.125,62.5,8,5", "set tx ":"20", "set af ":"1",
+    const values = {"set name ":"Trail Radio", "set ui.auto_off_delay ":"30", "set ui.backlight_delay ":"30", "set radio ":"915.125,62.5,8,5", "set tx ":"20", "set af ":"1",
       "set dutycycle ":"50", "set rxdelay ":"0", "set int.thresh ":"0", "set multi.acks ":"1", "set wifi.ssid ":"Trail",
       "set wifi.pwd ":"secret-pass", "set pin ":"123456", "set tz.offset ":"1", "set snmp.community ":"public",
       "filter age ":"60", "filter path add ":"a1", "filter path remove ":"a1", "filter sender add ":"Bob",

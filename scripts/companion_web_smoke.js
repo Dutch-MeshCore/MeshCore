@@ -342,7 +342,17 @@ async function localConsole(page, shot, viewport) {
   const initial = await page.evaluate(() => window.localFrames);
   // The other panels read their own, see companion_web_smoke_additions.js and companion_web_smoke_radio.js.
   assert.deepEqual([...new Set(initial.filter(line => !/^(filter|ota branch$|get (wifi|snmp|mac|cad|web|dutycycle|int|radio.rxgain))/.test(line)))],
-    ["get radio.fem.rxgain"]);
+    ["get radio.fem.rxgain","get buzzer","get ui.show_clock"]);
+  // Every command, and what to fill in behind one that needs a value.
+  await input.fill("?");
+  assert((await suggestions.locator("[role=option]").count()) > 100);
+  await suggestions.getByText("set buzzer off",{exact:true}).waitFor();
+  await input.fill("set radio ");
+  assert.equal(await page.textContent("#localCommandHint"),"set radio … · MHz,kHz,SF,CR");
+  await input.fill("set radio 868");
+  assert.equal(await page.textContent("#localCommandHint"),"set radio … · MHz,kHz,SF,CR");
+  await input.fill("");
+  assert.match(await page.textContent("#localCommandHint"),/^\? for all commands/);
   await input.fill("get na");
   await input.press("Tab");
   assert.equal(await input.inputValue(),"get name");
