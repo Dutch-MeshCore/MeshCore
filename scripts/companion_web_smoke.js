@@ -1394,7 +1394,7 @@ async function test(browser) {
   await second.fill("#body","Any news?");
   await second.press("#body","Enter");
   const unconfirmed = second.locator("#log .mine");
-  await unconfirmed.getByText(/Sent · no confirmation · try 3 · heard \d+ repeats \(inferred\)/).waitFor({timeout:45000});
+  await unconfirmed.getByText(/Sent · no confirmation · try 3 · Coast · heard \d+ repeats \(inferred\)/).waitFor({timeout:45000});
   assert.equal(await unconfirmed.locator(".resend").count(),0);
   await second.click("#threads strong:text-is('Public')");
   await second.fill("#body","x".repeat(147));

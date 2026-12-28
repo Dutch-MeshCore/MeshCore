@@ -625,7 +625,7 @@ const cases = {
       el.closest(".message").getBoundingClientRect().top - document.querySelector("#log").getBoundingClientRect().top);
     const yesterday = marks.nth(labels.length - 2), fourth = labels.length - 5;
     await marks.nth(fourth).hover();
-    assert(await marks.nth(fourth).locator("span").isVisible());
+    await marks.nth(fourth).locator("span").waitFor();   // drawn again by a message, it is a frame later
     await marks.nth(fourth).click();
     assert.equal(await top(), labels[fourth]);
     assert.equal(await marks.nth(fourth).getAttribute("aria-current"), "true");
