@@ -314,7 +314,7 @@ const cases = {
     }
 
     const {hostname} = new URL(url);
-    assert.match(policy, new RegExp("; connect-src 'self' ws://" + hostname.replaceAll(".", "\\.") + ":\\d+$"));
+    assert.match(policy, new RegExp("; connect-src 'self' https://toolbox\\.dutchmeshcore\\.nl/filter-templates/ ws://" + hostname.replaceAll(".", "\\.") + ":\\d+$"));
     assert.doesNotMatch(policy, /unsafe|\*/);
     page.mayBreakPolicy = true;
     await login(page);

@@ -37,6 +37,7 @@ try {
       <button data-view="chats" data-icon="chats">Chats <span class="count" id="unread"></span></button>
       <button data-view="contacts" data-icon="people">Contacts</button>
       <button data-view="channels" data-icon="hash">Channels</button>
+      <button data-view="overview" data-icon="pulse">Status</button>
       <button data-view="device" data-icon="settings">Settings</button>
     </nav>
     <div id="connection">
@@ -153,6 +154,20 @@ try {
       <ul id="archived" aria-labelledby="archivedHeading"></ul>
     </div>
     <div class="record" id="channelInfo"></div>
+  </section>
+  <section id="overview" hidden>
+    <div class="bar">
+      <div class="grow"><h2 id="overviewName"></h2><small id="overviewModel"></small></div>
+      <button id="overviewRefresh" data-icon="refresh">Refresh</button>
+    </div>
+    <div id="tiles"></div>
+    <div id="groups">
+      <div class="panel"><h3>Signal</h3><small id="overviewRadio"></small><dl id="signalNow"></dl></div>
+      <div class="panel"><h3>Packets</h3><small>Since the radio started.</small><dl id="trafficNow"></dl></div>
+      <div class="panel"><h3>Network</h3><dl id="networkNow"></dl></div>
+      <div class="panel"><h3>Device</h3><dl id="deviceNow"></dl></div>
+      <div class="panel"><h3>Filter</h3><dl id="filterNow"></dl></div>
+    </div>
   </section>
   <section id="device" hidden>
     <div id="settingsIndex">
@@ -326,6 +341,24 @@ try {
           <button>Add node</button>
         </form>
         <div class="actions"><button id="filterRefresh" data-icon="refresh">Refresh</button><button id="filterReset" class="danger">Reset filter</button></div>
+        <output></output>
+      </div>
+      <div class="panel" id="filterTemplates" hidden>
+        <h3>Filter Templates</h3>
+        <p>Ready-made filter settings, from the DutchMeshCore Toolbox or from a file.</p>
+        <div class="actions"><button id="templateGet" type="button">Get templates</button><button id="templateOpen" type="button">Load from file</button></div>
+        <small>Get templates needs internet on this phone or computer, not on the radio.</small>
+        <input id="templateFile" type="file" accept=".json,application/json" hidden>
+        <div id="template" hidden>
+          <label>Template<select id="templateList"></select></label>
+          <p id="templateAbout"></p>
+          <small id="templateAuthor"></small>
+          <small id="templatePartly">This template is made for a repeater. Only the parts that a companion has are used.</small>
+          <dl id="templateRows"></dl>
+          <label class="check"><input id="templateErase" type="checkbox">Erase my own filter settings first</label>
+          <small>Without this, your own rules stay and the template is added to them.</small>
+          <button id="templateApply" class="primary" type="button">Apply template</button>
+        </div>
         <output></output>
       </div>
       <form class="panel" id="other">
@@ -592,6 +625,8 @@ try {
 <script src="admin.js"></script>
 <script src="settings.js"></script>
 <script src="dmc.js"></script>
+<script src="templates.js"></script>
+<script src="overview.js"></script>
 <script src="history.js"></script>
 <script src="session.js"></script>
 <script src="map.js"></script>

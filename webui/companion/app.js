@@ -34,6 +34,7 @@
   }
 
   const paths = {
+    pulse:"M2 12h5l3-8 4 16 3-8h5",
     dish:"M4 5a10 10 0 0 0 14 14L4 5Zm6 12-3 5h10M11 12l4-4m-1 0a1 1 0 1 1 2 0 1 1 0 1 1-2 0m1-5a5 5 0 0 1 5 5m-5-8a8 8 0 0 1 8 8",
     chats:"M4 4h13v11H9l-5 4V4Zm16 4h1v13l-5-3h-4",
     people:"M12 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM1 21v-1a7 6 0 0 1 14 0v1m1-17a4 4 0 0 1 0 8m2 3q5 1 5 6",
@@ -622,10 +623,11 @@
           this.rx.track(message,message.receptions[0].at);
         }
       }
-      const ui = {link:this, $, element, readings, now, confirmAction, notice};
-      this.admin = setupAdmin({...ui, contacts, resolveHash, stamp});
+      const ui = {link:this, $, element, readings, now, confirmAction, notice, contacts};
+      this.admin = setupAdmin({...ui, resolveHash, stamp});
       this.loadDmc = await setupSettings({...ui, device, self, firmware, clearHistory, isCurrent:() => link === this});
       if (link !== this) return;
+      this.loadOverview = setupOverview({...ui, device, self, firmware, isCurrent:() => link === this});
       $("discover").hidden = device.version < 8;
       renderLists();
       this.ready = true;
@@ -650,6 +652,7 @@
         try {
           const air = meter.add(await this.request(cmd.stats(1), 24), Date.now());
           if (!air || link !== this) return;
+          this.air = air;
           $("air").hidden = false;
           $("air").title = T`Air in use over the last ${countLabel(air.minutes,"minute")}: ${air.used}%. This radio sent ${air.sent}%.`;
           $("air").firstElementChild.textContent = T`Air ${air.used}%`;
@@ -877,7 +880,8 @@
     if (id === "chats") renderChat();
     if (id === "contacts") renderContacts();
     if (id === "channels") renderChannels();
-    if (id === "device") link?.loadDmc?.().catch(error => {
+    const load = {device:link?.loadDmc, overview:link?.loadOverview}[id];
+    load?.().catch(error => {
       // A connection that ended says so itself, and may have more to say.
       if (link?.socket.readyState === WebSocket.OPEN) notice(error.message,true);
     });

@@ -31,6 +31,8 @@ ASSETS = {
     '<script src="session.js"></script>': ("session.js", "script"),
     '<script src="settings.js"></script>': ("settings.js", "script"),
     '<script src="dmc.js"></script>': ("dmc.js", "script"),
+    '<script src="templates.js"></script>': ("templates.js", "script"),
+    '<script src="overview.js"></script>': ("overview.js", "script"),
     '<script src="console.js"></script>': ("console.js", "script"),
     '<script src="admin.js"></script>': ("admin.js", "script"),
     '<script src="map.js"></script>': ("map.js", "script"),
@@ -115,8 +117,9 @@ def etag(gz, page, ws_port):
 def policy(page):
     """The Content-Security-Policy of the page, up to the host of the WebSocket: the server adds <host>:<port>.
 
-    Only the scripts and the style of this very page run. It can reach its own server and that WebSocket. The only thing
-    from elsewhere is the background of the map, as pictures, and the page asks for those when the user turned them on.
+    Only the scripts and the style of this very page run. It can reach its own server and that WebSocket. From elsewhere
+    come the background of the map, as pictures, and the filter templates of the Toolbox, as values. The page asks for
+    those when the user wants them.
     """
     def hashes(tag):
         found = re.findall(rf"<{tag}>(.*?)</{tag}>", page.decode("utf8"), re.S)
@@ -127,7 +130,7 @@ def policy(page):
 
     return ("default-src 'none'; "
             f"script-src {hashes('script')}; style-src {hashes('style')}; img-src data: https://tile.openstreetmap.org; "
-            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; connect-src 'self' ws://")
+            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; connect-src 'self' https://toolbox.dutchmeshcore.nl/filter-templates/ ws://")
 
 
 def header(digest, gz, page, symbol="COMPANION_WEB_UI"):
@@ -149,7 +152,7 @@ def header(digest, gz, page, symbol="COMPANION_WEB_UI"):
 
 
 # Flash budget for the gzipped page; served from flash, so it costs no RAM.
-BUDGET = 96 * 1024
+BUDGET = 112 * 1024
 
 
 def generate_asset(output, digest, source, symbol, label, budget, check, emit):

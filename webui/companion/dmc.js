@@ -60,7 +60,8 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
   // ---- Receive filter
   const RULES = 8;
   const filter = filterSummary(await probe("filter") || "");
-  $("messageFilter").hidden = !filter;
+  $("messageFilter").hidden = $("filterTemplates").hidden = !filter;
+  const known = {};
 
   function ruleRow(kind, rule) {
     const name = patternIn(rule.pattern), row = element("li", ""), text = element("div", "", "grow");
@@ -103,6 +104,7 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
       if (rule) rules.push(rule);
     }
     if (!isCurrent()) return;
+    known[kind] = rules.map(rule => rule.pattern);
     const list = $(kind + "Rules"), rows = rules.map(rule => ruleRow(kind, rule));
     list.replaceChildren(...rows.map(([row]) => row));
     // They need their place in the page first.
@@ -121,6 +123,7 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
       from = pageEnd(page);
     }
     if (!isCurrent()) return;
+    known.forged = hashes;
     $("forgedCount").textContent = hashes.length ? T`${hashes.length} of ${FORGED} places in use.` : T`No hashes.`;
     $("forgedList").textContent = hashes.join(" ");
     $("forgedClear").hidden = !hashes.length;
@@ -207,6 +210,13 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
       await loadRules("path");
       return added();
     });
+    // The patterns of each kind on the radio.
+    const have = async () => {
+      for (const kind of ["sender", "text", "allow", "path", "key"]) await loadRules(kind);
+      await loadForged();
+      return known;
+    };
+    setupTemplates({bind, $, element, readings, confirmAction, isCurrent, cli, have, reload:loadFilter});
     bind("filterReset", async () => {
       if (!await confirmAction(T`Erase all filter settings and rules on this radio?`, T`Reset filter`)) return;
       await cli("filter reset");

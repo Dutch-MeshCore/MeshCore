@@ -389,6 +389,14 @@ dialog:not(#pathView) :is(button, select, .check, input:not([type=checkbox])) { 
 #settingsIndex h2 { margin:0 1.5rem 1rem }
 #sections button { display:flex; width:100%; justify-content:flex-start; padding:.5rem 1.5rem; border:0; border-radius:0 }
 #sections [aria-current] { background:var(--tint); color:var(--blue) }
+#overview { overflow:auto; padding:1.5rem max(1rem, (100% - 60rem)/2) 3rem }
+#overview .bar { margin-bottom:1rem }
+#tiles, #groups { display:grid; grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); gap:1rem }
+#groups { grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)); align-items:start; margin-top:1rem }
+#tiles .panel, #groups .panel { margin:0 }
+#tiles strong { display:block; margin-top:.25rem; font:600 1.4rem/1.2 var(--mono) }
+#template > * + * { margin-top:1rem }
+#template small, #overview small { display:block }
 .panel { scroll-margin-top:1rem }
 .panel + .panel { margin-top:1.5rem }
 .panel h3 {

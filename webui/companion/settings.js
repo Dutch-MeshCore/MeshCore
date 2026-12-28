@@ -37,7 +37,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   const check = id => $(id).checked;
   const panels = $("panels");
   for (const panel of panels.children) {
-    if (["localConsole","messageFilter","wifi","firmwareUpdate","snmp"].includes(panel.id)) {
+    if (["localConsole","messageFilter","filterTemplates","wifi","firmwareUpdate","snmp"].includes(panel.id)) {
       panel.hidden = version < 14;
       continue;
     }
@@ -110,7 +110,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     // 0 mV means the board reports no battery.
     const voltage = mv ? [[T`Battery`, mv + " mV"]] : [];
     readings($("details"), [
-      [T`Model`, device.model], [T`Firmware`, device.firmware || firmware], [T`Build`, device.build],
+      [T`Model`, device.model], [T`Firmware`, firmware || device.firmware], [T`Build`, device.build],
       [T`Protocol`, version], [T`Contact capacity`, device.maxContacts], [T`Channel slots`, device.maxChannels],
       ...voltage,
       [T`Storage`, battery?.total ? T`${battery.used} of ${battery.total} KB` : undefined],

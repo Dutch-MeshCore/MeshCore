@@ -61,9 +61,28 @@ The connection is not encrypted. Use the page on a network that you trust.
 | New | A line above the first message that you have not read. |
 | Air | How busy the air was in the last five minutes, and how much of that was this radio. |
 | Listening & Sending | Listen before sending (CAD), wait for noise, boosted reception, the receive amplifier of the board, and the sending time by the rule for the frequency. |
+| Status | How this radio is doing, on one page: battery, how long it is on, how busy the air is, noise, last signal, sending time, packets, network, memory and what the filter hid. The numbers follow every 10 seconds while the page is open. |
 | Message Filter | The [receive filter](companion_filter_reference.md) as a form, with counters. |
+| Filter Templates | Ready-made filter settings, see below. |
 | Firmware Update | The radio looks for a new version and installs it by itself. |
 | Language | English, Dutch or German. Starts with the language of the browser. |
+
+### Filter templates
+
+In Settings, Filter Templates, "Get templates" loads the templates for companions from the
+[DutchMeshCore Toolbox](https://toolbox.dutchmeshcore.nl/#/filter-templates). The phone or computer
+with the page needs internet for that, the radio does not. Nothing is asked from the Toolbox before
+you press the button.
+
+"Load from file" does the same without internet, with a template that you or somebody else saved. A
+template for a repeater works too: only the parts that a companion has are used, and the page says so.
+
+Choose a template to see what it does. "Apply template" adds it to the rules you have. Tick "Erase my
+own filter settings first" to start clean. When the rules do not all fit, nothing is changed.
+
+A template holds values and no commands. The page checks each value and makes the commands itself.
+
+---
 
 Passwords can be changed on the page, not read. Messages are kept by the browser, until you clear
 them there.
