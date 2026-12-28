@@ -39,6 +39,7 @@ class CompanionNetPrefs : public ConfigSerializer {
 public:
   bool snmp_on = false;
   char snmp_community[CNET_SNMP_COMMUNITY_MAX] = "public";
+  bool web_on = true;        // the web client, in builds that have it
   uint8_t ota_channel = 0;   // OTA_CHANNEL_NATIVE / _STABLE / _DEV (helpers/OtaManifest.h)
 
   void reset();
@@ -49,6 +50,9 @@ protected:
     def("snmp", snmp_on);
     def("snmp_comm", snmp_community, sizeof(snmp_community));
     def("ota_ch", ota_channel);
+#ifdef DMC_COMPANION_WEB
+    def("web", web_on);
+#endif
   }
 };
 

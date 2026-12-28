@@ -1,4 +1,4 @@
-#if defined(WITH_MQTT_BRIDGE) || defined(WITH_COMPANION_WEB) || !defined(ARDUINO)   // meshcomod: not in other envs
+#if defined(WITH_MQTT_BRIDGE) || defined(DMC_COMPANION_WEB)   // not in other envs
 // Lets a new port-80 listener bind while an old HTTP connection is still in TIME_WAIT.
 
 #ifdef ESP_PLATFORM
@@ -29,4 +29,4 @@ extern "C" err_t __wrap_tcp_bind(struct tcp_pcb* pcb, const ip_addr_t* ipaddr, u
 
 #endif  // ESP_PLATFORM
 
-#endif  // meshcomod guard
+#endif

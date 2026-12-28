@@ -19,6 +19,7 @@ void CompanionNetPrefs::reset() {
   snmp_on = false;
   strcpy(snmp_community, "public");
   ota_channel = OTA_CHANNEL_NATIVE;
+  web_on = true;
 }
 
 void CompanionNetPrefs::sanitize() {
@@ -256,7 +257,9 @@ void MyMesh::dmcNetLoop() {
 #ifdef DMC_COMPANION_OTA
   if (s_ota_pending && (int32_t)(millis() - s_ota_start_at) >= 0) {
     s_ota_pending = false;
+    dmcWebHold(true);
     companionOtaRun(s_ota_base, false, s_ota_last);   // reboots on success
+    dmcWebHold(false);
     Serial.printf("OTA: %s\n", s_ota_last);
   }
 #endif

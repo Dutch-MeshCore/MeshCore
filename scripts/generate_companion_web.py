@@ -21,13 +21,14 @@ else:
 SOURCE = ROOT / "webui" / "companion"
 OUTPUT = ROOT / "examples" / "companion_radio" / "CompanionWebUiAsset.h"
 MARKER = "// build-inputs-sha256: "
-FLAG = "WITH_COMPANION_WEB"
+FLAG = "DMC_COMPANION_WEB"
 ASSETS = {
     '<link rel="stylesheet" href="style.css">': ("style.css", "style"),
     '<script src="protocol.js"></script>': ("protocol.js", "script"),
     '<script src="history.js"></script>': ("history.js", "script"),
     '<script src="session.js"></script>': ("session.js", "script"),
     '<script src="settings.js"></script>': ("settings.js", "script"),
+    '<script src="dmc.js"></script>': ("dmc.js", "script"),
     '<script src="console.js"></script>': ("console.js", "script"),
     '<script src="admin.js"></script>': ("admin.js", "script"),
     '<script src="map.js"></script>': ("map.js", "script"),

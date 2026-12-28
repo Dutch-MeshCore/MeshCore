@@ -20,6 +20,7 @@ static uint32_t _atoi(const char* sp) {
 // interface manager
 #include <helpers/MultiSerialInterface.h>
 CompanionInterfaces interface_manager;   // DMC: a MultiSerialInterface, or the router for two apps
+#include "CompanionWeb.h"   // DMC web client
 
 // include bluetooth interface
 #if defined(BLE_PIN_CODE)
@@ -114,7 +115,20 @@ CompanionInterfaces interface_manager;   // DMC: a MultiSerialInterface, or the 
 /* GLOBAL OBJECTS */
 StdRNG fast_rng;
 SimpleMeshTables tables;
+#ifdef COMPANION_MESH_IN_PSRAM
+#include <esp_heap_caps.h>
+#include <new>
+MyMesh* g_companion_mesh = nullptr;
+static void allocMesh() {
+  void* mem = heap_caps_malloc(sizeof(MyMesh), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (mem == nullptr) mem = malloc(sizeof(MyMesh));   // board fitted without PSRAM
+  if (mem == nullptr) abort();
+  memset(mem, 0, sizeof(MyMesh));   // match the zero-init a static object gets
+  g_companion_mesh = new (mem) MyMesh(radio_driver, fast_rng, rtc_clock, tables, store);
+}
+#else
 MyMesh the_mesh(radio_driver, fast_rng, rtc_clock, tables, store);
+#endif
 
 /* END GLOBAL OBJECTS */
 
@@ -137,6 +151,9 @@ static void loopDuringDisplayRefresh();
 #endif
 
 void setup() {
+#ifdef COMPANION_MESH_IN_PSRAM
+  allocMesh();   // before anything touches the_mesh
+#endif
   Serial.begin(115200);
   board.begin();
 
@@ -314,6 +331,9 @@ void setup() {
   interface_manager.addInterface(InterfaceType::HardwareSerial, &hardware_serial_interface);
 #endif
 
+#ifdef DMC_COMPANION_WEB
+  companionWebBegin(interface_manager, FIRMWARE_VERSION, the_mesh.dmcWebEnabled());
+#endif
   the_mesh.startInterface(interface_manager);
   sensors.begin();
 
@@ -337,6 +357,9 @@ void setup() {
 static void loopCore() {
   the_mesh.loop();
   the_mesh.dmcNetLoop();   // DMC companion SNMP / OTA
+#ifdef DMC_COMPANION_WEB
+  companionWebLoop(the_mesh.getNodePrefs()->node_name, wifi_enabled && wifi_ssid[0]);
+#endif
   interface_manager.loop();
   sensors.loop();
 }

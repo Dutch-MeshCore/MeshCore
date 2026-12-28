@@ -138,6 +138,15 @@ protected:
   bool dmcNetCommand(const char* command, uint32_t sender_timestamp, char* reply);
   CompanionNetPrefs _cnet;
 
+  // DMC web client (CompanionWeb.cpp)
+#ifdef DMC_COMPANION_WEB
+  bool dmcWebCommand(const char* command, uint32_t sender_timestamp, char* reply);
+  void dmcWebHold(bool on);
+#else
+  bool dmcWebCommand(const char* command, uint32_t sender_timestamp, char* reply) { return false; }
+  void dmcWebHold(bool on) { }
+#endif
+
   void sendFloodScoped(const TransportKey& scope, mesh::Packet* pkt, uint32_t delay_millis);
   void sendFloodScoped(const ContactInfo& recipient, mesh::Packet* pkt, uint32_t delay_millis=0) override;
   void sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pkt, uint32_t delay_millis=0) override;
@@ -213,6 +222,7 @@ public:
   int dmcTxQueueLen() const { return _mgr->getOutboundTotal(); }
   uint16_t dmcErrFlags() const { return _err_flags; }
   const Counters& dmcFilterCounters() const { return _cfilter.counters(); }
+  bool dmcWebEnabled() const { return _cnet.web_on; }
   bool dmcFilterEnabled() const { return _cfilter.isEnabled(); }
 
 private:
@@ -255,7 +265,11 @@ private:
   bool _iter_started;
   bool _cli_rescue;
   bool send_unscoped;   // force un-scoped flood (instead of using send_scope)
+#ifdef DMC_COMPANION_WEB
+  char cli_command[120];   // a web password of 64 characters fits
+#else
   char cli_command[80];
+#endif
   char reply_buf[166];
   uint8_t app_target_ver;
   uint8_t *sign_data;
@@ -306,4 +320,12 @@ private:
   AdvertPath advert_paths[ADVERT_PATH_TABLE_SIZE]; // circular table
 };
 
+#if defined(ESP32) && defined(BOARD_HAS_PSRAM) && defined(DMC_COMPANION_WEB)
+  // The web client needs internal memory for its connections, so the mesh object (contacts, messages) is in
+  // PSRAM. Made at the start of setup(): Arduino only starts PSRAM after the global objects.
+  #define COMPANION_MESH_IN_PSRAM 1
+extern MyMesh* g_companion_mesh;
+#define the_mesh (*g_companion_mesh)
+#else
 extern MyMesh the_mesh;
+#endif

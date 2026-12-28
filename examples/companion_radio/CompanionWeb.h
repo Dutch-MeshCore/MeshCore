@@ -1,0 +1,15 @@
+#pragma once
+
+// DMC web client: a page on the radio itself (port 80), which talks to the companion over a WebSocket
+// (port 8765) after a login. Only in builds with DMC_COMPANION_WEB.
+
+#ifdef DMC_COMPANION_WEB
+
+#include "CompanionClients.h"
+
+// Adds the places for browsers. After Wi-Fi was started, before MyMesh::startInterface().
+void companionWebBegin(CompanionInterfaces& interfaces, const char* version, bool enabled);
+// From the main loop. `wifi_on`: Wi-Fi was started in this session.
+void companionWebLoop(const char* node_name, bool wifi_on);
+
+#endif

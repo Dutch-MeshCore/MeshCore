@@ -30,7 +30,7 @@ public:
     if (conn == 0) return 0;
     const size_t len = _server.receive(_index, dest);
     if (len > 0 && dest[0] == EXPORT_PRIVATE_KEY) {   // keys can be set from a page, not read
-      const uint8_t disabled[] = {DISABLED};
+      const uint8_t disabled[] = {RESP_DISABLED};
       writeFrame(disabled, sizeof(disabled));
       return 0;
     }
@@ -39,7 +39,7 @@ public:
 
 private:
   static const uint8_t EXPORT_PRIVATE_KEY = 23;   // CMD_EXPORT_PRIVATE_KEY
-  static const uint8_t DISABLED = 15;             // RESP_CODE_DISABLED
+  static const uint8_t RESP_DISABLED = 15;             // RESP_CODE_DISABLED
 
   WebSocketCompanionServer& _server;
   const int _index;

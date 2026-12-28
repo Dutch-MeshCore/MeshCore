@@ -10,6 +10,9 @@
     #define DMC_COMPANION_CLIENTS
   #endif
 #endif
+#if !defined(DMC_COMPANION_CLIENTS) && defined(DMC_COMPANION_WEB)   // a browser is a client too
+  #define DMC_COMPANION_CLIENTS
+#endif
 
 #ifndef DMC_COMPANION_CLIENTS
 
