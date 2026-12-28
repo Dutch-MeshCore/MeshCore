@@ -20,3 +20,6 @@ platformio.local.ini
 
 # DMC docs site build output
 /site-dmc/
+
+# made by scripts/generate_companion_web.py
+examples/companion_radio/CompanionWebUiAsset.h

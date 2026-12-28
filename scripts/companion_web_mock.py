@@ -1,0 +1,1112 @@
+#!/usr/bin/env python3
+# Ported from agessaman/MeshCore (https://github.com/agessaman/MeshCore), observer-firmware-dev 28a57bb2, MIT License.
+"""Loopback radio at http://127.0.0.1:8080. Web password meshcore, remote admin or guest.
+Requires the Python cryptography package for encrypted radio packets.
+
+It has two browser places, and a message history that each client id reads at its own pace.
+A test drives it with POST /mock and a JSON object, see Mock.control. The rest answers as CompanionWebServer.cpp does.
+"""
+
+import argparse
+import asyncio
+import base64
+from collections import deque
+from contextlib import suppress
+import hashlib
+import hmac
+from http import HTTPStatus
+from http.cookies import SimpleCookie
+import json
+import math
+import re
+import secrets
+import struct
+import time
+from urllib.parse import parse_qs, urlsplit
+
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+from generate_companion_web import shipped_page, compress, etag, policy
+
+PROTOCOL = "meshcore-companion-v1"
+BROWSER_PLACES = 2
+WAITING = bytes([0x83])
+OK = bytes([0])
+UNSUPPORTED = bytes([1, 1])
+MISSING = bytes([1, 2])
+INVALID = bytes([1, 6])
+# Command codes this mock knows. Any other code gets "unsupported command", as on the radio.
+COMMANDS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 26, 27, 29, 30, 31, 32,
+            37, 38, 39, 40, 41, 42, 43, 50, 51, 54, 55, 56, 57, 58, 59, 60, 61, 63, 64, 66}
+# Meshcomod's own chat: sent after the stored contacts, but not stored (MyMesh::getMeshcomodContact).
+MESHCOMOD = b"MESHCM" + bytes(26)
+MESHCOMOD_CONTACT = struct.pack("<32sBBB64s32sIiiI", MESHCOMOD, 1, 0, 255, bytes(64), b"Meshcomod", 0, 0, 0, 0)
+# With the same text as the radio, but a fixed password. The radio sends it only to the client that asked, this mock
+# keeps it in the history of all.
+OTA_START = "Started: http://192.168.4.1/update\nOn Wi-Fi: http://127.0.0.1/update\nUser: ota\nPassword: abcd2345"
+HELP = ("help\nstatus\nota start\nota check\nota update\nota url <https://...bin>\nota netdiag\n"
+        "ota status\nwifi scan\nwifi use <n>\nwifi set ssid <v>\nwifi set pwd <v>\nwifi status\n"
+        "wifi on\nwifi off\nwifi apply\nwifi clear\ntcp on\ntcp off\ntcp status\nble on\n"
+        "ble off\nble status\nget ws.auth\nset ws.auth <open|ticket>\nget web.status\nset web.enabled <0|1>\n"
+        "get web.password\nset web.password <new>\nweb.password reset\nmac")
+ONLY_LOCAL = "ERR: only over USB or Bluetooth"
+# CompanionWebServer.cpp and CompanionWebRequestLimit.h.
+MAX_BODY, MAX_REQUEST, MAX_FIRST_LINE, MAX_HEADERS, MAX_FIELDS = 512, 3072, 128, 40, 4
+FORM = "application/x-www-form-urlencoded"
+SAFETY = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"}
+# MyMesh::handleCommand: settings the companion has no field for.
+UNSUPPORTED_KEYS = ("int.thresh", "agc.reset.interval", "txdelay", "direct.txdelay")
+# CompanionFilter.cpp help texts.
+FILTER_HELP = "> filter [ help | on | off | reset | stats | malformed | age | path | sender | text ]"
+FILTER_STATS_HELP = "> filter stats [ malformed | age | path | sender | text ]"
+FILTER_PATH_HELP = "> filter path [ list | add | remove ] <hex prefix, 2-8 digits>"
+FILTER_RULE_HELP = "> filter sender|text [ list | add <pattern> [secs] [prob] | remove <pattern> ]"
+
+
+def now():
+    return int(time.time())
+
+
+def contact(seed, name, kind, hops, flags=0, prefix=b"", place=(47.5, -122.25)):
+    key = prefix + bytes([seed]) * (32 - len(prefix))
+    return struct.pack("<32sBBB64s32sIiiI", key, kind, flags, hops, b"\x12\x34", name.encode(),
+                       now() - 300, round(place[0] * 1e6), round(place[1] * 1e6), now())
+
+
+def channel(name, key):
+    return struct.pack("<32s16s", name.encode(), key)
+
+
+def message(source, body, legacy=False, path=2, kind=0, timestamp=None):
+    direct = isinstance(source, bytes)
+    code = (7 if legacy else 16) + (0 if direct else 1)
+    meta = b"" if legacy else bytes([245, 0, 0])
+    target = source[:6] if direct else bytes([source])
+    return bytes([code]) + meta + target + struct.pack("<BBI", path, kind, timestamp if timestamp is not None else now()) + body.encode()
+
+
+def encrypted(secret, plain):
+    # Utils::encryptThenMAC, with zero padding only on a partial last block.
+    aes = Cipher(algorithms.AES(secret[:16]), modes.ECB()).encryptor()
+    ciphertext = aes.update(plain + bytes(-len(plain) % 16)) + aes.finalize()
+    return hmac.digest(secret.ljust(32, b"\0"), ciphertext, "sha256")[:2] + ciphertext
+
+
+def group_payload(secret, timestamp, text):
+    return hashlib.sha256(secret).digest()[:1] + encrypted(secret, timestamp + b"\0" + text)
+
+
+class Remote:
+    def __init__(self, room):
+        self.room = room
+        self.password = b"admin"
+        self.role = None
+        self.values = {"name": "Camp" if room else "Summit", "radio": "915.125,62.5,8,5", "tx": "17",
+                       "advert.interval": "120", "flood.max": "10", "repeat": "on"}
+
+    def cli(self, command):
+        if command == "ver":
+            return "> Mock 1.0"
+        if command == "advert":
+            return "OK - Advert sent"
+        if command in ("reboot", "timeout"):
+            return None
+        if command.startswith("password "):
+            self.password = command[9:].encode()
+            return "password now: " + command[9:]
+        if command.startswith("get ") and command[4:] in self.values:
+            return "> " + self.values[command[4:]]
+        if command.startswith("set "):
+            key, _, value = command[4:].partition(" ")
+            if key in self.values and value:
+                self.values[key] = value
+                return "OK - reboot to apply" if key == "radio" else "OK"
+        return "Unknown command"
+
+    def response(self, code, key, arg, tag):
+        prefix = key[:6]
+        header = struct.pack("<BBI", 0x8c, 0, tag)
+        owner = (self.values["name"] + "\nTrail crew\n<radio>").encode()
+        if code == 57:
+            return header + pad(struct.pack("<I", now()) + owner) if not self.room else None
+        if code == 26:
+            if arg not in (self.password, b"guest", b""):
+                return bytes([0x86, 0]) + prefix
+            self.role = 3 if arg == self.password else 0
+            return bytes([0x85, int(self.role == 3)]) + prefix + struct.pack("<IBB", now(), self.role, 2)
+        if self.role is None:
+            return None
+        if code == 27:
+            common = struct.pack("<HHhh8IHhHH", 4085, 1, -113, -96, 12049, 875, 502, 135780,
+                                 512, 363, 8231, 3818, 0, -13, 5, 34)
+            extra = struct.pack("<HH", 123, 420) if self.room else struct.pack("<II", 4506, 12)
+            return bytes([0x87, 0]) + prefix + common + extra
+        if code == 39:
+            return bytes([0x8b, 0]) + prefix + bytes.fromhex("00 74 0198 01 67 00d7 01 68 5a")
+        if not self.room and arg == b"\x07":
+            return header + pad(b"Mock 1.0\n" + owner)
+        if arg[:3] == bytes([5, 0, 0]) and self.role == 3:
+            return header + pad(bytes([99])*6 + bytes([3]) + (b"" if self.room else bytes([1])*7))
+        if not self.room and arg[:2] == bytes([6, 0]) and len(arg) == 11 and arg[5:7] == bytes([0, 6]):
+            offset = int.from_bytes(arg[3:5], "little")
+            entries = [struct.pack("<6sIb", bytes([i])*6, 30*i, 8-i*3) for i in range(1, 13)]
+            rows = entries[offset:offset+arg[2]]
+            return header + pad(struct.pack("<HH", len(entries), len(rows)) + b"".join(rows))
+        return None
+
+
+def pad(body):
+    # firmware decrypts AES-ECB replies without unpadding: 4 skipped tag bytes + body fill whole blocks
+    return body + bytes(-(len(body) + 4) % 16)
+
+
+class Radio:
+    def __init__(self, password="meshcore", clients=None):
+        self.password = password
+        # Writer of each connected browser to its client id.
+        self.clients = {} if clients is None else clients
+        self.settings = {"af": "1", "dutycycle": "50.0%", "rxdelay": "0", "multi.acks": "0", "cad": "on",
+                         "radio.rxgain": "on", "radio.fem.rxgain": "on", "wifi.ssid": "Trail Wi-Fi",
+                         "wifi.enabled": "1", "tz.offset": "1.0", "snmp": "off"}
+        self.web = True  # web.enabled, see Mock.set_web
+        self.on_web = None
+        self.reset_filter()
+        self.name = b"Trailhead"
+        self.power = 17
+        self.location = struct.pack("<ii", 47500000, -122250000)
+        self.params = struct.pack("<IIBB", 915125, 62500, 8, 5)
+        self.manual = 1
+        self.repeat = 0
+        self.clock_offset = -30
+        self.start = time.monotonic()
+        self.path_mode = 0
+        self.pin = 0
+        self.multi, self.policy, self.telemetry = 0, 0, 1
+        self.tuning = struct.pack("<II", 0, 1000)
+        self.auto = bytes([4, 0])
+        self.variables = {b"gps": b"1", b"gps_interval": b"60"}
+        self.scope = self.override = b""
+        self.restarting = False
+        self.slots = [channel("Public", bytes.fromhex("8b3387e9c5cdea6ac9e5edbaa115cd72")),
+                      bytes(48), channel("#ridge", hashlib.sha256(b"#ridge").digest()), bytes(48)]
+        people = [contact(1, "River", 1, 2, 2), contact(2, "Summit", 2, 255, place=(47.56, -122.13)),
+                  contact(3, "Camp", 3, 1, 1, place=(47.47, -122.32)),
+                  contact(5, "Weather Station", 4, 0, prefix=b"\x03\x03", place=(0, 0))]
+        self.people = {row[:32]: row for row in people}
+        # Last advert routes remain available independently of outbound resets.
+        self.adverts = self.people.copy()
+        self.anon_slots = set()
+        self.remotes = {row[:32]: Remote(row[32] == 3) for row in people if row[32] in (2, 3)}
+        ridge = bytes.fromhex("a5719eec38106b43") * 4
+        self.remotes[ridge] = Remote(False)
+        self.remotes[ridge].values["name"] = "Ridge"
+        self.nearby = [(people[1][:32], 2, -11, 7), (people[3][:32], 4, 22, 15),
+                       (ridge, 2, -32, -25), (bytes.fromhex("6ba141d37c84ac02") * 4, 4, 5, -3)]
+        self.new = contact(4, "Lookout", 1, 0, place=(47.53, -122.28))
+        self.adverts[self.new[:32]] = self.new
+        # Numbered from 1. A cursor is the last number that a client id has read.
+        self.history = deque(maxlen=128)
+        self.stored = 0
+        self.updating = False
+        self.cursors = {}
+        for row in (message(people[0], "Are you at the trailhead?", True),
+                    message(0, "River: Radio check, @[Trailhead] and @[Camp].", True),
+                    message(people[2], "Camp is open."), message(2, "River: Clear above the pass.")):
+            self.store(row)
+        self.sequence = 0
+        self.echo_count = 0
+        self.live_dm = people[0][:32]
+
+    def store(self, row):
+        self.stored += 1
+        self.history.append((self.stored, row))
+
+    def next_message(self, client):
+        # MyMesh::getNextFromHistoryForClient. A new id starts at the oldest message.
+        last = self.cursors.setdefault(client, 0)
+        for number, row in self.history:
+            if number > last:
+                self.cursors[client] = number
+                return row
+        return bytes([10])
+
+    def broadcast(self, frame, but=None):
+        # Nothing of the main loop gets out during an update.
+        for writer in () if self.updating else self.clients:
+            if writer is not but:
+                send_frame(writer, frame)
+
+    def unhandled_response(self, data):
+        """A contact sends a response that nobody asked for. MyMesh::onContactResponse passes it on."""
+        if any(data[:4]) and len(data) >= 4:  # mayForwardResponse
+            self.broadcast(bytes([0x8c, 0]) + data)
+
+    def start_app(self, arg, writer):
+        # CMD_APP_START: the length of a client id, the id, the app name. A blank id counts as none.
+        client = arg[1:1+arg[0]].strip()
+        if client and len(arg) > arg[0]:
+            self.clients[writer] = client[:31].decode(errors="replace")
+
+    def echoes(self, data, peer=None):
+        # Cycle through 1, 2, 3, 0 repeats so quiet sends are reproducible.
+        self.echo_count = (self.echo_count + 1) % 4
+        timestamp = data[3:7]
+        if peer:
+            # A mock-only shared secret. The web client never gets this key.
+            secret = hashlib.sha256(peer[:32] + bytes([99])*32).digest()
+            payload = peer[:1] + bytes([99]) + encrypted(secret, timestamp + data[2:3] + data[13:])
+        else:
+            secret = self.slots[data[2]][32:]
+            payload = group_payload(secret, timestamp, self.name + b": " + data[7:])
+        for i in range(self.echo_count):
+            if peer and peer[34] != 255:
+                # Direct forwarding removes one address from the path at each hop.
+                count, width = peer[34] & 63, 1 + (peer[34] >> 6)
+                if i >= count:
+                    break
+                path = bytes([peer[34]-i-1]) + peer[35+(i+1)*width:35+count*width]
+                header = 0x0a
+            else:
+                hops = [bytes([2])*3, bytes.fromhex("a5719e"), bytes.fromhex("6ba141")]
+                path = bytes([(self.path_mode << 6) | (i+1)]) + b"".join(
+                    hop[:self.path_mode+1] for hop in hops[:i+1])
+                header = 0x09 if peer else 0x15
+            frame = struct.pack("<BbbB", 0x88, 15-i*13, -87-i*8, header) + path + payload
+            if len(frame) <= 176:
+                asyncio.get_running_loop().call_later(0.35 + i*0.55, self.broadcast, frame)
+
+    def local_cli(self, data):
+        data = data.lstrip(b" ")
+        tag = b""
+        if len(data) > 4 and data[2:3] == b"|":
+            tag, data = data[:3], data[3:]
+        line = data.decode(errors="replace")
+        if line in ("reboot", "shutdown", "poweroff"):
+            self.restarting = True
+            return []
+        return [bytes([29]) + tag + self.cli(line, data).encode()]
+
+    def reset_filter(self):
+        # Sender and text rules map a pattern to (secs, probability).
+        self.filters = {"on": False, "malformed": False, "age": 0, "path": [], "sender": {}, "text": {}}
+
+    def filter_age(self):
+        age = self.filters["age"]
+        return f"> Message age: max {age}m, dropped 0" if age else "> Filter: message age limit off"
+
+    def filter(self, words):
+        """CompanionFilter::handleCommand. Nothing is ever hidden here, so every count is zero."""
+        rules = self.filters
+        if not words:
+            state = "on" if rules["on"] else "off"
+            return f"> Filter {state}: Hidden [ Malformed: 0 | Age: 0 | Path: 0 | Sender: 0 | Text: 0 ]"
+        sub, args = words[0], words[1:]
+        if not args:
+            if sub in ("on", "off"):
+                rules["on"] = sub == "on"
+                return f"> Filter: {sub}"
+            if sub == "reset":
+                self.reset_filter()
+                return "> Filter: preferences reset"
+            if sub == "malformed":
+                return "> Filter: malformed text scan " + ("on" if rules["malformed"] else "off")
+            if sub == "age":
+                return self.filter_age()
+            return {"help": FILTER_HELP, "stats": FILTER_STATS_HELP, "path": FILTER_PATH_HELP,
+                    "sender": FILTER_RULE_HELP, "text": FILTER_RULE_HELP}.get(sub, "> Filter: command error")
+        arg = args[0]
+        if sub == "stats":
+            if arg == "malformed":
+                return "> Filter: no malformed drops recorded"
+            if arg == "age":
+                return self.filter_age()
+            if arg == "path":
+                return ",".join(f"{prefix}: 0" for prefix in rules["path"]) or "None"
+            if arg in ("sender", "text"):
+                return ",".join(f"{pattern}: 0" for pattern in rules[arg]) or "None"
+            return FILTER_STATS_HELP
+        if sub == "malformed":
+            if arg not in ("on", "off"):
+                return "> Filter: syntax error 'filter malformed <on | off>'"
+            rules["malformed"] = arg == "on"
+            return f"> Filter: malformed scan {arg}"
+        if sub == "age":
+            if arg != "off" and not (arg.isdecimal() and int(arg) <= 10080):
+                return "> Filter: error <minutes> range is 1-10080, or off"
+            rules["age"] = 0 if arg == "off" else int(arg)
+            return "> Filter: OK"
+        if sub == "path":
+            if arg == "list":
+                return ",".join(rules["path"]) or "None"
+            if len(args) < 2 or arg not in ("add", "remove"):
+                return FILTER_PATH_HELP
+            prefix = args[1].upper()  # PathBlock.h prints %02X
+            if len(prefix) not in (2, 4, 6, 8) or any(c not in "0123456789ABCDEF" for c in prefix):
+                return "> Filter: error path prefix is 2-8 hex digits"
+            if (arg == "add") == (prefix in rules["path"]):
+                return "Failed"
+            rules["path"].append(prefix) if arg == "add" else rules["path"].remove(prefix)
+            return f"> Filter: path {prefix} " + ("added" if arg == "add" else "removed")
+        if sub not in ("sender", "text"):
+            return "> Filter: command error"
+        if arg == "list":
+            return ",".join(
+                pattern + (f" throttle {secs}s" if secs else " block") + (f" {prob}%" if prob < 100 else "")
+                for pattern, (secs, prob) in rules[sub].items()) or "None"
+        if len(args) < 2 or arg not in ("add", "remove"):
+            return FILTER_RULE_HELP
+        pattern = args[1]
+        if arg == "remove":
+            if rules[sub].pop(pattern, None) is None:
+                return "Failed"
+            return f"> Filter: {sub} {pattern} removed"
+        secs, prob = (args[2:4] + ["0", "100"][len(args[2:4]):])
+        if not (secs.isdecimal() and int(secs) <= 65535 and prob.isdecimal() and 0 < int(prob) <= 100):
+            return "> Filter: error <secs> range is 0-65535, <prob> range is 1-100"
+        rules[sub][pattern] = int(secs), int(prob)
+        return f"> Filter: {sub} {pattern} added"
+
+    def web_command(self, line):
+        """MyMesh::handleWebCommand for a browser. None: another command."""
+        words = re.split(r"[ \t]+", line.strip(" \t"))
+        verb, key = (words[0].lower(), words[1].lower() if len(words) > 1 else "")
+        if verb == "web.password" or verb in ("get", "set") and key == "web.password" or (verb, key) == ("set", "ws.auth"):
+            return ONLY_LOCAL
+        if (verb, key) == ("get", "ws.auth"):
+            return "> open"
+        if (verb, key) == ("get", "web.enabled"):
+            return f"> {int(self.web)}"
+        if (verb, key) == ("set", "web.enabled"):
+            if words[2:] not in (["0"], ["1"]):
+                return "ERR: use 0 or 1"
+            self.on_web(words[2] == "1")
+            return "OK"
+        if (verb, key) == ("get", "web.status"):
+            where = "on http://127.0.0.1" if self.web else "off"
+            return f"> web={where} browsers={len(self.clients)} free=91816 block=40960 lowest=30000"
+        return None
+
+    def cli(self, line, data):
+        """The replies of MyMesh::handleCommand and the V4 board for what the page sends."""
+        verb, key, value = (line.split(" ", 2) + ["", ""])[:3]
+        web = self.web_command(line)
+        if web:
+            return web
+        if verb in ("get", "set") and key in UNSUPPORTED_KEYS:
+            return "Error: unsupported"
+        if line.split(" ")[0] == "filter":
+            return self.filter(line.split()[1:])
+        if line.startswith("set radio "):
+            try:
+                freq, bw, sf, cr = line[10:].split(",")
+                freq, bw, sf, cr = float(freq), float(bw), int(sf), int(cr)
+                if not (150 <= freq <= 2500 and 7 <= bw <= 500 and 5 <= sf <= 12 and 5 <= cr <= 8):
+                    raise ValueError
+            except ValueError:
+                return "Error, invalid radio params"
+            self.params = struct.pack("<IIBB", round(freq * 1000), round(bw * 1000), sf, cr)
+            return "OK - reboot to apply"
+        if line.startswith("set path.hash.mode "):
+            if value not in ("0", "1", "2"):
+                return "Error, must be 0,1, or 2"
+            self.path_mode = int(value)
+            return "OK"
+        freq, bw, sf, cr = struct.unpack("<IIBB", self.params)
+        replies = {
+            "ver": "1.0 mock-dmc-filter (Build: 3 Dec 2026)", "board": "ESP32 Mock",
+            "get name": "> " + self.name.decode(errors="replace"), "get tx": f"> {self.power}",
+            "get freq": f"> {freq / 1000:g}", "get radio": f"> {freq / 1000:g},{bw / 1000:g},{sf},{cr}",
+            "get mac": "> wifi=AA:BB:CC:DD:EE:01 ble=AA:BB:CC:DD:EE:02",
+            "get wifi.status": "> connected", "get wifi.ip": "> 127.0.0.1", "get wifi.pwd": "> mock-wifi-secret",
+            "get path.hash.mode": f"> {self.path_mode}",
+            "get snmp.status": "> off", "get snmp.community": "> mock-community",
+            "set wifi.clear": "> wifi config cleared", "wifi.apply": "OK",
+        }
+        if line in replies:
+            return replies[line]
+        if verb == "get" and key in self.settings and not value:
+            return "> " + self.settings[key]
+        if line.startswith("set name ") and 0 < len(data[9:]) <= 31:
+            self.name = data[9:]
+            return "OK"
+        if line.startswith("set tx "):
+            try:
+                dbm = int(value)
+            except ValueError:
+                dbm = 0  # atoi
+            if not -9 <= dbm <= 22:
+                return "Error, must be -9 to 22"
+            self.power = dbm
+            return "OK"
+        if line.startswith("set wifi.pwd "):
+            return "> wifi.pwd updated, reconnecting"
+        if line.startswith("set wifi.ssid "):
+            self.settings["wifi.ssid"] = line[14:]
+            return f"> wifi.ssid is now {line[14:]} (set wifi.pwd too)"
+        if line.startswith("set pin "):
+            return f"> pin is now {int(value):06d}" if value.isdecimal() else "> pin is now 000000"
+        if line.startswith("set snmp.community "):
+            return "> snmp.community updated"
+        if verb == "set" and key in self.settings and value:
+            self.settings[key] = value
+            return f"OK - LoRa FEM RX gain {value}" if key == "radio.fem.rxgain" else "OK"
+        return "Unknown command"
+
+    def command(self, data, writer):
+        code, arg = data[0], data[1:]
+        if code == 66 and len(arg) >= 2:
+            return self.local_cli(arg)
+        if code == 2 and data[7:13] == MESHCOMOD[:6]:
+            return self.meshcomod(data[3:7], data[13:].decode(errors="replace"), writer)
+        if code == 22 and len(arg) == 1:
+            return [struct.pack("<4BI12s40s20sBB", 13, 27, 32, len(self.slots), self.pin,
+                                b"3 Dec 2026", b"ESP32 Mock", b"1.0 mock", self.repeat, self.path_mode)]
+        if code == 1 and len(arg) >= 7:
+            self.start_app(arg, writer)
+            return [struct.pack("<BBbB32s", 5, 1, self.power, 22, bytes([99])*32) + self.location +
+                    bytes([self.multi, self.policy, self.telemetry, self.manual]) + self.params + self.name]
+        if code == 4:
+            rows = [row for key, row in self.people.items() if key not in self.anon_slots]
+            return [struct.pack("<BI", 2, len(rows)), *(bytes([3]) + row for row in rows + [MESHCOMOD_CONTACT]),
+                    struct.pack("<BI", 4, now())]
+        if code == 10:
+            return [self.next_message(self.clients[writer])]
+        if code == 55 and len(arg) in (6, 10) and arg[0] in (0x80, 0x81):
+            flags, mask, tag = struct.unpack_from("<BBI", arg)
+            since = int.from_bytes(arg[6:], "little")
+            for i, (key, kind, inbound, outbound) in enumerate(self.nearby):
+                if mask & (1 << kind) and now() - 300 >= since:
+                    header = struct.pack("<BbbBBbI", 0x8e, inbound, -92-i, 0, 0x90 | kind, outbound, tag)
+                    response = header + (key[:8] if flags & 1 else key)
+                    asyncio.get_running_loop().call_later(0.25 + i * 0.35, send_frame, writer, response)
+            return [OK]
+        if code in (26, 27, 29, 50, 57) or (code == 39 and len(arg) == 35):
+            key = arg[3:] if code == 39 else arg[:32]
+            remote = self.remotes.get(key)
+            if code == 57 and key not in self.people:
+                # A temporary type-zero slot is visible to lookup but skipped
+                # by GET_CONTACTS even after a subsequent in-place update.
+                self.anon_slots.add(key)
+                self.people[key] = key + bytes(111) + struct.pack("<I", now())
+            if key not in self.people or (not remote and code != 57):
+                return [MISSING]
+            if code == 29:
+                remote.role = None
+                return [OK]
+            self.sequence += 1
+            tag = int.from_bytes(key[:4], "little") if code == 26 else self.sequence
+            row = self.people[key]
+            route = row[34]
+            if code == 57:
+                width, count = 1 + (route >> 6), route & 63
+                hops = [row[35+i*width:35+(i+1)*width] for i in range(count)]
+                if route == 255 or arg[32:] != bytes([2, route if count else 0]) + b"".join(reversed(hops)):
+                    remote = None
+            response = remote.response(code, key, arg[32:], tag) if remote else None
+            if response:
+                asyncio.get_running_loop().call_later(0.25, send_frame, writer, response)
+            return [struct.pack("<BBII", 6, int(route == 255), tag, 3000)]
+        if code == 2 and len(data) >= 14:
+            key = next((key for key in self.people if key.startswith(data[7:13])), None)
+            if not key:
+                return [MISSING]
+            if data[1] == 1:
+                remote = self.remotes.get(key)
+                if not remote or remote.role != 3:
+                    return [INVALID]
+                command = data[13:].decode(errors="replace")
+                tag = command[:3] if command[2:3] == "|" else ""
+                reply = remote.cli(command[len(tag):])
+                if reply:
+                    def deliver():
+                        self.store(message(key, tag + reply, path=255, kind=1))
+                        self.broadcast(WAITING)
+                    asyncio.get_running_loop().call_later(0.25, deliver)
+                return [struct.pack("<BBII", 6, 0, 0, 3000)]
+            self.sequence += 1
+            ack = self.sequence
+            self.echoes(data, self.people[key])
+            asyncio.get_running_loop().call_later(0.6, send_frame, writer, struct.pack("<BII", 130, ack, 600))
+            return [struct.pack("<BBII", 6, int(self.people[key][34] == 255), ack, 3000)]
+        if code == 3 and len(data) >= 7 and data[2] < len(self.slots):
+            self.echoes(data)
+            return [OK]
+        if code == 5:
+            return [struct.pack("<BI", 9, now() + self.clock_offset)]
+        if code == 39 and arg == bytes(3):
+            return [bytes([139, 0]) + bytes([99])*6 + bytes.fromhex("00 74 0187 00 67 00d2 01 68 69")]
+        if code == 56 and len(arg) == 1:
+            if arg[0] == 0:
+                return [struct.pack("<BBHIHB", 24, 0, 3910, int(time.monotonic() - self.start), 0, 0)]
+            if arg[0] == 1:
+                return [struct.pack("<BBhbbII", 24, 1, -117, -92, -11, 18, 92)]
+            if arg[0] == 2:
+                return [struct.pack("<BB7I", 24, 2, 64, 17, 9, 8, 52, 12, 1)]
+            return [INVALID]
+        if code == 43:
+            return [bytes([23]) + self.tuning]
+        if code == 40:
+            return [bytes([21]) + b",".join(k + b":" + v for k, v in self.variables.items())]
+        if code == 42 and len(arg) == 33:
+            row = self.adverts.get(arg[1:])
+            if not row or row[34] == 255:
+                return [MISSING]
+            size = (row[34] & 63) * (1 + (row[34] >> 6))
+            return [struct.pack("<BIB", 22, now() - 300, row[34]) + row[35:35+size]]
+        if code == 59:
+            return [bytes([25]) + self.auto]
+        if code == 60:
+            return [struct.pack("<B6I", 26, 433000, 433000, 869495, 869495, 918000, 918000)]
+        if code == 64:
+            return [bytes([28]) + self.scope]
+        if code == 20:
+            return [struct.pack("<BHII", 12, 3910, 112, 1024)]
+        if code == 31 and len(arg) == 1:
+            return [bytes([18]) + arg + self.slots[arg[0]] if arg[0] < len(self.slots) else MISSING]
+        if code == 32 and len(arg) == 49 and arg[0] < len(self.slots):
+            name, secret = arg[1:33], arg[33:]
+            if any(arg[1:]) and (not any(secret) or name[-1] or not name[0]):
+                return [INVALID]
+            self.slots[arg[0]] = arg[1:]
+        elif code in (13, 15, 16, 30):
+            if arg not in self.people:
+                return [MISSING]
+            row = self.people[arg]
+            if code == 30:
+                return [bytes([3]) + row]
+            if code == 13:
+                self.people[arg] = row[:34] + bytes([255]) + row[35:]
+            if code == 15:
+                del self.people[arg]
+                self.anon_slots.discard(arg)
+        elif code == 9 and len(arg) in (143, 147):
+            self.people[arg[:32]] = arg if len(arg) == 147 else arg + struct.pack("<I", now())
+        elif code == 8 and 1 <= len(arg) <= 31:
+            self.name = arg
+        elif code == 14 and len(arg) == 8:
+            self.location = arg
+        elif code == 38 and 1 <= len(arg) <= 4:
+            self.manual = arg[0]
+            if len(arg) > 1:
+                self.telemetry = arg[1] & 63
+            if len(arg) > 2:
+                self.policy = arg[2]
+            if len(arg) > 3:
+                self.multi = arg[3]
+        elif code == 21 and len(arg) == 8:
+            self.tuning = arg
+        elif code == 37 and len(arg) == 4:
+            pin = int.from_bytes(arg, "little")
+            if pin != 0 and not 100000 <= pin <= 999999:
+                return [INVALID]
+            self.pin = pin
+        elif code == 41 and b":" in arg:
+            key, value = arg.split(b":", 1)
+            if key not in self.variables or not value.isdigit():
+                return [INVALID]
+            if int(value) > (1 if key == b"gps" else 86400):
+                return [INVALID]
+            self.variables[key] = value
+        elif code == 58 and len(arg) in (1, 2):
+            self.auto = arg if len(arg) == 2 else arg + self.auto[1:]
+        elif code == 61 and len(arg) == 2 and not arg[0] and arg[1] < 3:
+            self.path_mode = arg[1]
+        elif code == 63 and len(arg) in (0, 47):
+            if arg and (not arg[0] or arg[30]):
+                return [INVALID]
+            self.scope = arg
+        elif code == 54 and (arg in (bytes([1]), bytes([0])) or len(arg) == 17 and not arg[0]):
+            self.override = arg
+        elif (code == 19 and arg == b"reboot") or (code == 51 and arg == b"reset"):
+            if code == 51:
+                on_web = self.on_web
+                self.__init__(self.password, self.clients)
+                self.on_web = on_web
+            self.people = {key: row for key, row in self.people.items() if row[32]}
+            self.anon_slots.clear()
+            self.restarting = True
+            return []
+        elif code == 11 and len(arg) == 11:
+            freq, bw, sf, cr, repeat = struct.unpack("<IIBBB", arg)
+            if repeat and freq not in (433000, 869495, 918000):
+                return [INVALID]
+            if not (300000 <= freq <= 2500000 and 7000 <= bw <= 500000 and 5 <= sf <= 12 and 5 <= cr <= 8):
+                return [INVALID]
+            self.params, self.repeat = arg[:10], arg[10]
+        elif code == 12 and len(arg) == 1:
+            self.power = struct.unpack("b", arg)[0]
+        elif code == 6 and len(arg) == 4:
+            seconds = int.from_bytes(arg, "little")
+            if seconds < now() + self.clock_offset:
+                return [INVALID]
+            self.clock_offset = seconds - now()
+        elif code != 7 or arg not in (bytes([0]), bytes([1])):
+            return [INVALID if code in COMMANDS else UNSUPPORTED]
+        return [OK]
+
+    def meshcomod(self, timestamp, text, writer):
+        """Accepted and confirmed at once. Replies go into the history, one frame per 160 bytes."""
+        reply = self.web_command(text) or (
+            "wifi mac: AA:BB:CC:DD:EE:01\nble mac: AA:BB:CC:DD:EE:02" if text == "mac" else
+            OTA_START if text == "ota start" else HELP)
+        while reply:
+            take = len(reply) if len(reply) <= 160 else reply.rfind("\n", 0, 160) + 1
+            self.store(message(MESHCOMOD, reply[:take], path=255))
+            reply = reply[take:]
+        self.broadcast(WAITING, but=writer)
+        return [struct.pack("<BB4sI", 6, 0, timestamp, 1), bytes([130]) + timestamp + bytes(4), WAITING]
+
+    def announce(self, writer):
+        if writer not in self.clients or self.updating:
+            return
+        if self.new[:32] not in self.people:
+            if not (self.manual & 1) or self.auto[0] & (1 << self.new[32]):
+                self.people[self.new[:32]] = self.new
+            send_frame(writer, bytes([138]) + self.new)
+
+    async def pushes(self, interval, ready):
+        """Radio traffic, once for all browsers, while at least one is connected."""
+        await asyncio.sleep(1)
+        count = 0
+        while True:
+            await asyncio.sleep(interval)
+            await ready.wait()
+            timestamp = now()
+            stamp = struct.pack("<I", timestamp)
+            loop = asyncio.get_running_loop()
+            # The raw logs precede their waiting pushes. Deliver a second
+            # path later, without another queue entry or notification.
+            target = next((i for i, slot in enumerate(self.slots) if any(slot)), None)
+            peer = self.live_dm if target is not None else next(iter(self.people), None)
+            if peer in self.people:
+                self.live_dm = None
+                body = "I can hear you from the ridge."
+                secret = hashlib.sha256(peer + bytes([99])*32).digest()
+                payload = bytes([99]) + peer[:1] + encrypted(secret, stamp + b"\0" + body.encode())
+                self.broadcast(bytes.fromhex("88 f5 a1 09 02 02 12") + payload)
+                self.store(message(peer, body, timestamp=timestamp))
+                self.broadcast(WAITING)
+                loop.call_later(0.25, self.broadcast, bytes.fromhex("88 07 a6 09 01 02") + payload)
+            if target is not None:
+                count += 1
+                body = f"River: Signal check {count}"
+                payload = group_payload(self.slots[target][32:], stamp, body.encode())
+                self.broadcast(bytes.fromhex("88 f5 a1 15 43 0202 a4be 0303") + payload)
+                self.store(message(target, body, path=0x43, timestamp=timestamp))
+                self.broadcast(WAITING)
+                loop.call_later(0.15, self.broadcast, bytes.fromhex("88 09 a7 15 01 12") + payload)
+                late = bytes.fromhex("88 e4 98 14 12340000 42 0202 3412") + payload
+                loop.call_later(0.50, self.broadcast, late)
+                loop.call_later(0.60, self.broadcast, late)  # same route, still one path
+
+
+def send_frame(writer, payload, opcode=2):
+    if writer.is_closing():
+        return
+    n = len(payload)
+    length = bytes([n]) if n < 126 else struct.pack("!BH", 126, n)
+    writer.write(bytes([128 | opcode]) + length + payload)
+
+
+def respond(writer, status, body=b"", **headers):
+    lines = [f"HTTP/1.1 {status} {HTTPStatus(status).phrase}", f"Content-Length: {len(body)}", "Connection: close"]
+    lines.extend(f"{key}: {value}" for key, value in {**SAFETY, **headers}.items())
+    writer.write(("\r\n".join(lines) + "\r\n\r\n").encode() + body)
+
+
+def authority(host, port):
+    return host if port == 80 else f"{host}:{port}"
+
+
+def checked_host(headers, port):
+    value = headers.get("host", "").lower()
+    return next((host for host in ("127.0.0.1", "localhost") if value == authority(host, port)), None)
+
+
+def accepts_gzip(value):
+    """CompanionWebRequest::acceptsGzip."""
+    any_coding = False
+    for item in value.lower().split(","):
+        name, *rest = [part.strip() for part in item.split(";")]
+        allowed = not (rest and re.fullmatch(r"q=0(\.0*)?", rest[0]))
+        if name == "gzip":
+            return allowed
+        if name == "*":
+            any_coding = allowed
+    return any_coding
+
+
+def within_limits(head, body):
+    """CompanionWebRequestLimit. The radio resets the connection of anything larger."""
+    first, *lines = head.decode("latin1").strip().split("\r\n")
+    return (len(first) < MAX_FIRST_LINE and len(lines) <= MAX_HEADERS
+            and body.count(b"&") + body.count(b"\0") < MAX_FIELDS and len(head) + len(body) <= MAX_REQUEST)
+
+
+class Mock:
+    def __init__(self, args):
+        self.args = args
+        self.radio = Radio(args.password)
+        self.radio.on_web = self.set_web
+        self.update_page = False  # `ota start`: another server has the HTTP port
+        self.owners = {}  # writer of each browser to its session
+        self.pushes = None
+        self.ready = asyncio.Event()  # not set while an update keeps the main loop waiting
+        self.ready.set()
+        self.down_until = 0
+        self.ws_running = False
+        self.listening = self.http_open = True  # an update can stop both
+        self.starter = None  # the browser that started the update
+        self.sessions = {}
+        self.tickets = {}
+        self.locked = self.failures = 0
+        page = shipped_page()
+        self.page = None if args.no_ui else compress(page)
+        self.etag = etag(self.page or b"", page, args.ws_port)
+        self.policy = policy(page) + "{}:" + str(args.ws_port)
+
+    def revoke(self, sid):
+        self.sessions.pop(sid, None)
+        self.tickets = {key: value for key, value in self.tickets.items() if value[0] != sid}
+        for writer in [writer for writer, owner in self.owners.items() if owner == sid]:
+            self.close(writer, 1008, b"session ended")
+
+    def close(self, writer, code, reason=b""):
+        send_frame(writer, struct.pack("!H", code) + reason, 8)
+        writer.close()
+        self.leave(writer)
+
+    def leave(self, writer):
+        self.owners.pop(writer, None)
+        self.radio.clients.pop(writer, None)
+        if not self.owners and self.pushes:
+            self.pushes.cancel()
+            self.pushes = None
+
+    def restart(self, seconds=0, silent=False):
+        """No close frame, no session left, and nothing listens for a while.
+
+        silent: a browser only notices when it sends something, as after esp_restart().
+        """
+        self.radio.start = time.monotonic()
+        self.radio.restarting = self.radio.updating = False
+        self.sessions.clear()
+        self.tickets.clear()
+        for writer in list(self.owners):
+            if not silent:
+                writer.transport.abort()
+            self.leave(writer)
+        self.down_until = time.monotonic() + seconds
+        self.resume()
+
+    def update(self, order):
+        """An update, as MultiTransportCompanionInterface::prepareForHttpOta() leaves the browsers.
+
+        by: "tcp" for an app on TCP, "other" for another WebSocket client. Otherwise a browser started it: the one
+        with this client id, or the first one. Only that browser gets the lines.
+        notice: false leaves out the line for the other browsers, as older firmware does.
+        http: true leaves the HTTP port open, as firmware does that only stops its WebSocket server.
+        """
+        if not self.radio.updating:
+            by = order.get("by")
+            self.ready.clear()
+            self.radio.updating = True
+            self.listening = False
+            self.http_open = order.get("http", False)
+            self.starter = None if by in ("tcp", "other") else next(
+                (writer for writer in self.owners if by in (None, self.radio.clients[writer])), None)
+            for writer in list(self.owners):
+                if writer is not self.starter and order.get("notice", True):
+                    self.line(writer, "OTA: started by another client")
+                if by == "tcp":
+                    writer.close()
+                    self.leave(writer)
+        for line in order["update"]:
+            self.line(self.starter, line)
+
+    @staticmethod
+    def line(writer, text):
+        if writer:
+            send_frame(writer, bytes([0x8c, 0]) + bytes(4) + text.encode()[:170])
+
+    def resume(self):
+        self.radio.updating = False
+        self.listening = self.http_open = True
+        self.starter = None
+        self.ready.set()
+
+    def set_web(self, on):
+        """`set web.enabled`. Off ends all sessions, and the browsers are closed at their next check."""
+        self.radio.web = on
+        if on:
+            return
+        self.sessions.clear()
+        self.tickets.clear()
+        for writer in list(self.owners):
+            asyncio.get_running_loop().call_later(0.5, lambda writer=writer: writer in self.owners
+                                                  and self.close(writer, 1008, b"session ended"))
+
+    def control(self, order):
+        """What a test can make happen from outside. Returns the client ids that are connected."""
+        if "update" in order:
+            self.update(order)
+        if "resume" in order:
+            self.resume()  # the update failed
+        if "web" in order:
+            self.set_web(order["web"])  # over USB
+        if "update_page" in order:
+            self.update_page = order["update_page"]
+        if order.get("ws") is False:
+            # The WebSocket server stops for another reason than an update. `resume` starts it again.
+            self.listening = False
+            for writer in list(self.owners):
+                writer.close()
+                self.leave(writer)
+        if "restart" in order:
+            self.restart(order["restart"], order.get("silent", False))
+        if "rewind" in order:
+            # As if the last messages were never confirmed: they are sent again after a reconnect.
+            for client, last in self.radio.cursors.items():
+                self.radio.cursors[client] = max(0, last - order["rewind"])
+        for row in order.get("messages", []):
+            source = row["from"]
+            self.radio.store(message(bytes.fromhex(source) if isinstance(source, str) else source,
+                                     row["text"], timestamp=row["time"]))
+            self.radio.broadcast(WAITING)
+        if "response" in order:
+            self.radio.unhandled_response(bytes.fromhex(order["response"]))
+        if "push" in order:
+            self.radio.broadcast(bytes.fromhex(order["push"]))  # as it is, also when it is no valid frame
+        if "close" in order:
+            for writer in list(self.owners):
+                self.close(writer, order["close"])
+        return {"clients": sorted(self.radio.clients.values())}
+
+    def expire(self):
+        t = time.monotonic()
+        for sid in self.owners.values():
+            if sid in self.sessions:
+                self.sessions[sid] = t + 86400  # an open socket counts as activity
+        for sid in list(self.sessions):
+            if self.sessions[sid] <= t:
+                self.revoke(sid)
+        self.tickets = {key: value for key, value in self.tickets.items() if value[1] > t}
+        return t
+
+    async def expire_idle(self):
+        while True:
+            await asyncio.sleep(1)
+            self.expire()
+
+    def http(self, writer, method, path, headers, body):
+        extra = {"Content-Type": "application/json", "Cache-Control": "no-store"}
+
+        def reply(status, **fields):
+            respond(writer, status, json.dumps({"ok": status == 200, **fields}).encode(), **extra)
+
+        if (method, path) == ("POST", "/mock"):
+            return reply(200, **self.control(json.loads(body)))
+        if not self.http_open or not self.radio.web:
+            return
+        if self.update_page:
+            home = (method, path) == ("GET", "/")
+            return respond(writer, 200 if home else 404, b"update page" if home else b"")
+        host = checked_host(headers, self.args.port)
+        if not host:
+            return reply(421, error="invalid_request")
+        if method == "POST" and headers.get("origin") != "http://" + authority(host, self.args.port):
+            return reply(403, error="invalid_request")
+        path = path.partition("?")[0]
+        form = headers.get("content-type", "").split(";")[0] == FORM
+        if len(body) > MAX_BODY or "transfer-encoding" in headers:
+            return reply(413, error="too_large")
+        if body and not ((method, path) == ("POST", "/api/login") and form):
+            return reply(404, error="not_found")
+        if method == "GET" and path == "/" and self.page:
+            if not accepts_gzip(headers.get("accept-encoding", "")):
+                return respond(writer, 406, b"This page needs a browser that accepts gzip.\n",
+                               **{"Content-Type": "text/plain", "Cache-Control": "no-store"})
+            tag = self.etag
+            same = {"ETag": tag, "Cache-Control": "no-cache",
+                    "Content-Security-Policy": self.policy.format(headers["host"].rsplit(":", 1)[0])}
+            if tag in headers.get("if-none-match", ""):
+                return respond(writer, 304, **same)
+            return respond(writer, 200, self.page, **same,
+                           **{"Content-Encoding": "gzip", "Content-Type": "text/html; charset=utf-8"})
+        t = self.expire()
+        cookie = SimpleCookie(headers.get("cookie", "")).get("mc_session")
+        sid = cookie.value if cookie else ""
+        route = method, path
+        if route == ("POST", "/api/login"):
+            if t < self.locked:
+                return reply(429, error="locked", retry_s=math.ceil(self.locked - t))
+            supplied = parse_qs(body.decode(errors="replace")).get("password", []) if form else []
+            if not supplied or not secrets.compare_digest(supplied[0].encode(), self.radio.password.encode()):
+                self.failures += 1
+                if self.failures >= 5:
+                    wait = min(300, 5 << min(self.failures - 5, 6))
+                    self.locked = t + wait
+                    return reply(429, error="locked", retry_s=wait)
+                return reply(401, error="bad_password")
+            self.failures = 0
+            if len(self.sessions) >= 4:
+                self.revoke(min(self.sessions, key=self.sessions.get))
+            sid = secrets.token_hex(16)
+            self.sessions[sid] = t + 86400
+            extra["Set-Cookie"] = f"mc_session={sid}; Path=/; HttpOnly; SameSite=Strict"
+            return reply(200)
+        if route == ("POST", "/api/logout"):
+            self.revoke(sid)
+            extra["Set-Cookie"] = "mc_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
+            return reply(200)
+        if route not in (("GET", "/api/session"), ("POST", "/api/ws-ticket")):
+            return reply(404, error="not_found")
+        if not (self.ws_running and self.listening):
+            return reply(503, error="ws_unavailable")
+        if sid not in self.sessions:
+            return reply(401, error="unauthorized")
+        self.sessions[sid] = t + 86400
+        if route == ("GET", "/api/session"):
+            return reply(200, ws_port=self.args.ws_port, ws_path="/companion", fw="1.0 mock",
+                         node=self.radio.name.decode(errors="replace"))
+        if len(self.tickets) >= 4:
+            return reply(429, error="tickets_full")
+        ticket = secrets.token_hex(16)
+        self.tickets[ticket] = (sid, t + 30)
+        return reply(200, ticket=ticket, ttl_s=30)
+
+    async def ws(self, reader, writer, method, path, headers):
+        url = urlsplit(path)
+        host = checked_host(headers, self.args.ws_port)
+        key = headers.get("sec-websocket-key")
+        if (not host or method != "GET" or headers.get("origin") != "http://" + authority(host, self.args.port)
+                or not key or url.path != "/companion" or headers.get("sec-websocket-protocol") != PROTOCOL
+                or headers.get("upgrade", "").lower() != "websocket" or headers.get("sec-websocket-version") != "13"):
+            return respond(writer, 401)
+        t = self.expire()
+        ticket = parse_qs(url.query).get("t", [""])[0]
+        sid, _ = self.tickets.pop(ticket, ("", 0))
+        if sid not in self.sessions:
+            return respond(writer, 401)
+        self.sessions[sid] = t + 86400
+        digest = hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+        accept = base64.b64encode(digest).decode()
+        writer.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                      f"Sec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: {PROTOCOL}\r\n\r\n").encode())
+        if len(self.owners) >= BROWSER_PLACES:
+            send_frame(writer, struct.pack("!H", 4001) + b"busy", 8)
+            return
+        self.owners[writer] = sid
+        # The default id belongs to the place, until the browser sends its own.
+        self.radio.clients[writer] = next(f"ws-{i}" for i in range(BROWSER_PLACES)
+                                          if f"ws-{i}" not in self.radio.clients.values())
+        self.pushes = self.pushes or asyncio.create_task(self.radio.pushes(self.args.interval, self.ready))
+        asyncio.get_running_loop().call_later(1, self.radio.announce, writer)
+        try:
+            while True:
+                flags, length = await reader.readexactly(2)
+                opcode = flags & 15
+                size = length & 127
+                if size == 126:
+                    size = int.from_bytes(await reader.readexactly(2), "big")
+                if not length & 128 or flags & 240 != 128:
+                    send_frame(writer, struct.pack("!H", 1002), 8)
+                    return
+                if length & 127 == 127 or size > 176:
+                    send_frame(writer, struct.pack("!H", 1009), 8)
+                    return
+                mask = await reader.readexactly(4)
+                data = bytes(b ^ mask[i % 4] for i, b in enumerate(await reader.readexactly(size)))
+                waiting = writer in self.owners
+                await self.ready.wait()
+                if writer not in self.owners:
+                    # What arrived before a silent restart is lost. The next data gets a reset.
+                    if waiting:
+                        await reader.read(1)
+                    return
+                if opcode == 8:
+                    send_frame(writer, data, 8)
+                    return
+                if opcode == 9:
+                    send_frame(writer, data, 10)
+                elif opcode == 10:
+                    continue
+                elif opcode != 2 or not size:
+                    send_frame(writer, struct.pack("!H", 1003), 8)
+                    return
+                else:
+                    for frame in self.radio.command(data, writer):
+                        send_frame(writer, frame)
+                    if self.radio.restarting:
+                        self.restart(silent=True)
+                        # A browser only notices when it sends something. That gets a reset.
+                        await reader.read(1)
+                        writer.transport.abort()
+                        return
+                await writer.drain()
+        finally:
+            self.leave(writer)
+
+    async def handle(self, reader, writer):
+        try:
+            if time.monotonic() < self.down_until:
+                return
+            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)
+            start, *lines = head.decode("latin1").strip().split("\r\n")
+            method, path, _ = start.split()
+            headers = {}
+            for line in lines:
+                name, value = line.split(":", 1)
+                name = name.lower()
+                headers[name] = value.strip() if name not in headers else headers[name] + ", " + value.strip()
+            if writer.get_extra_info("sockname")[1] == self.args.ws_port:
+                if not self.listening:
+                    return
+                await self.ws(reader, writer, method, path, headers)
+            else:
+                length = int(headers.get("content-length", 0))
+                if not 0 <= length <= 4096:
+                    return
+                body = await asyncio.wait_for(reader.readexactly(length), 10)
+                # The radio does not read a body that is too long, it only answers.
+                if path != "/mock" and not within_limits(head, body if length <= MAX_BODY else b""):
+                    return writer.transport.abort()
+                self.http(writer, method, path, headers, body)
+        except (ConnectionError, asyncio.IncompleteReadError, asyncio.TimeoutError, asyncio.LimitOverrunError, ValueError):
+            pass
+        finally:
+            writer.close()
+            with suppress(ConnectionError):
+                await writer.wait_closed()
+
+
+async def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--ws-port", type=int, default=8765)
+    parser.add_argument("--password", default="meshcore")
+    parser.add_argument("--interval", type=float, default=15)
+    parser.add_argument("--no-ui", action="store_true")
+    args = parser.parse_args()
+    if args.ws_port == args.port:
+        parser.error("Use distinct HTTP and WebSocket ports")
+    if args.interval <= 0:
+        parser.error("Use a positive push interval")
+    mock = Mock(args)
+    http = await asyncio.start_server(mock.handle, "127.0.0.1", args.port)
+    try:
+        ws = await asyncio.start_server(mock.handle, "127.0.0.1", args.ws_port)
+    except OSError:
+        print(f"Cannot listen on WebSocket port {args.ws_port}", flush=True)
+        async with http:
+            await http.serve_forever()
+        return
+    mock.ws_running = True
+    print(f"Serving http://{authority('127.0.0.1', args.port)} with WebSocket port {args.ws_port}", flush=True)
+    async with http, ws:
+        await asyncio.gather(http.serve_forever(), ws.serve_forever(), mock.expire_idle())
+
+
+if __name__ == "__main__":
+    with suppress(KeyboardInterrupt):
+        asyncio.run(main())
