@@ -3,7 +3,7 @@
 // The history behind the graphs of the Status page: storing, thinning out, reading, counters, gaps and restarts.
 const assert = require("node:assert/strict");
 globalThis.Companion = require("../webui/companion/protocol.js");
-const {Samples, Sampler, mergeSamples, packSamples, unpackSamples} = require("../webui/companion/samples.js");
+const {Samples, Sampler, Heard, mergeSamples, packSamples, unpackSamples} = require("../webui/companion/samples.js");
 globalThis.mergeSamples = mergeSamples;
 const {graphSteps, graphScale} = require("../webui/companion/graphs.js");
 
@@ -141,6 +141,7 @@ const answers = (sampler, minute, {uptime, tx, rx, received, sent, errors = 0}) 
   assert.deepEqual([last.used, last.own, last.received, last.sent, last.errors, last.reset], [10, 1 / 60 * 100, 4, 1, 0, M + 3]);
   answers(sampler, M + 5, {uptime:90, tx:1, rx:5, received:4, sent:1});
   assert.equal(samples.rows.at(-1).reset, undefined);
+  assert.deepEqual(sampler.opened, {received:36, sent:2});
   // Away for an hour: a gap stays a gap.
   answers(sampler, M + 65, {uptime:3690, tx:50, rx:500, received:400, sent:9});
   assert.equal(samples.rows.at(-1).t, M + 5);
@@ -184,6 +185,38 @@ const answers = (sampler, minute, {uptime, tx, rx, received, sent, errors = 0}) 
     const ticks = graphScale(values, .1);
     assert(ticks.length >= 2 && ticks.length <= 6 && ticks[0] <= Math.min(...values) && ticks.at(-1) >= Math.max(...values), JSON.stringify([values, ticks]));
   }
+}
+
+{
+  // Who is on the air. Flood packets end their path with the repeater that was heard.
+  const heard = new Heard("ff".repeat(32)), start = 1_000_000;
+  const packet = (header, path, payload, code = []) => Uint8Array.from([0x88, 20, 200, header, ...code, path.length, ...path, ...payload]);
+  const advert = (first, type, name) => [first, ...Array(31).fill(first), 1, 2, 3, 4, ...Array(64).fill(9), 0x80 | type, ...Buffer.from(name)];
+  const contacts = [{key:"a1" + "00".repeat(31), name:"Anna"}, {key:"b2" + "00".repeat(31), name:"Bert"}, {key:"b2" + "11".repeat(31), name:"Bob"}];
+  const hear = (data, time = start) => heard.hear(data, time, contacts);
+  hear(packet(0x11, [1, 2], advert(0x33, 2, "Tower")));
+  hear(packet(0x11, [1, 3], advert(0x33, 2, "Tower")));
+  assert.equal(heard.repeaters(start), 2);
+  assert.deepEqual(heard.senders(), [["Tower", 1]], "copies of one packet count once");
+  // Direct from a repeater, and with transport codes.
+  hear(packet(0x12, [], advert(0x44, 2, "Near")));
+  hear(packet(0x14, [9], [7, 1, 1, ...Array(16).fill(1)], [1, 2, 0, 0]));
+  assert.equal(heard.repeaters(start), 4);
+  // A hash of two bytes of the same repeater is not another one.
+  heard.hear(Uint8Array.from([0x88, 0, 0, 0x15, 0x41, 9, 8, 5, 5, 5]), start, contacts);
+  assert.equal(heard.repeaters(start), 4);
+  // Text of one byte hash: a name only when one contact fits.
+  hear(packet(0x09, [2], [0x10, 0xa1, 1, 2, ...Array(16).fill(1)]));
+  hear(packet(0x09, [2], [0x10, 0xb2, 1, 2, ...Array(16).fill(1)]));
+  hear(packet(0x09, [2], [0x10, 0xff, 1, 2, ...Array(16).fill(1)]));
+  heard.said({id:0, body:"Anna: hi"});
+  heard.said({id:0, body:"no name"});
+  assert.deepEqual(heard.senders(), [["Anna", 2], ["b2", 1], ["Near", 1], ["Tower", 1]]);
+  // An hour later only what was heard since. Damaged packets change nothing.
+  hear(packet(0x11, [3], advert(0x55, 1, "Late")), start + 3000000);
+  hear(Uint8Array.from([0x88, 0, 0]));
+  hear(Uint8Array.from([0x88, 0, 0, 0x11, 0xff, 1]));
+  assert.equal(heard.repeaters(start + 3700000), 1);
 }
 
 console.log("History samples passed.");

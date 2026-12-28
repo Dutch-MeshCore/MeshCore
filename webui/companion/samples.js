@@ -131,11 +131,14 @@ const sampleRise = (now, before, name, restarted) => now[name] - (restarted || n
 // Makes rows of what the radio answers, whoever asked for it. Stays when the connection is made again.
 class Sampler {
   constructor(key, storage) {
-    Object.assign(this, {key, samples:new Samples(key, storage), last:[]});
+    Object.assign(this, {key, samples:new Samples(key, storage), heard:new Heard(key), last:[], opened:{received:0, sent:0}});
   }
 
   see(stats, at) {
-    if (stats.type < 3) this.last[stats.type] = {...stats, at};
+    const before = this.last[stats.type];
+    if (stats.type > 2) return;
+    if (stats.type === 2 && before) for (const name in this.opened) this.opened[name] += sampleRise(stats, before, name);
+    this.last[stats.type] = {...stats, at};
   }
 
   // What must be asked for a row of now.
@@ -162,6 +165,60 @@ class Sampler {
     const start = Math.floor((core.at / 1000 - core.uptime) / 60), {rows} = this.samples.sync();
     if (start > (rows[0]?.t ?? before.t) && !rows.some(old => Math.abs(old.reset - start) < 5)) row.reset = start;
     this.samples.add(row);
+  }
+}
+
+// Who is on the air, from the packets that the radio passes on. Only while the page is open.
+class Heard {
+  constructor(self) {
+    Object.assign(this, {self, near:new Map(), counts:new Map(), known:new Set()});
+  }
+
+  count(name) {
+    const count = this.counts.get(name) || 0;
+    if (count || this.counts.size < 500) this.counts.set(name, count + 1);
+  }
+
+  // A channel message only has the name that its sender chose.
+  said({id, body}) {
+    const end = body.indexOf(": ");
+    if (typeof id === "number" && end > 0) this.count(body.slice(0, end));
+  }
+
+  // b: the pushed frame, with the packet from byte 3. Its layout is in Packet.h.
+  hear(b, at, contacts) {
+    const route = b[3] & 3, type = b[3] >> 2, i = route % 3 ? 4 : 8, path = b[i];
+    const width = 1 + (path >> 6), size = (path & 63) * width, start = i + 1 + size;
+    if (type > 15 || !(path < 192) || size > 64 || start + 2 > b.length) return;
+    const hex = (from, length) => Companion.hex(b.slice(from, from + length));
+    const advert = type === 4 && b.length > start + 100, flags = b[start + 100];
+    // Each repeater adds itself to a flood packet, so the last one is the one that was heard.
+    if (route < 2 && size) this.near.set(hex(start - width, width), at);
+    else if (advert && !size && (flags & 15) === 2) this.near.set(hex(start, 32), at);
+
+    const key = advert ? hex(start, 32) : [0, 1, 2, 8].includes(type) ? hex(start + 1, 1) : "";
+    // Channel messages count when they are read, the other types do not say who sent them.
+    if (!key || this.self.startsWith(key)) return;
+    const packet = type + hex(start, 40);
+    if (this.known.has(packet)) return;
+    this.known.add(packet);
+    if (this.known.size > 200) this.known.delete(this.known.values().next().value);
+    const known = [...contacts].filter(contact => contact.key.startsWith(key));
+    // The name is after the position, if there is one.
+    const name = advert && flags > 127 && new TextDecoder().decode(b.slice(start + (flags & 16 ? 109 : 101)));
+    this.count(name || (known.length === 1 && known[0].name) || key.slice(0, 8));
+  }
+
+  // How many in the last hour. A short hash and a longer one can be the same repeater.
+  repeaters(at) {
+    for (const [hash, time] of this.near) if (at - time > 3600000) this.near.delete(hash);
+    const all = [...this.near.keys()];
+    return all.filter(hash => !all.some(other => other !== hash && other.startsWith(hash))).length;
+  }
+
+  // The five that were heard most.
+  senders() {
+    return [...this.counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5);
   }
 }
 
@@ -198,4 +255,4 @@ function followRadio({link, device, sampler, isCurrent}) {
   const timer = setInterval(tick, 10000);
 }
 
-if (typeof module !== "undefined") module.exports = {Samples, Sampler, mergeSamples, packSamples, unpackSamples, followRadio};
+if (typeof module !== "undefined") module.exports = {Samples, Sampler, Heard, mergeSamples, packSamples, unpackSamples, followRadio};

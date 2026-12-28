@@ -227,6 +227,7 @@
         const pushed = new Uint8Array(event.data)[0] >= 128;
         try {
           const frame = parse(event.data);
+          if (frame.code === 0x88) sampler?.heard.hear(new Uint8Array(event.data),Date.now(),contacts.values());
           if (frame.line !== undefined) return this.update(frame.line);
           if (this.updating) this.update();
           this.watch();
@@ -596,6 +597,7 @@
           }
           this.rx.match(message,self,slots,Date.now());
           if (message.body === undefined) continue;
+          if (this.rx.live) sampler?.heard.said(message);
           if (message.type === 1 && typeof message.id === "string") {
             this.admin.receive(message);
             continue;

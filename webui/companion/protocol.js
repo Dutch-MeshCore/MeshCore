@@ -690,6 +690,6 @@ const Companion = (() => {
     return rows;
   }
   return {cmd, parse, hashtag, regionKey, publicChannelKey, byteLength, channelAccess, telemetryAccess, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
-    aesDecrypt, hmac, transportCode, cipherLength, repeatWindow, recordRepeat};
+    hex, aesDecrypt, hmac, transportCode, cipherLength, repeatWindow, recordRepeat};
 })();
 if (typeof module !== "undefined") module.exports = Companion;
