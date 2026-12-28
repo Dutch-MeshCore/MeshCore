@@ -79,6 +79,7 @@ The connection is not encrypted. Use the page on a network that you trust.
 | Default Region | The region that your messages carry, such as `nl-nh`. The name is enough: the key follows from it, as on a repeater. Names that start with `$` (private regions) are refused: repeaters cannot store a key for them yet. |
 | Message Filter | The [receive filter](companion_filter_reference.md) as a form, with counters. |
 | Filter Templates | Ready-made filter settings, see below. |
+| Screen and Buzzer, GPS, Battery | Forms for the board itself, under Settings. The page asks for them when you open Settings and shows only what the radio answers. See below. |
 | Save and Restore | The settings of the radio as a file, see below. |
 | Firmware Update | The radio looks for a new version and installs it by itself. |
 | Language | English, Dutch or German. Starts with the language of the browser. |
@@ -126,6 +127,18 @@ own filter settings first" to start clean. When the rules do not all fit, nothin
 A template holds values and no commands. The page checks each value and makes the commands itself.
 
 ---
+
+### Screen, GPS and battery
+
+- **Screen and Buzzer**: the buzzer, how long the screen stays on, the clock, the names in the list of nearby nodes,
+  what the GPS button does, the backlight and e-paper. The radio does not say which kind of screen it has, so the last
+  two are also there on a screen without them, where they do nothing. The commands are in
+  [companion_cli.md](companion_cli.md).
+- **GPS**: on or off, how often it looks for the position, when it gives up the first search, and what it found last.
+  These replace `gps` and `gps_interval` under Custom Variables. A radio that does not answer `gps` keeps those.
+- **Battery**: type the voltage that a meter shows. The page takes the multiplier of the radio (`adc.multiplier`), times
+  that voltage, divided by what the radio measures at that moment. More than twice or less than half of what the radio
+  measures is refused as a typing error. "Back to the value of the board" undoes it.
 
 ### Save and Restore
 

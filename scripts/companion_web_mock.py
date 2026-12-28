@@ -166,10 +166,12 @@ class Radio:
         self.clients = {} if clients is None else clients
         self.settings = {"buzzer": "on", "ui.auto_off_delay": "15", "ui.auto_off_keep_msgs": "0",
                          "ui.auto_off_blank": "0", "ui.show_clock": "0", "ui.backlight_delay": "15", "ui.backlight_on_keys": "0",
-                         "ui.backlight_on_msgs": "0", "ui.gps_action": "toggle",
+                         "ui.backlight_on_msgs": "0", "ui.gps_action": "toggle", "ui.nd_name": "1", "ui.max_partial": "0",
                          "af": "1", "dutycycle": "50.0% (manual)", "int.thresh": "0", "rxdelay": "0", "multi.acks": "0", "cad": "on",
                          "radio.rxgain": "on", "radio.fem.rxgain": "on", "wifi.ssid": "Trail Wi-Fi",
                          "wifi.enabled": "1", "tz.offset": "1.0", "snmp": "off"}
+        self.gps = {"on": True, "period": 60, "firstfix": 0}  # None: a board without
+        self.multiplier, self.battery = 1.5, 3910  # 0: a board without. The voltage goes with it.
         self.web = True  # web.enabled, see Mock.set_web
         self.login = True  # web.login, see Mock.set_login
         self.on_web = self.on_login = None
@@ -595,6 +597,41 @@ class Radio:
             return f"> web={where} browsers={len(self.clients)} free=91816 block=40960 lowest=30000"
         return None
 
+    def gps_command(self, words):
+        """CommonGpsPrefs::handleCommand, with a position that was found a while ago."""
+        gps = self.gps
+        if not gps:
+            return "Error, gps provider not found"
+        mode = f"periodic ({gps['period']}s)" if gps["period"] else "continuous"
+        if not words:
+            return f"> on, waiting, 7 sats 3m ago, {mode}" if gps["on"] else f"> off, {mode}"
+        key, value = (words + [""])[:2]
+        if key in ("on", "off"):
+            gps["on"] = key == "on"
+        elif key == "fix":
+            return "> Fix 3m ago (7 sat): 47.500000, -122.250000"
+        elif key == "once":
+            return "OK - waking gps"
+        elif key in ("period", "firstfix"):
+            if not value:
+                return f"> {gps[key]}" if gps[key] else "> 0 (" + ("continuous" if key == "period" else "no limit") + ")"
+            gps[key] = int(value)
+            gps["on"] = gps["on"] or key == "period"
+        else:
+            return "Unknown command"
+        return "OK"
+
+    def adc_command(self, value):
+        if not self.multiplier:
+            return "Error: unsupported"
+        if not value:
+            return f"> {self.multiplier:.3f}"
+        if not 0 <= float(value) <= 10:
+            return "Error, must be from 0 to 10"
+        before, self.multiplier = self.multiplier, float(value) or 1.5
+        self.battery = round(self.battery * self.multiplier / before)
+        return f"OK - multiplier set to {self.multiplier:.3f}" if float(value) else "OK - using default board multiplier"
+
     def cli(self, line, data):
         """The replies of MyMesh::handleCommand and the V4 board for what the page sends."""
         verb, key, value = (line.split(" ", 2) + ["", ""])[:3]
@@ -605,6 +642,10 @@ class Radio:
             return self.temp_radio(line[10:])
         if line == "get tempradio":
             return self.temp_state()
+        if verb == "gps":
+            return self.gps_command(line.split()[1:])
+        if key == "adc.multiplier" and verb in ("get", "set"):
+            return self.adc_command(value)
         if verb in ("get", "set") and key in UNSUPPORTED_KEYS:
             return "Error: unsupported"
         if line.split(" ")[0] == "filter":
@@ -641,6 +682,9 @@ class Radio:
         }
         if line in replies:
             return replies[line]
+        if line in ("get ui.auto_off_delay", "get ui.backlight_delay") and key in self.settings:
+            seconds = int(self.settings[key])
+            return f"> {seconds} seconds" if seconds >= 0 else "> always on (-1)" if seconds == -1 else "> disabled (<-1)"
         if verb == "get" and key in self.settings and not value:
             return "> " + self.settings[key]
         if line.startswith("set name ") and 0 < len(data[9:]) <= 31:
@@ -771,7 +815,7 @@ class Radio:
             return [bytes([139, 0]) + self.key[:6] + bytes.fromhex("00 74 0187 00 67 00d2 01 68 69")]
         if code == 56 and len(arg) == 1:
             if arg[0] == 0:
-                return [struct.pack("<BBHIHB", 24, 0, 3910, int(time.monotonic() - self.start), 0, 0)]
+                return [struct.pack("<BBHIHB", 24, 0, self.battery, int(time.monotonic() - self.start), 0, 0)]
             if arg[0] == 1:
                 return [struct.pack("<BBhbbII", 24, 1, -117, -92, -11, *self.air)]
             if arg[0] == 2:
@@ -794,7 +838,7 @@ class Radio:
         if code == 64:
             return [bytes([28]) + self.scope]
         if code == 20:
-            return [struct.pack("<BHII", 12, 3910, 112, 1024)]
+            return [struct.pack("<BHII", 12, self.battery, 112, 1024)]
         if code == 31 and len(arg) == 1:
             return [bytes([18]) + arg + self.slots[arg[0]] if arg[0] < len(self.slots) else MISSING]
         if code == 32 and len(arg) == 49 and arg[0] < len(self.slots):
@@ -1122,6 +1166,11 @@ class Mock:
             self.radio.private = bytes.fromhex(order["private"])
         if "keys" in order:
             self.radio.keys = order["keys"]  # off, invalid or full
+        if order.get("bare"):
+            # A board without screen, buzzer, GPS and battery meter.
+            radio = self.radio
+            radio.settings = {key: value for key, value in radio.settings.items() if key != "buzzer" and not key.startswith("ui.")}
+            radio.gps, radio.multiplier = None, 0
         if "store_delay" in order:
             self.radio.store_delay = order["store_delay"]  # adverts keep coming in
         if "store" in order:

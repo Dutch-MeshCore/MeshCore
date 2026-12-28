@@ -41,6 +41,7 @@ ASSETS = {
     '<script src="regions.js"></script>': ("regions.js", "script"),
     '<script src="chatoptions.js"></script>': ("chatoptions.js", "script"),
     '<script src="backup.js"></script>': ("backup.js", "script"),
+    '<script src="hardware.js"></script>': ("hardware.js", "script"),
     '<script src="qr.js"></script>': ("qr.js", "script"),
     '<script src="share.js"></script>': ("share.js", "script"),
     '<script src="console.js"></script>': ("console.js", "script"),

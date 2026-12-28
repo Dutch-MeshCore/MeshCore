@@ -225,7 +225,7 @@ const cases = {
 
   async "mock answers like the firmware"(page) {
     const local = ["get web.password", "web.password reset"];
-    const lines = ["memory", "gps", "set txdelay 1", ...local, "SET web.password abcdefg", "set  web.password",
+    const lines = ["memory", "gps", "gps period", "get adc.multiplier", "get ui.backlight_delay", "set txdelay 1", ...local, "SET web.password abcdefg", "set  web.password",
       "web.password", "set web.enabled", "set web.enabled 2",
       "xx|get web.enabled", "xx|get tx"];
     const [[info], [unknown], [lookup], [low], rows, ...replies] = await ask(page, [[22, 3], [200], [30, ...Array(32).fill(0x4d)],
@@ -238,7 +238,7 @@ const cases = {
     const contacts = rows.filter(row => row[0] === 3).map(row => Buffer.from(row.slice(1, 33)).toString("hex"));
     assert.equal(contacts.length, rows[0][1]);
     assert.deepEqual(replies.map(([row]) => row[0]), lines.map(() => 29));
-    assert.deepEqual(replies.map(answerOf), ["Unknown command", "Unknown command", "Error: unsupported",
+    assert.deepEqual(replies.map(answerOf), ["Unknown command", "> on, waiting, 7 sats 3m ago, periodic (60s)", "> 60", "> 1.500", "> 15 seconds", "Error: unsupported",
       ...local.map(() => "ERR: only over USB or Bluetooth"), "ERR: password must be 8 to 64 bytes",
       "ERR: use set web.password <new password>", "ERR: use web.password reset", "ERR: use 0, 1, on or off", "ERR: use 0, 1, on or off", "xx|> 1", "xx|> 17"]);
   },

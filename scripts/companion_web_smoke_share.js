@@ -5,7 +5,7 @@
 //   python scripts/companion_web_mock.py --port 8089 --ws-port 8774 --interval 1000
 process.env.MOCK_URL ??= "http://127.0.0.1:8089";
 const {
-  assert, login, connected, chat, bubble, radio, run, answer, status, shorten, freshRadio, runCases
+  assert, login, connected, localLines, chat, bubble, radio, run, answer, status, shorten, freshRadio, runCases
 } = require("./companion_web_smoke_common.js");
 globalThis.T = require("../webui/companion/text.js");
 globalThis.Companion = require("../webui/companion/protocol.js");
@@ -295,7 +295,7 @@ const cases = {
     await page.check("#savePrivate");
     const asked = () => page.evaluate(() => window.sent.filter(data => data[0] === 23).length);
     await page.click("#backupSave");
-    await see(page, asks, "Whoever has the file can pose as this radio and read its direct messages.");
+    await see(page, asks, "Whoever has the file can pose as this radio.");
     await page.click(asks + " button:text-is('Cancel')");
     assert.equal(await asked(), 0);
     const {name, source} = await saved(page, true);
@@ -347,8 +347,8 @@ const cases = {
     assert.equal(await row("channels"), "1 new, 2 already on this radio");
     assert.equal(await row("filter"), "Off, 1 rule \u2192 On, 2 rules");
     assert.equal(await row("tuning"), "RX delay 0, airtime factor 1 \u2192 RX delay 2, airtime factor 3");
-    assert.equal(await row("radio"), "915.125 MHz \u00b7 62.5 kHz \u00b7 SF8 \u00b7 4/5 \u00b7 17 dBm \u00b7 path hash 1 byte \u2192 " +
-      "869.618 MHz \u00b7 62.5 kHz \u00b7 SF9 \u00b7 4/5 \u00b7 10 dBm \u00b7 path hash 2 bytes");
+    assert.equal(await row("radio"), "915.125 MHz \u00b7 62.5 kHz \u00b7 SF8 \u00b7 4/5 \u00b7 17 dBm \u00b7 Path Hash Mode 1 byte \u2192 " +
+      "869.618 MHz \u00b7 62.5 kHz \u00b7 SF9 \u00b7 4/5 \u00b7 10 dBm \u00b7 Path Hash Mode 2 bytes");
     assert.equal(await page.isVisible("#restoreIdentity"), false);
 
     // Not without a yes.
@@ -523,6 +523,92 @@ const cases = {
     await nowhere(page, secretKey, []);
   },
 
+  async "the screen, the buzzer and the GPS"(page) {
+    await enter(page);
+    // Not at the connection, only when Settings opens.
+    const asked = async () => (await localLines(page)).filter(line => /^get (ui\.(?!show_clock)|adc)|^gps/.test(line));
+    assert.deepEqual(await asked(), []);
+    await view(page, "device");
+    await page.locator("#battery").waitFor();
+    assert.match(await page.textContent("#sections"), /Screen and Buzzer.*GPS.*Battery/);
+    // The GPS has its own form now.
+    assert.equal(await page.isVisible("#custom"), false);
+    assert.equal(await page.inputValue("#screenOff"), "15");
+    assert.equal(await page.isChecked("#buzzerOn"), true);
+    assert.equal(await page.isChecked("#screenNames"), true);
+
+    const changes = async (task, message, panel) => {
+      const before = (await localLines(page)).length;
+      await task();
+      await page.click("#" + panel + " .primary");
+      await see(page, "#" + panel + " output", message);
+      return (await localLines(page)).slice(before).filter(line => /^set |^gps (on|off|\w+ \d)/.test(line));
+    };
+    // Only what changed goes to the radio.
+    assert.deepEqual(await changes(async () => {
+      await page.uncheck("#buzzerOn");
+      await page.fill("#screenOff", "30");
+      await page.selectOption("#lightTime", "-2");
+      await page.selectOption("#screenGps", "once");
+      await page.check("#paperBlank");
+    }, "Saved.", "screen"), ["set buzzer off", "set ui.auto_off_delay 30", "set ui.gps_action once", "set ui.backlight_delay -2", "set ui.auto_off_blank 1"]);
+    assert.equal(await page.inputValue("#lightTime"), "-2");
+    assert.deepEqual(await changes(async () => {}, "Saved.", "screen"), []);
+
+    assert.deepEqual(await page.locator("#gpsState dd").allTextContents(), ["Waiting for the next time", "47.500000, -122.250000", "7", "3m"]);
+    // A new period turns the GPS on, so off goes after it.
+    assert.deepEqual(await changes(async () => {
+      await page.uncheck("#gpsOn");
+      await page.fill("#gpsPeriod", "600");
+      await page.fill("#gpsLimit", "300");
+    }, "GPS saved.", "gps"), ["gps firstfix 300", "gps period 600", "gps off"]);
+    assert.deepEqual(await page.locator("#gpsState dd").allTextContents(), ["Off"]);
+    assert.deepEqual([await page.isChecked("#gpsOn"), await page.inputValue("#gpsPeriod"), await page.inputValue("#gpsLimit")], [false, "600", "300"]);
+    await page.click("#gpsOnce");
+    await see(page, "#gps output", "The GPS looks for the position. Refresh to see it.");
+    await page.click("#gpsRefresh");
+    // Still there on the next visit.
+    await page.reload();
+    await connected(page);
+    await view(page, "device");
+    await page.locator("#battery").waitFor();
+    assert.equal(await page.inputValue("#screenOff"), "30");
+    assert.equal(await page.inputValue("#lightTime"), "-2");
+    assert.equal(await page.isChecked("#paperBlank"), true);
+  },
+
+  async "calibrate the battery"(page) {
+    await enter(page);
+    await view(page, "device");
+    await page.locator("#battery").waitFor();
+    assert.deepEqual(await page.locator("#batteryState dd").allTextContents(), ["3.91 V", "1.500"]);
+    await page.fill("#batteryVolts", "4.1");
+    await page.click("#battery .primary");
+    await see(page, "#battery output", "Calibrated. The radio now measures 4.10 V.");
+    assert.deepEqual(await page.locator("#batteryState dd").allTextContents(), ["4.10 V", "1.573"]);
+    await page.fill("#batteryVolts", "12");
+    await page.click("#battery .primary");
+    await see(page, "#battery output", "That is too far from the 4.10 V that the radio measures. Check the voltage.");
+    await page.click("#batteryReset");
+    await see(page, "#battery output", "Back to the value of the board.");
+    assert.deepEqual(await page.locator("#batteryState dd").allTextContents(), ["3.91 V", "1.500"]);
+  },
+
+  async "a board without these parts"(page) {
+    await freshRadio(page);
+    await radio({bare:true});
+    await login(page);
+    await view(page, "device");
+    await page.waitForFunction(() => window.sent.some(data => String.fromCharCode(...data.slice(1)) === "get adc.multiplier"));
+    await page.locator("#custom").waitFor();
+    for (const id of ["screen", "gps", "battery"]) assert.equal(await page.isVisible("#" + id), false, id);
+    assert.doesNotMatch(await page.textContent("#sections"), /Buzzer|GPS|Battery/);
+    // Then the GPS stays where it was.
+    await page.locator("#variables input").first().fill("0");
+    await page.click("#custom .primary");
+    await see(page, "#custom output", "Variables saved.");
+  },
+
   async "the dialogs fit a phone"(page) {
     await enter(page);
     await page.setViewportSize({width:375, height:700});
@@ -540,6 +626,12 @@ const cases = {
     await page.click("#linkForm .close");
     await view(page, "channels");
     await fits("channels");
+    await view(page, "device");
+    await page.locator("#battery").waitFor();
+    await page.setInputFiles("#restoreFile", {name:"x.json", mimeType:"application/json", buffer:Buffer.from(JSON.stringify({format:"dmc-companion-config", version:1,
+      settings:{name:"W".repeat(31)}, identity:{name:"W".repeat(31), publicKey:"5a".repeat(32), privateKey:secretKey}}))});
+    await page.locator("#restoreIdentity").waitFor();
+    await fits("settings");
   }
 };
 

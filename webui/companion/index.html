@@ -458,6 +458,45 @@ try {
         <button class="primary">Save SNMP</button>
         <output></output>
       </form>
+      <form class="panel" id="screen" hidden>
+        <h3>Screen and Buzzer</h3>
+        <label class="check"><input id="buzzerOn" type="checkbox">Buzzer</label>
+        <label>Screen off after (seconds)<input id="screenOff" type="number" min="0" max="3600" required><small>0 keeps it on.</small></label>
+        <label class="check"><input id="screenClock" type="checkbox">Show the clock</label>
+        <label class="check"><input id="screenNames" type="checkbox">Names in the list of nodes nearby</label>
+        <label>GPS button<select id="screenGps"><option value="toggle">Turns the GPS on or off</option><option value="once">Finds the position once</option></select></label>
+        <div id="screenMore">
+          <h4>Backlight and e-paper</h4>
+          <small>Only for screens that have them.</small>
+          <label>Backlight<select id="lightTime"></select></label>
+          <label class="check"><input id="lightKeys" type="checkbox">Light when a key is pressed</label>
+          <label class="check"><input id="lightMessages" type="checkbox">Light for a new message</label>
+          <label class="check"><input id="paperBlank" type="checkbox">Clear the e-paper when the screen goes off</label>
+          <label class="check"><input id="paperKeep" type="checkbox">But leave a message on it</label>
+          <label>Quick e-paper updates before a full one<input id="paperPartial" type="number" min="0" max="255" required></label>
+        </div>
+        <button class="primary">Save</button>
+        <output></output>
+      </form>
+      <form class="panel" id="gps" hidden>
+        <h3>GPS</h3>
+        <dl id="gpsState"></dl>
+        <label class="check"><input id="gpsOn" type="checkbox">GPS on</label>
+        <label>Find the position every (seconds)<input id="gpsPeriod" type="number" min="0" max="86400" required><small>0 keeps the GPS on all the time, which takes more battery.</small></label>
+        <label>Give up the first search after (seconds)<input id="gpsLimit" type="number" min="0" max="86400" required><small>0 never gives up.</small></label>
+        <button class="primary">Save GPS</button>
+        <div class="actions"><button id="gpsOnce" type="button">Find position now</button><button id="gpsRefresh" type="button" data-icon="refresh">Refresh</button></div>
+        <output></output>
+      </form>
+      <form class="panel" id="battery" autocomplete="off" hidden>
+        <h3>Battery</h3>
+        <dl id="batteryState"></dl>
+        <p>Does the radio show another voltage than a meter on the battery? Then type what the meter shows.</p>
+        <label>Measured voltage (V)<input id="batteryVolts" type="number" min="1" max="30" step="0.001" required></label>
+        <button class="primary">Calibrate</button>
+        <div class="actions"><button id="batteryReset" type="button">Back to the value of the board</button></div>
+        <output></output>
+      </form>
       <form class="panel" id="custom">
         <h3>Custom Variables</h3>
         <div id="variables"></div>
@@ -755,6 +794,7 @@ try {
 <script src="dmc.js"></script>
 <script src="templates.js"></script>
 <script src="backup.js"></script>
+<script src="hardware.js"></script>
 <script src="overview.js"></script>
 <script src="rail.js"></script>
 <script src="quick.js"></script>

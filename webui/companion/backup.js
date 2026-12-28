@@ -120,8 +120,8 @@ function backupChanges(settings, now, room) {
     region:name => name || T`no region`,
     radio({freq, bw, sf, cr, power, pathMode, repeat}, other) {
       const parts = [freq + " MHz", bw + " kHz", "SF" + sf, "4/" + cr, power + " dBm"];
-      if (pathMode !== other.pathMode) parts.push(T`path hash ${T.count(pathMode + 1,"byte")}`);
-      if (repeat !== other.repeat) parts.push(repeat ? T`repeat on` : T`repeat off`);
+      if (pathMode !== other.pathMode) parts.push(T`Path Hash Mode` + " " + T(["1 byte", "2 bytes", "3 bytes"][pathMode]));
+      if (repeat !== other.repeat) parts.push(T`Client Repeat` + " " + (repeat ? T`On` : T`Off`));
       return parts.join(" · ");
     },
     tuning:({rx, airtime, auto}) => T`RX delay ${rx}, airtime factor ${auto ? T`automatic` : airtime}`,
@@ -202,7 +202,7 @@ function setupBackup({link, read, bind, $, element, readings, confirmAction, not
   bind("backupSave", async () => {
     const ids = ticked("save"), withKey = wantsKey.checked;
     if (!ids.length && !withKey) throw Error(T`Choose what to save.`);
-    if (withKey && !await confirmAction(T`Save the private key of this radio in the file? Whoever has the file can pose as this radio and read its direct messages.`, T`Save with private key`)) return;
+    if (withKey && !await confirmAction(T`Save the private key too? Whoever has the file can pose as this radio.`, T`Save`)) return;
     const settings = await present(ids);
     let identity;
     if (withKey) {
@@ -278,8 +278,7 @@ function setupBackup({link, read, bind, $, element, readings, confirmAction, not
     if (ids.length && !await confirmAction(T`Change this on the radio: ${ids.map(id => labels[id]).join(", ")}?` +
       (ids.includes("filter") ? " " + T`Its own filter rules are erased first.` : "") +
       (ids.includes("radio") ? " " + T`With other radio settings it no longer hears those who stay on the present ones.` : ""), T`Restore`)) return;
-    if (identity && !await confirmAction(T`Make this radio the node “${identity.name}”? Its present identity is lost unless you saved it first. Two radios with the same key at the same time cause trouble.`,
-      T`Take over identity`)) return;
+    if (identity && !await confirmAction(T`Make this radio the node “${identity.name}”? Its present identity is lost unless you saved it first.`, T`Restore`)) return;
 
     const failed = new Map();
     // Goes on after something that the radio refuses, but not without a connection.
@@ -305,7 +304,7 @@ function setupBackup({link, read, bind, $, element, readings, confirmAction, not
         const fresh = newOnes(values, [...app.contacts.values()], "key", self.key).filter(({key}) => key !== identity?.publicKey);
         let done = 0;
         for (const contact of fresh) {
-          say(T`Contacts: ${++done} of ${fresh.length}`);
+          say(T`Restoring: ${labels.contacts + " " + ++done + "/" + fresh.length}`);
           await attempt(labels.contacts, async () => {
             // With a full list some radios put a new contact in the place of an old one.
             if (!room().contacts) throw Error(T`Contact storage full. Remove a contact to make space.`);
