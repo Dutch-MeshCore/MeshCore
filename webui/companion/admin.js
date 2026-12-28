@@ -36,7 +36,7 @@ function remoteCommands(room) {
   return addSettings(table,keys);
 }
 
-function setupAdmin({link, $, element, readings, now, contacts, resolveHash, stamp, confirmAction}) {
+function setupAdmin({link, $, element, readings, now, contacts, resolveHash, stamp, age, kept, confirmAction}) {
   const {cmd} = Companion;
   const sessions = new Map();
   const role = bits => [T`Guest`, T`Read only`, T`Read/write`, T`Admin`][bits & 3];
@@ -44,6 +44,17 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
   const panels = [...$("remotePanels").children];
   const panelButton = name => panels.find(button => button.dataset.panel === name);
   let current, pending, closed = false;
+  // What a guest may ask is the same as for an admin, but for the sensors.
+  const reportOf = session => session.guest && session.panel === "telemetry" ? "guestTelemetry" : session.panel;
+  const readReport = (panel, {time, data}, room) => panel === "status" ?
+    {time, columns:statusRows({remote:Companion.remoteStatus(data, room)})} : {time, rows:Companion.telemetry(data)};
+  const showAge = () => {
+    const report = current?.login && current.reports[reportOf(current)];
+    if (!report) return;
+    const count = report.total === undefined ? "" : T` · ${report.rows.length} of ${report.total}`;
+    $("reportTime").textContent = T`Updated ${stamp(report.time)}` + " · " + age(report.time) + count + (report.columns || report.rows.length ? "" : T` · No entries`);
+  };
+  const ages = setInterval(showAge, 30000);
   let sequence = crypto.getRandomValues(new Uint16Array(1))[0];
   const nextToken = () => (++sequence % 1296).toString(36).padStart(2,"0") + "|";
   const cli = setupConsole({
@@ -89,7 +100,13 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
     $("remotePassword").value = "";
     if (!contact) return cli.select(null);
     const room = contact.type === 3;
-    if (!sessions.has(contact.key)) sessions.set(contact.key, {key:contact.key, panel:"status", reports:{}, lines:[], history:[]});
+    if (!sessions.has(contact.key)) {
+      const reports = {};
+      for (const [panel, report] of Object.entries(kept.get(contact.key))) {
+        try { reports[panel] = readReport(panel, report, room); } catch {}
+      }
+      sessions.set(contact.key, {key:contact.key, panel:"status", reports, lines:[], history:[]});
+    }
     current = sessions.get(contact.key);
     cli.select(current,{
       table:remoteCommands(room), firmware:"remote firmware",
@@ -118,11 +135,15 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
       $("reportRows").replaceChildren();
       return;
     }
-    $("access").textContent = (login.admin ? T`Admin` : role(login.permissions)) + " · " + key.slice(0,12);
+    const admin = login.admin && !current.guest;
+    $("access").textContent = (current.guest ? T`What a guest sees` : admin ? T`Admin` : role(login.permissions)) + " · " + key.slice(0,12);
+    $("asGuest").hidden = room || !login.admin;
+    $("asGuest").textContent = current.guest ? T`Back to admin` : T`View as guest`;
+    $("asGuest").setAttribute("aria-pressed", !!current.guest);
     for (const button of panels) {
       const name = button.dataset.panel;
       button.hidden = (room && name === "neighbors") || (name === "about" && (room || !(login.level >= 2))) ||
-        (!login.admin && (name === "acl" || name === "cli"));
+        (!admin && (name === "acl" || name === "cli"));
       button.setAttribute("aria-pressed", name === panel);
     }
     $("report").hidden = panel === "cli";
@@ -131,15 +152,17 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
       cli.busy(pending?.label || "");
       return;
     }
-    const report = reports[panel];
+    const report = reports[reportOf(current)];
     const title = panel === "acl" ? T`Access list` : panelButton(panel).textContent;
     $("reportName").textContent = title;
     $("refreshRemote").setAttribute("aria-label",T`Refresh ${T.lower(title)}`);
     $("reportRows").replaceChildren();
     $("moreNeighbors").hidden = !report?.more;
-    $("reportTime").textContent = report ? T`Updated ${stamp(report.time)}${report.total !== undefined ? T` · ${report.rows.length} of ${report.total}` : ""}${report.columns || report.rows.length ? "" : T` · No entries`}` :
-      T`Choose Refresh to request ${T.lower(title)} from this node.`;
-    if (!report) return;
+    if (!report) {
+      $("reportTime").textContent = T`Choose Refresh to request ${T.lower(title)} from this node.`;
+      return;
+    }
+    showAge();
     for (const [heading,rows] of report.columns || [["",report.rows]]) {
       const column = element("div","");
       if (heading) column.append(element("h4",heading));
@@ -147,8 +170,37 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
       readings(list, rows);
       column.append(list);
       $("reportRows").append(column);
+      if (panel === "neighbors" && admin) rows.forEach((row, i) => {
+        const button = element("button", T`Remove`, "inline");
+        button.setAttribute("aria-label", T`Remove ${row[0]}`);
+        button.disabled = !!pending;
+        button.onclick = () => removeNeighbor(row);
+        list.children[2*i + 1].append(" ", button);
+      });
     }
   }
+
+  async function removeNeighbor(row) {
+    const session = current, [name,,prefix] = row;
+    if (!await confirmAction(T`Remove ${name} from the neighbors of this node? It comes back when the node hears it again.`, T`Remove`)) return;
+    if (current !== session) return;
+    const token = nextToken();
+    send(key => cmd.cli(key.slice(0,12), now(), token + "neighbor.remove " + prefix), "cli", (session, frame) => {
+      const reply = frame.body.slice(token.length).replace(/^> /, "");
+      if (!reply.startsWith("OK")) throw Error(T`The node did not remove it: ${reply}`);
+      const report = session.reports.neighbors;
+      report.rows = report.rows.filter(other => other !== row);
+      report.total--;
+      session.notice = T`Removed ${name}.`;
+    }, token);
+  }
+
+  $("asGuest").onclick = () => {
+    current.guest = !current.guest;
+    if (["acl", "cli"].includes(current.panel)) current.panel = "status";
+    current.error = current.notice = "";
+    draw();
+  };
 
   for (const button of panels) button.onclick = () => {
     current.panel = button.dataset.panel;
@@ -214,13 +266,13 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
       if (!closed) apply(session,frame,contact);
     } catch (error) {
       session.error = error.message;
-      if (token) cli.echo(session,error.message,"error");
+      if (token && session.panel === "cli") cli.echo(session,error.message,"error");
     } finally {
       draw();
       if (current === session && !closed && document.activeElement === document.body) {
         const next = session.login ? panelButton(session.panel) : $("remotePassword");
         const fallback = focus?.offsetWidth ? focus : next;
-        if (token && matchMedia("(pointer:fine)").matches) cli.focus(fallback);
+        if (token && session.panel === "cli" && matchMedia("(pointer:fine)").matches) cli.focus(fallback);
         else fallback.focus({preventScroll:true});
       }
     }
@@ -249,12 +301,14 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
       return cmd.login(key,password);
     }, 0x85, (session,login) => {
       session.login = login;
+      session.guest = false;
       session.panel = "status";
     });
   };
   $("remoteLogout").onclick = () => send(cmd.logout,0,session => {
     session.login = null;
     session.reports = {};
+    kept.forget(session.key);
     session.lines = [];
     session.history = [];
     session.notice = T`Login forgotten here. The node’s access list is unchanged.`;
@@ -262,16 +316,18 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
   });
 
   function refresh(more) {
-    const {panel,reports} = current;
+    const {panel,reports,guest} = current, slot = reportOf(current);
     const previous = more ? reports.neighbors.rows : [];
     const [make,code] = {
-      status:[cmd.status,0x87], telemetry:[cmd.remoteTelemetry,0x8b], about:[cmd.owner,0x8c],
+      status:[cmd.status,0x87], telemetry:guest ? [cmd.guestTelemetry,0x8c] : [cmd.remoteTelemetry,0x8b], about:[cmd.owner,0x8c],
       neighbors:[key => cmd.neighbors(key,previous.length),0x8c], acl:[cmd.acl,0x8c]
     }[panel];
     send(make,code,(session,frame,contact) => {
       const report = {time:now()};
-      if (panel === "status") report.columns = statusRows({remote:Companion.remoteStatus(frame.data,contact.type === 3)});
-      if (panel === "telemetry") report.rows = frame.readings;
+      if (panel === "status" || panel === "telemetry") {
+        Object.assign(report, readReport(panel, {...report, data:frame.data}, contact.type === 3));
+        if (!guest) kept.put(session.key, panel, report.time, frame.data);
+      }
       if (panel === "about") {
         const {firmware,name,owner} = Companion.ownerInfo(frame.data);
         report.rows = [[T`Firmware`,firmware], [T`Name`,name], [T`Owner info`,owner || T`None provided`]];
@@ -281,10 +337,10 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
       if (panel === "neighbors") {
         const {rows,total} = Companion.neighbors(frame.data);
         report.total = total;
-        report.rows = previous.concat(rows.map(row => [resolveHash(row.prefix),T`${row.snr} dB · ${row.age} s ago`]));
+        report.rows = previous.concat(rows.map(row => [resolveHash(row.prefix),T`${row.snr} dB · ${row.age} s ago`, row.prefix]));
         report.more = rows.length > 0 && report.rows.length < total;
       }
-      session.reports[panel] = report;
+      session.reports[slot] = report;
     });
   }
   $("refreshRemote").onclick = () => refresh(false);
@@ -293,14 +349,22 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
   return {
     select, fetchName,
     loginFor:key => sessions.get(key)?.login,
+    busy:() => !!pending,
     forget(key) {
       if (current?.key === key) select(null);
       sessions.delete(key);
+      kept.forget(key);
+    },
+    forgetReports() {
+      kept.clear();
+      for (const session of sessions.values()) session.reports = {};
+      draw();
     },
     receive:frame => pending?.receive?.(frame),
     close() {
       if (closed) return;
       closed = true;
+      clearInterval(ages);
       pending?.reject?.(Error(T`Radio disconnected.`));
       sessions.clear();
       select(null);

@@ -14,7 +14,7 @@
   // waiting: why the radio is away. "restart", or "update" for one that another client started.
   let worked = false, waiting = "", waitingSince, goodbye = "";
   const clientId = createClientId();
-  const options = new ChatOptions(), regions = new KnownRegions();
+  const options = new ChatOptions(), regions = new KnownRegions(), keptReports = new KeptReports();
 
   function element(tag, text, style = "") {
     const el = document.createElement(tag);
@@ -127,6 +127,7 @@
 
   function confirmAction(message, label) {
     const dialog = $("confirmTemplate").content.firstElementChild.cloneNode(true);
+    T.page(dialog);
     dialog.querySelector("h2").textContent = message;
     dialog.querySelector(".danger").textContent = label;
     document.body.append(dialog);
@@ -500,6 +501,7 @@
 
     push(frame) {
       if (frame.code === 0x88) {
+        packetLog.add(frame.raw);
         if (!frame.rx) return;
         const at = Date.now();
         frame.rx.region = regions.find(frame.rx);
@@ -519,6 +521,10 @@
           archive.status(entry, "Confirmed");
           refreshDelivery(entry);
         }
+      } else if (frame.code === 0x89) {
+        tracer.receive(frame);
+      } else if (frame.code === 0x8d) {
+        pathEditor.receive(frame);
       } else if (frame.code === 0x8e) {
         receiveNearby(frame);
       } else if (frame.code === 0x90) {
@@ -634,6 +640,7 @@
         }
       } else {
         discovered.clear();
+        packetLog.clear();
         resetDirectories();
         active = undefined;
         slots = [];
@@ -717,7 +724,7 @@
         }
       }
       const ui = {link:this, $, element, readings, now, confirmAction, notice, contacts};
-      this.admin = setupAdmin({...ui, resolveHash, stamp});
+      this.admin = setupAdmin({...ui, resolveHash, stamp, age, kept:keptReports});
       this.loadDmc = await setupSettings({...ui, device, self, firmware, clearHistory, isCurrent:() => link === this});
       if (link !== this) return;
       this.loadOverview = setupOverview({...ui, device, self, firmware, isCurrent:() => link === this});
@@ -768,6 +775,7 @@
 
   function offline() {
     for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+    tracer.stop();
     link?.admin?.close();
     $("localConsoleForm").replaceChildren();
     $("localConsoleForm").onsubmit = null;
@@ -973,6 +981,7 @@
     if (id === "chats") renderChat();
     if (id === "contacts") renderContacts();
     if (id === "channels") renderChannels();
+    if (id === "overview") packetLog.draw();
     const load = {device:link?.loadDmc, overview:link?.loadOverview}[id];
     load?.().catch(error => {
       // A connection that ended says so itself, and may have more to say.
@@ -2006,6 +2015,30 @@
     return T`Outbound path · ${path ? routeNames(path) : T`Unknown (flood)`}`;
   }
 
+  // Repeaters that the page knows, saved or only heard.
+  const repeaters = () => located().filter(c => c.type === 2).map(c => ({key:c.key, name:contactNameOf(c), advert:c.advert}));
+  const routeTools = {$, element, icon, repeaters, nameOf:hashNames, ask:request, busy:() => link.admin.busy(), notice};
+  const pathEditor = setupPath({...routeTools, async save(key, route) {
+    if (route) return changeContact(key, latest => {
+      if (!latest) throw Error(T`Contact no longer available.`);
+      return cmd.contact(latest,{route});
+    });
+    await request(cmd.reset(key));
+    await link.refreshContact(key);
+  }});
+  function editPath(contact, search) {
+    const path = storedPath(contact);
+    pathEditor.open({key:contact.key, name:contactNameOf(contact), type:contact.type}, path,
+      1 + (path?.length ? contact.path >> 6 : device.pathMode || 0), search);
+  }
+
+  const tracer = setupTrace(routeTools);
+  $("overviewTrace").onclick = () => tracer.open(undefined,undefined,1 + (device.pathMode || 0));
+  const packetLog = setupPacketLog({$, element, readings, nameOf:hashNames, regions, pathList,
+    channelOf:hash => slots.filter(slot => channelUsed(slot) && slot.tag.startsWith(hash)).map(slotName).join(" / ")});
+  // Its path has no repeaters, or it answered the last scan.
+  const hearsUs = contact => storedPath(contact)?.length === 0 || lastScan?.results.has(contact.key);
+
   const contactEditor = $("contactEditor"), contactKey = $("contactKey"), contactName = $("contactName");
   const contactType = $("contactType"), fetchName = $("fetchName"), saveContact = $("saveContact");
   const ownerInfo = $("ownerInfo"), contactError = $("contactError");
@@ -2243,6 +2276,21 @@
       focusControl("advertPath","contactSearch");
     });
     reset.disabled = !storedPath(contact);
+    for (const [id, label, search] of [["setPath",T`Set path`], ["searchPath",T`Find path`,true]]) {
+      const button = control(id,label,name,() => editPath(contacts.get(key),search));
+      button.setAttribute("aria-haspopup","dialog");
+      routing.append(button);
+    }
+    if (contact.type === 2) {
+      const trace = control("traceContact",T`Trace`,name,() => {
+        const latest = contacts.get(key), path = storedPath(latest);
+        tracer.open({key,name},path,1 + (path?.length ? latest.path >> 6 : device.pathMode || 0));
+      });
+      const ping = control("pingContact",T`Ping`,name,() => tracer.ping({key,name}));
+      trace.setAttribute("aria-haspopup","dialog");
+      ping.setAttribute("aria-haspopup","dialog");
+      routing.append(trace,...(hearsUs(contact) ? [ping] : []));
+    }
     routing.append(control("advertPath",T`Last advert path`,name,async () => {
       let text;
       try {
@@ -2961,11 +3009,12 @@
   }
 
   async function clearHistory() {
-    if (!await confirmAction(T`Clear all messages for this radio on this browser? Chat settings, blocked senders and quick messages stay.`, T`Clear history`)) return;
+    if (!await confirmAction(T`Clear all messages for this radio on this browser? The last answers of repeaters and rooms go too. Chat settings, blocked senders and quick messages stay.`, T`Clear history`)) return;
     pending.clear();
     link.watching.clear();
     link.rx = new Companion.ReceptionTracker();
     link.rx.synced();
+    link.admin.forgetReports();
     const saved = archive.clear();
     renderChannels();
     renderChat();

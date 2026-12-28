@@ -81,9 +81,10 @@ try {
         <div id="remoteTools" hidden>
           <div class="bar">
             <strong id="access" class="grow"></strong>
+            <button id="asGuest" aria-pressed="false">View as guest</button>
             <button id="remoteLogout" title="Forget this login and stop the radio connection">Log out of node</button>
           </div>
-          <div id="remotePanels" role="group" aria-label="Remote tools">
+          <div id="remotePanels" class="parts" role="group" aria-label="Remote tools">
             <button data-panel="status">Status</button>
             <button data-panel="telemetry">Telemetry</button>
             <button data-panel="neighbors">Neighbors</button>
@@ -174,8 +175,14 @@ try {
   <section id="overview" hidden>
     <div class="bar">
       <div class="grow"><h2 id="overviewName"></h2><small id="overviewModel"></small></div>
+      <button id="overviewTrace" aria-haspopup="dialog">Trace</button>
       <button id="overviewRefresh" data-icon="refresh">Refresh</button>
     </div>
+    <div id="overviewParts" class="parts" role="group" aria-label="Parts of the Status page">
+      <button data-part="overviewNow" aria-pressed="true">Overview</button>
+      <button data-part="packetLog" aria-pressed="false">Packet log</button>
+    </div>
+    <div id="overviewNow">
     <div id="tiles"></div>
     <div id="groups">
       <div class="panel"><h3>Signal</h3><small id="overviewRadio"></small><dl id="signalNow"></dl></div>
@@ -183,6 +190,18 @@ try {
       <div class="panel"><h3>Network</h3><dl id="networkNow"></dl></div>
       <div class="panel"><h3>Device</h3><dl id="deviceNow"></dl></div>
       <div class="panel"><h3>Filter</h3><dl id="filterNow"></dl></div>
+    </div>
+    </div>
+    <div id="packetLog" hidden>
+      <div class="actions">
+        <select id="packetType" aria-label="Type of packet"><option value="">All types</option></select>
+        <button id="packetPause" aria-pressed="false">Pause</button>
+        <button id="packetClear">Clear</button>
+        <button id="packetNew" hidden></button>
+      </div>
+      <small>The last 200 packets that this radio heard. They are gone when you close this page.</small>
+      <p id="packetNone" class="none"></p>
+      <div id="packetRows"></div>
     </div>
   </section>
   <section id="device" hidden>
@@ -664,6 +683,57 @@ try {
     </div>
   </form>
 </dialog>
+<template id="hopsTemplate">
+  <div class="hops">
+    <label>Bytes per hop<select class="hops-size"><option value="1">1 byte</option><option value="2">2 bytes</option><option value="3">3 bytes</option></select></label>
+    <ol class="hops-list" aria-label="Hops, in the order of travel"></ol>
+    <p class="hops-none">No hops yet.</p>
+    <label>Add a repeater<input class="hops-find" placeholder="Name or start of the key" autocapitalize="none" spellcheck="false"></label>
+    <div class="actions"><span class="hops-found"></span><button type="button" class="hops-add">Add as typed</button></div>
+    <small class="hops-error error" role="alert"></small>
+  </div>
+</template>
+<dialog id="pathEditor" aria-labelledby="pathEditorTitle">
+  <form id="routeForm" autocomplete="off" novalidate>
+    <h2 id="pathEditorTitle"></h2>
+    <small id="pathNow"></small>
+    <div class="actions"><button type="button" id="findPath" class="path-act" data-icon="search">Find path</button><button type="button" id="copyPath">Copy path</button><button type="button" id="copyBack">Copy reverse</button></div>
+    <output id="pathState" role="status"></output>
+    <dl id="pathFound" hidden><dt>There</dt><dd id="pathThere"></dd><dt>Back</dt><dd id="pathReturn"></dd></dl>
+    <div id="pathHops"></div>
+    <small>The radio replaces this path as soon as it learns another one.</small>
+    <output id="pathError" class="error" role="alert"></output>
+    <div class="actions"><button class="primary path-act">Save path</button><button type="button" id="pathDirect" class="path-act">Direct, no repeaters</button><button type="button" id="pathForget" class="path-act">Forget the path (flood)</button><button type="button" class="close">Cancel</button></div>
+  </form>
+</dialog>
+<dialog id="traceView" aria-labelledby="traceTitle">
+  <form id="traceForm" autocomplete="off" novalidate>
+    <h2 id="traceTitle"></h2>
+    <output id="traceState" role="status"></output>
+    <output id="traceError" class="error" role="alert"></output>
+    <div id="traceResult" hidden>
+      <table id="traceRows"><thead><tr><th>Between</th><th>There</th><th>Back</th></tr></thead><tbody></tbody></table>
+      <small>Signal-to-noise ratio (SNR) at each radio. Higher values mean a clearer signal.</small>
+    </div>
+    <details id="traceRoute">
+      <summary></summary>
+      <div id="traceHops"></div>
+      <small id="traceCut">A trace has no hashes of 3 bytes, so it uses the first 2 of each.</small>
+      <label class="check"><input id="traceBack" type="checkbox">Come back the same way</label>
+      <small>The answer only arrives when this radio hears the last repeater. Each trace takes airtime on the whole route.</small>
+    </details>
+    <div class="actions"><button id="traceStart" class="primary"></button><button type="button" class="close">Close</button></div>
+  </form>
+</dialog>
+<dialog id="packetView" aria-labelledby="packetTitle">
+  <h2 id="packetTitle">Packet</h2>
+  <dl id="packetFields"></dl>
+  <div id="packetHops"></div>
+  <h3>Raw data</h3>
+  <code id="packetRaw"></code>
+  <output id="packetCopied" role="status"></output>
+  <div class="actions"><button id="packetCopy">Copy raw data</button><button type="button" class="close">Close</button></div>
+</dialog>
 <dialog id="nearby" aria-labelledby="nearbyTitle">
   <div class="bar">
     <h2 id="nearbyTitle" class="grow">Discover nearby</h2>
@@ -718,6 +788,10 @@ try {
 <script src="history.js"></script>
 <script src="session.js"></script>
 <script src="map.js"></script>
+<script src="path.js"></script>
+<script src="trace.js"></script>
+<script src="packetlog.js"></script>
+<script src="reports.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

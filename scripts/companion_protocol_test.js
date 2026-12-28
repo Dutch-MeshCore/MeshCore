@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 globalThis.T = require("../webui/companion/text.js");
 const {createHash, createHmac, createCipheriv} = require("node:crypto");
 const {publicChannelKey, byteLength, channelAccess, telemetryAccess, parse, cmd, hashtag, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
-  aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat, regionKey} = require("../webui/companion/protocol.js");
+  aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat, regionKey, telemetry} = require("../webui/companion/protocol.js");
 const frame = hex => Uint8Array.from(Buffer.from(hex.replace(/ /g, ""), "hex"));
 const key = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 const prefix = "000102030405";
@@ -220,7 +220,8 @@ assert.deepEqual(parse(frame("18 02 01000000 02000000 03000000 04000000 05000000
 });
 assert.deepEqual(cmd.telemetry(), frame("27 00 00 00"));
 assert.deepEqual(parse(frame("8b 00 000102030405 00 74 0187 01 67 ffec 02 88 002710 ffd8f0 000064 03 ee 11")), {
-  code:139, prefix, readings:[["Voltage · 0","3.91 V"],["Temperature · 1","-2 °C"],["GPS · 2","1, -1, 1 m"],["Raw LPP","03ee11"]]
+  code:139, prefix, readings:[["Voltage · 0","3.91 V"],["Temperature · 1","-2 °C"],["GPS · 2","1, -1, 1 m"],["Raw LPP","03ee11"]],
+  data:frame("00 74 0187 01 67 ffec 02 88 002710 ffd8f0 000064 03 ee 11")
 });
 for (const bad of ["09","0c","0d","16 00000000 82 01","17 01","18 00","18 01","18 02","19","1a 00","1c 01","8b"]) {
   assert.throws(() => parse(frame(bad)), /length/);
@@ -236,10 +237,38 @@ assert.equal(parse(frame("85 02 " + prefix + " 78563412 00 01")).admin,false);
 assert.deepEqual(parse(frame("86 00 " + prefix)), {code:134,prefix,data:frame("")});
 assert.deepEqual(cmd.status(key),frame("1b " + key));
 assert.deepEqual(cmd.remoteTelemetry(key),frame("27 00 00 00 " + key));
+assert.deepEqual(cmd.guestTelemetry(key,Uint8Array.of(1,2,3,4)),frame("32 " + key + " 03 ff 000000 01020304"));
+assert.deepEqual(telemetry(frame("00 74 0187 01 67 00d7 00 00 00 00 00")), [["Voltage · 0","3.91 V"],["Temperature · 1","21.5 °C"]]);
 assert.deepEqual(cmd.cli(prefix,time,"az|get tx"),frame("02 01 00 78563412 " + prefix + " 617a7c676574207478"));
 assert.deepEqual(parse(frame("10 f3 0000 " + prefix + " ff 01 78563412 617a7c3e203137")),
   {code:16,snr:-3.25,id:prefix,path:255,type:1,time,sender:null,body:"az|> 17"});
 assert.throws(() => cmd.cli(prefix,time,"a".repeat(161)));
+
+// MyMesh::updateContactFromFrame takes the whole path field, so nothing of an older path stays behind.
+const byHand = cmd.contact(existing,{route:{size:2,hashes:["a571","0202"]}});
+assert.deepEqual(byHand.slice(35,40),frame("42 a5710202"));
+assert(byHand.slice(40,100).every(b => !b));
+assert.deepEqual(byHand.slice(100),original.slice(100,144));
+assert.deepEqual(byHand.slice(0,35),Uint8Array.of(9,...original.slice(1,35)));
+assert.deepEqual(cmd.contact(existing,{route:{size:3,hashes:[]}}).slice(35,38),frame("80 0000"));
+
+// CMD_SEND_PATH_DISCOVERY_REQ and MyMesh::onContactPathRecv: the path to the contact, then the one back.
+assert.deepEqual(cmd.findPath(key),frame("34 00 " + key));
+assert.deepEqual(parse(frame("8d 00 " + prefix + " 42 a5710202 01 6b")),
+  {code:141,prefix,out:{path:66,hashes:["a571","0202"]},back:{path:1,hashes:["6b"]}});
+assert.deepEqual(parse(frame("8d 00 " + prefix + " 00 40")),{code:141,prefix,out:{path:0,hashes:[]},back:{path:64,hashes:[]}});
+for (const bad of ["8d 00 " + prefix,"8d 00 " + prefix + " 42 a57102","8d 00 " + prefix + " 01 a5","8d 00 " + prefix + " c1 a5 00"]) {
+  assert.throws(() => parse(frame(bad)),/length/);
+}
+
+// CMD_SEND_TRACE_PATH and MyMesh::onTraceRecv. The size code of a trace is a power of two: 0, 1, 2 for 1, 2, 4 bytes.
+assert.deepEqual(cmd.trace(time,["a5","02","a5"],1),frame("24 78563412 00000000 00 a502a5"));
+assert.deepEqual(cmd.trace(time,["a571"],2),frame("24 78563412 00000000 01 a571"));
+assert.throws(() => cmd.trace(time,["a5719e"],3));
+assert.deepEqual(parse(frame("89 00 06 01 78563412 00000000 a5710202a571 20f8e1 0c")),
+  {code:137,tag:time,hashes:["a571","0202","a571"],snrs:[8,-2,-7.75],snr:3});
+assert.deepEqual(parse(frame("89 00 01 00 78563412 00000000 a5 20 0c")),{code:137,tag:time,hashes:["a5"],snrs:[8],snr:3});
+assert.throws(() => parse(frame("89 00 06 01 78563412 00000000 a5710202a571 20f8e1")),/length/);
 
 // RepeaterStats and ServerStats have a shared 48-byte prefix and different tails.
 const common = "100e 0201 83ff a0ff 01000000 02000000 03000000 78563412 04000000 05000000 06000000 07000000 0800 f3ff 0900 0a00";

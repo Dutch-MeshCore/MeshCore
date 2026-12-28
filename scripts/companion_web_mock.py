@@ -37,7 +37,7 @@ MISSING = bytes([1, 2])
 INVALID = bytes([1, 6])
 # Command codes this mock knows. Any other code gets "unsupported command", as on the radio.
 COMMANDS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 26, 27, 29, 30, 31, 32,
-            37, 38, 39, 40, 41, 42, 43, 50, 51, 54, 55, 56, 57, 58, 59, 60, 61, 63, 64, 66}
+            36, 37, 38, 39, 40, 41, 42, 43, 50, 51, 52, 54, 55, 56, 57, 58, 59, 60, 61, 63, 64, 66}
 ONLY_LOCAL = "ERR: only over USB or Bluetooth"
 # CompanionWebServer.cpp and CompanionWebRequestLimit.h.
 MAX_BODY, MAX_REQUEST, MAX_FIRST_LINE, MAX_HEADERS, MAX_FIELDS = 512, 3072, 128, 40, 4
@@ -100,6 +100,8 @@ class Remote:
         self.role = None
         self.values = {"name": "Camp" if room else "Summit", "radio": "915.125,62.5,8,5", "tx": "17",
                        "advert.interval": "120", "flood.max": "10", "repeat": "on"}
+        self.refusal = None  # what "neighbor.remove" answers instead, as from a node that cannot do it
+        self.neighbors = [struct.pack("<6sIb", bytes([i])*6, 30*i, 8-i*3) for i in range(1, 13)]
 
     def cli(self, command):
         if command == "ver":
@@ -108,6 +110,16 @@ class Remote:
             return "OK - Advert sent"
         if command in ("reboot", "timeout"):
             return None
+        if command.startswith("neighbor.remove "):
+            if self.refusal:
+                return self.refusal
+            # CommonCLI::handleCommand and Utils::fromHex: only an odd number of digits is an error.
+            digits = command[16:]
+            if len(digits) % 2:
+                return "ERR: bad pubkey"
+            prefix = bytes.fromhex(digits)
+            self.neighbors = [row for row in self.neighbors if not row.startswith(prefix)]
+            return "OK"
         if command.startswith("password "):
             self.password = command[9:].encode()
             return "password now: " + command[9:]
@@ -139,14 +151,18 @@ class Remote:
             extra = struct.pack("<HH", 123, 420) if self.room else struct.pack("<II", 4506, 12)
             return bytes([0x87, 0]) + prefix + common + extra
         if code == 39:
-            return bytes([0x8b, 0]) + prefix + bytes.fromhex("00 74 0198 01 67 00d7 01 68 5a")
+            return bytes([0x8b, 0]) + prefix + pad(bytes.fromhex("00 74 0198 01 67 00d7 01 68 5a"))
+        if arg[:1] == b"\x03" and len(arg) == 9:
+            # Guests get the battery and the temperature of the chip only: the second byte is what may not be asked.
+            sensors = "" if self.role == 0 or arg[1] == 0xff else "01 68 5a"
+            return header + pad(bytes.fromhex("00 74 0198 01 67 00d7" + sensors))
         if not self.room and arg == b"\x07":
             return header + pad(b"Mock 1.0\n" + owner)
         if arg[:3] == bytes([5, 0, 0]) and self.role == 3:
             return header + pad(bytes([99])*6 + bytes([3]) + (b"" if self.room else bytes([1])*7))
         if not self.room and arg[:2] == bytes([6, 0]) and len(arg) == 11 and arg[5:7] == bytes([0, 6]):
             offset = int.from_bytes(arg[3:5], "little")
-            entries = [struct.pack("<6sIb", bytes([i])*6, 30*i, 8-i*3) for i in range(1, 13)]
+            entries = self.neighbors
             rows = entries[offset:offset+arg[2]]
             return header + pad(struct.pack("<HH", len(entries), len(rows)) + b"".join(rows))
         return None
@@ -176,6 +192,10 @@ class Radio:
         # What happens to the next direct messages: False for one that nobody confirms.
         self.confirms = []
         self.estimate = 3000
+        # Command 52: what each contact answers, as (path there, path back) with their length bytes. None: nothing.
+        self.found = {}
+        # Command 36: False for traces that nobody answers. trace_estimate: the time limit in ms, or None for the usual one.
+        self.traced, self.trace_estimate = True, None
         self.reset_filter()
         self.name = b"Trailhead"
         self.power = 17
@@ -265,6 +285,48 @@ class Radio:
     def path_width(self, writer):
         size = self.path_sizes.get(writer, 255)
         return 1 + (self.path_mode if size == 255 else size)
+
+    def find_path(self, key, writer):
+        """CMD_SEND_PATH_DISCOVERY_REQ, answered by MyMesh::onContactPathRecv."""
+        if key not in self.people:
+            return [MISSING]
+        self.sequence += 1
+        width = self.path_width(writer)
+        hops = [bytes([2]) * 3, bytes.fromhex("a5719e")]
+        length = bytes([width - 1 << 6 | len(hops)])
+        paths = self.found.get(key, (length + b"".join(hop[:width] for hop in hops),
+                                     length + b"".join(hop[:width] for hop in reversed(hops))))
+        remote = self.remotes.get(key)
+        # A repeater only decrypts requests of who is on its access list.
+        if paths and (not remote or remote.role is not None):
+            asyncio.get_running_loop().call_later(0.4, send_frame, writer, bytes([0x8d, 0]) + key[:6] + paths[0] + paths[1])
+        return [struct.pack("<BBII", 6, 1, self.sequence, self.estimate)]
+
+    def trace(self, data, writer):
+        """CMD_SEND_TRACE_PATH. Each hop must be a repeater, and this radio must hear the last one."""
+        path, flags = data[10:], data[9]
+        shift = flags & 3
+        width = 1 << shift
+        count = len(path) >> shift
+        if count > 64 or len(path) % width:
+            return [INVALID]
+        hops = [path[i:i+width] for i in range(0, len(path), width)]
+        repeaters = [key for key, remote in self.remotes.items() if not remote.room]
+        near = [key for key, kind, *_ in self.nearby if kind == 2]
+        heard = self.traced and all(any(key.startswith(hop) for key in repeaters) for hop in hops) \
+            and any(key.startswith(hops[-1]) for key in near)
+        snrs = bytes((37 - 23 * i) & 255 if i % 2 else 18 + i for i in range(count))
+        # Mesh::onRecvPacket gives up at MAX_PATH_SIZE, and onTraceRecv when the answer does not fit a frame.
+        if heard and count < 64 and 12 + len(path) + count + 1 <= 176:
+            def deliver():
+                # logRxRaw comes first: header TRACE + direct, the signals as path, then tag, auth, flags and hops.
+                raw = bytes([0x88, 0x0c, 0xa9, 0x26, count]) + snrs + data[1:]
+                if len(raw) <= 176:
+                    self.broadcast(raw)
+                send_frame(writer, bytes([0x89, 0, len(path), flags]) + data[1:9] + path + snrs + bytes([0x0c]))
+            asyncio.get_running_loop().call_later(0.3, deliver)
+        estimate = self.trace_estimate or 500 + 1450 * (count + 1)
+        return [struct.pack("<BB4sI", 6, 0, data[1:5], estimate)]
 
     def temp_radio(self, args):
         """`tempradio`, as on a repeater, with `off` and `get tempradio`."""
@@ -715,6 +777,10 @@ class Radio:
             if response:
                 asyncio.get_running_loop().call_later(0.25, send_frame, writer, response)
             return [struct.pack("<BBII", 6, int(route == 255), tag, 3000)]
+        if code == 36 and 10 < len(data) < 10 + 184 - 5:
+            return self.trace(data, writer)
+        if code == 52 and len(arg) >= 33 and not arg[0]:
+            return self.find_path(arg[1:33], writer)
         if code == 2 and len(data) >= 14:
             key = next((key for key in self.people if key.startswith(data[7:13])), None)
             if not key:
@@ -1074,6 +1140,15 @@ class Mock:
         if "confirms" in order:
             self.radio.confirms = order["confirms"]
             self.radio.estimate = order.get("estimate", 3000)
+        if "found" in order:
+            # Contact key: null for no answer, or [there, back] in hex.
+            for key, paths in order["found"].items():
+                self.radio.found[bytes.fromhex(key)] = paths and tuple(map(bytes.fromhex, paths))
+            self.radio.estimate = order.get("estimate", 3000)
+        for key, refusal in order.get("remote", {}).items():
+            self.radio.remotes[bytes.fromhex(key)].refusal = refusal
+        if "traced" in order:
+            self.radio.traced, self.radio.trace_estimate = order["traced"], order.get("estimate")
         if "tempradio" in order:
             self.radio.temp_radio(order["tempradio"])  # from another app
         if "air" in order:

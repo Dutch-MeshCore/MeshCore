@@ -50,7 +50,7 @@ button:disabled { opacity:.6; cursor:default }
 .primary { background:var(--signal); color:var(--signal-ink); border-color:transparent }
 .primary:hover { background:color-mix(in srgb,var(--signal) 85%,var(--bg)); border-color:transparent }
 .count { background:var(--blue); color:var(--bg) }
-nav button, .primary, .actions button, #logout, #openMap, #chatActions button, #remotePanels button, .term-hd button, .fold, .date, .listing h3 {
+nav button, .primary, .actions button, #logout, #openMap, #chatActions button, .parts button, .term-hd button, .fold, .date, .listing h3 {
   font-family:var(--mono); font-size:.75rem; letter-spacing:.06em; text-transform:uppercase;
 }
 button.danger { border-color:currentColor }
@@ -250,6 +250,28 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 #ownerInfo { color:var(--ink); font-size:.875rem; padding-left:.75rem; border-left:3px solid var(--blue) }
 #contactForm .actions { margin-top:1rem }
 #contactForm .actions button { flex:1 }
+#pathEditor, #traceView { width:min(94%,34rem) }
+#routeForm > * + *, #traceForm > * + *, #traceRoute > * + *, .hops > * + * { margin-top:1rem }
+summary { min-height:44px; padding:.5rem 0; cursor:pointer; color:var(--blue); font-size:.875rem }
+table { width:100%; border-collapse:collapse; margin-bottom:.5rem }
+th, td { padding:.5rem 0; border-bottom:1px solid var(--rule); text-align:left; vertical-align:top }
+th { color:var(--muted); font-size:.875rem }
+td + td, th + th { padding-left:.75rem; text-align:right; white-space:nowrap }
+td code { color:var(--direct) }
+#routeForm > small { margin-top:.5rem }
+#pathFound { grid-template-columns:auto 1fr }
+#pathFound dt { padding-right:1rem }
+.hops-none { color:var(--muted) }
+.hops-list { padding:0; list-style:none; counter-reset:hop; max-height:36dvh; overflow:auto }
+.hops-list li { counter-increment:hop; display:flex; align-items:center; border-bottom:1px solid var(--rule) }
+.hops-list li:before { content:counter(hop); color:var(--muted); font-size:.875rem; width:1.5rem }
+.hops-list:empty { display:none }
+.hops-list code { color:var(--direct); margin-right:.25rem }
+.hops-list .up svg { transform:rotate(180deg) }
+.hops-list .plain:disabled { opacity:.25 }
+.hops-found { display:contents }
+.hops-found button { text-transform:none; letter-spacing:0 }
+.warning { color:var(--orange) }
 #nearby { width:min(94%,34rem); margin-top:clamp(1rem,12dvh,10rem) }
 #nearby p:not(:empty) { margin-top:.875rem; font-size:.9375rem }
 #nearby p:not(.error) { color:var(--muted) }
@@ -306,9 +328,12 @@ a { color:var(--blue); font-size:.875rem; font-weight:600; display:inline-flex; 
 #remoteLogin svg { color:var(--blue); width:1.5rem; height:1.5rem }
 #admin p { color:var(--muted); font-size:.875rem }
 #remoteLogin > * + *, #reportRows { margin-top:.875rem }
-#remotePanels { display:flex; gap:.25rem; flex-wrap:wrap; margin:.875rem 0 1.25rem; border-bottom:1px solid var(--rule) }
-#remotePanels button { color:var(--muted); border:0; border-radius:0 }
-#remotePanels [aria-pressed=true] { color:var(--blue); background:var(--tint); box-shadow:inset 0 -3px var(--blue) }
+.parts { display:flex; gap:.25rem; flex-wrap:wrap; margin:.875rem 0 1.25rem; border-bottom:1px solid var(--rule) }
+.parts button { color:var(--muted); border:0; border-radius:0 }
+.parts [aria-pressed=true] { color:var(--blue); background:var(--tint); box-shadow:inset 0 -3px var(--blue) }
+#remoteTools > .bar { flex-wrap:wrap }
+#access { flex-basis:20rem }
+#reportRows button { margin-left:.5rem }
 #reportTime { margin-top:.25rem }
 #reportRows { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr)); gap:1.5rem 2.5rem }
 #reportRows h4 { font-size:.9375rem; color:var(--blue); padding-bottom:.5rem }
@@ -458,6 +483,22 @@ dialog:not(#pathView) :is(button, select, .check, input:not([type=checkbox])) { 
 #sections [aria-current] { background:var(--tint); color:var(--blue) }
 #overview { overflow:auto; padding:1.5rem max(1rem, (100% - 60rem)/2) 3rem }
 #overview .bar { margin-bottom:1rem }
+#overview:has(#packetLog:not([hidden])) { display:flex; flex-direction:column; overflow:hidden; padding-bottom:0 }
+#packetLog { flex:1; min-height:0; display:flex; flex-direction:column; gap:.5rem }
+#packetLog .actions { margin:0 }
+#packetRows { flex:1; min-height:8rem; overflow:auto; overflow-anchor:none; border-top:1px solid var(--rule) }
+#packetRows button { display:block; width:100%; padding:.5rem .25rem; border:0; border-bottom:1px solid var(--rule); border-radius:0; text-align:left; font-weight:400 }
+#packetRows .line { flex-wrap:wrap; gap:0 .75rem }
+#packetRows .line small { overflow-wrap:anywhere }
+#packetRows time, .strength { font:.875rem var(--mono); color:var(--muted) }
+.strength { margin-left:auto }
+#packetRows button > small { overflow-wrap:anywhere }
+#packetView { width:min(94%,34rem) }
+#packetView > * + * { margin-top:1rem }
+#packetFields dd, #packetRaw { overflow-wrap:anywhere }
+#packetHops ol { margin-top:.5rem; padding-left:1.5rem }
+#packetHops code { color:var(--direct); margin-right:.5rem }
+#packetRaw { display:block; max-height:12rem; overflow:auto; user-select:all }
 #tiles, #groups { display:grid; grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); gap:1rem }
 #groups { grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)); align-items:start; margin-top:1rem }
 #tiles .panel, #groups .panel { margin:0 }
@@ -503,7 +544,7 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   .return svg { width:1.25rem }
   .tools { padding:.75rem }
   #admin { padding:1rem }
-  #remotePanels button { padding:.375rem .25rem; font-size:.8125rem }
+  .parts button { padding:.375rem .25rem; font-size:.8125rem }
   header { flex-wrap:wrap; gap:.25rem; padding:.375rem .75rem 0 }
   header h1 { max-width:40%; font-size:1.125rem }
   nav { order:5; flex:1 0 100%; justify-content:center }
@@ -534,8 +575,8 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   #route { font-size:.8125rem }
   #chatActions button { flex:none }
   #chatActions:has(button:nth-child(3)) button { padding:.25rem; font-size:.8125rem }
-  #remotePanels { gap:0 }
-  #remotePanels button { flex:auto }
+  .parts { gap:0 }
+  .parts button { flex:auto }
   #remoteLogin { margin-top:1rem }
   header:has(nav[hidden]) { padding-bottom:.375rem }
 }
@@ -565,7 +606,7 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   .term button, .term select { padding-inline:.375rem; min-height:44px }
   .term [role=listbox] [role=option] { flex-wrap:wrap; gap:0 .75rem }
   #admin { padding:.75rem }
-  #remotePanels { margin:.5rem 0 .75rem }
+  .parts { margin:.5rem 0 .75rem }
 }
 @media (max-width:23rem) {
   .tools .actions svg, #openMap svg, #mapTitle { display:none }

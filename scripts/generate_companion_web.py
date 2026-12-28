@@ -43,6 +43,10 @@ ASSETS = {
     '<script src="console.js"></script>': ("console.js", "script"),
     '<script src="admin.js"></script>': ("admin.js", "script"),
     '<script src="map.js"></script>': ("map.js", "script"),
+    '<script src="path.js"></script>': ("path.js", "script"),
+    '<script src="trace.js"></script>': ("trace.js", "script"),
+    '<script src="packetlog.js"></script>': ("packetlog.js", "script"),
+    '<script src="reports.js"></script>': ("reports.js", "script"),
     '<script src="app.js"></script>': ("app.js", "script"),
 }
 

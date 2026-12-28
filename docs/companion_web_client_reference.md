@@ -84,6 +84,67 @@ everyone on the network can ask for it, as an app on port 5000 always could.
 | Firmware Update | The radio looks for a new version and installs it by itself. |
 | Language | English, Dutch or German. Starts with the language of the browser. |
 
+### Paths
+
+The way to a contact is a list of repeaters, each as the first 1, 2 or 3 bytes of its key. A contact has two
+buttons for it:
+
+| Button | What it does |
+| --- | --- |
+| Set path | Make the path yourself. Choose repeaters by name, or type or paste hashes, such as `a571,0202`. Move them up or down, or remove them. All hops of one path have the same size. A path has at most 63 hops of 1 byte, 32 of 2 bytes or 21 of 3 bytes. The page says so when a hash fits more than one repeater that it knows. |
+| Find path | The radio asks the contact over a flood, and shows the path there and back. Nothing changes until you choose Save path. |
+
+"Direct, no repeaters" is for somebody you hear yourself. "Forget the path (flood)" makes the radio look for a new
+one with the next message. "Copy path" and "Copy reverse" copy what you see in the list.
+
+A repeater or room server only answers "Find path" after you logged in to it, and a person only when they share their
+telemetry with you. The radio replaces a path that you made as soon as it learns another one.
+
+### Trace and ping
+
+A trace is a packet that goes past the repeaters of a route. Each one adds how well it heard the one before it (SNR).
+
+| Where | What it does |
+| --- | --- |
+| Contacts, a repeater, "Trace" | Over the path that the radio has for it, and back the same way. Open "Route" to change it. |
+| Status, "Trace" | Along a route that you make yourself. |
+| Contacts, a repeater, "Ping" | There and back over one hop. The button is there when the path to the repeater is direct, or when it answered the last "Discover nearby". |
+
+The result shows each part of the route with the signal there and back, and the time until the answer. The answer
+only arrives when your radio hears the last repeater of the route itself. The page says so when nothing came back
+within the time that the radio expects.
+
+One trace runs at a time, with a pause of two seconds after it, because each one takes airtime on the whole route.
+A trace has no hashes of 3 bytes: the page uses the first 2. It has at most 63 hops of 1 byte or 54 of 2 bytes,
+there and back together. Repeaters older than version 1.11 only know 1 byte per hop.
+
+### Packet log
+
+Status has a second part, "Packet log": the last 200 packets that the radio heard, newest first. Each one has its time,
+type, signal (SNR) and strength (RSSI), route, region, hops and size. Tap one for all fields and the raw data, which you
+can copy.
+
+| Control | What it does |
+| --- | --- |
+| Type of packet | Shows one type only. |
+| Pause | Keeps the list as it is until you choose Continue. |
+| Clear | Empties the list. |
+| Show 3 new | Appears when packets came in while you read. The list does not move when you scrolled down, when the mouse is on it or when a packet is open. |
+
+The list is only in the memory of this page. Nothing is drawn while it is not in view, but the page keeps the packets.
+A region has a name when the page knows it, else it says "another region". The radio only reports packets that it
+received, not the ones that it sent, and none over 173 bytes.
+
+### Managing a repeater
+
+These come with the tools that you get after a login on a repeater or room server.
+
+| Function | What it does |
+| --- | --- |
+| Last answers | Status and telemetry stay in this browser, for the last 40 nodes. After a login the page shows them with their age, until you choose Refresh. Passwords are never kept. "Clear message history on this browser" removes the answers, and so does "Log out of node" for that node. |
+| Remove, at a neighbor | Only for an admin of a repeater. The neighbor comes back when the repeater hears it again. |
+| View as guest | Only for an admin of a repeater. Shows the parts that a guest gets, with the telemetry that a guest gets. "Back to admin" goes back. Your login on the repeater does not change. |
+
 ### Chat settings
 
 The gear above a chat opens its settings. The browser keeps them, per channel key or contact, and the

@@ -187,7 +187,8 @@ const Companion = (() => {
       135:[1,"RGB",1,"",3], 136:[-3,"GPS",10000,"",3], 142:[1,"Switch"]
     };
     const readings = [];
-    for (let i = 0; i < data.length;) {
+    // A block of the cipher is filled up with zeros.
+    for (let i = 0; i < data.length && data.subarray(i).some(Boolean);) {
       const channel = data[i], type = data[i+1];
       const [width, name, scale = 1, unit = "", count = 1] = formats[type] || [];
       const size = Math.abs(width);
@@ -251,6 +252,8 @@ const Companion = (() => {
     logout: key => bytes(29, unhex(key,32)),
     status: key => bytes(27, unhex(key,32)),
     remoteTelemetry: key => bytes(39, 0, 0, 0, unhex(key,32)),
+    // With the mask that a guest gets (handleRequest of the repeater), and random bytes so that no two are the same.
+    guestTelemetry: (key, random = nonce()) => bytes(50, unhex(key,32), 3, 255, 0, 0, 0, random),
     owner: key => bytes(50, unhex(key,32), 7),
     anonOwner({key, path = 0, raw}) {
       // The repeater only accepts direct packets. Reverse hops, keeping each
@@ -276,6 +279,12 @@ const Companion = (() => {
       return bytes(41, text(name + ":" + value, 175));
     },
     advertPath: key => bytes(42, 0, unhex(key, 32)),
+    findPath: key => bytes(52, 0, unhex(key, 32)),
+    // The hash size of a trace is a power of two (Mesh::onRecvPacket), so 3 bytes do not exist.
+    trace(tag, hashes, size) {
+      if (size !== 1 && size !== 2) throw Error("Invalid trace hash size.");
+      return bytes(36, word(tag), word(0), size - 1, ...hashes.map(hash => unhex(hash, size)));
+    },
     scope: () => bytes(64),
     setScope(name, key) {
       if (!name && !key) return bytes(63);
@@ -293,7 +302,7 @@ const Companion = (() => {
     remove: key => bytes(15, unhex(key, 32)),
     share: key => bytes(16, unhex(key, 32)),
     add: contact => bytes(9, contact.raw.slice(1)),
-    contact({key, raw, path = 255}, {name, type, favorite, reset}) {
+    contact({key, raw, path = 255}, {name, type, favorite, reset, route}) {
       // CMD_ADD_UPDATE_CONTACT replaces the record. Omit lastmod so the
       // radio timestamps the edit for other clients' incremental sync.
       const data = raw ? raw.slice(0,144) : new Uint8Array(144);
@@ -310,6 +319,11 @@ const Companion = (() => {
       }
       if (favorite !== undefined) data[34] = (data[34] & ~1) | (favorite ? 1 : 0);
       if (reset) data[35] = 255;
+      if (route) {
+        data[35] = (route.size - 1) << 6 | route.hashes.length;
+        data.fill(0,36,100);
+        data.set(bytes(...route.hashes.map(hash => unhex(hash,route.size))),36);
+      }
       if (!raw || name !== undefined) {
         data.fill(0,100,132);
         data.set(text(name,31),100);
@@ -431,7 +445,24 @@ const Companion = (() => {
         need(8);
         return {code, prefix:hex(b.slice(2,8)), data:b.slice(8)};
       case 0x88:
-        return {code, rx:rxPath(b)};
+        return {code, rx:rxPath(b), raw:b};
+      case 0x89: {
+        need(12);
+        const width = 1 << (b[3] & 3), end = 12 + b[2], count = b[2] / width;
+        need(end + count + 1);
+        const hashes = [];
+        for (let i = 12; i < end; i += width) hashes.push(hex(b.slice(i,i+width)));
+        // How well each repeater heard the one before it, and how well this radio heard the last one.
+        const snrs = Array.from({length:count},(_,i) => view.getInt8(end+i)/4);
+        return {code, tag:u32(4), hashes, snrs, snr:view.getInt8(end+count)/4};
+      }
+      case 0x8d: {
+        need(10);
+        const out = {path:b[8], hashes:pathHashes(b[8],b.subarray(9))};
+        const at = 9 + out.hashes.length * (1 + (b[8] >> 6));
+        need(at + 1);
+        return {code, prefix:hex(b.slice(2,8)), out, back:{path:b[at], hashes:pathHashes(b[at],b.subarray(at+1))}};
+      }
       case 0x8c:
         need(6);
         // Tag 0 is a line about a firmware update (MyMesh::pushCompanionOtaProgressLine). Never something from the
@@ -445,7 +476,7 @@ const Companion = (() => {
       }
       case 0x8b:
         need(8);
-        return {code, prefix:hex(b.slice(2,8)), readings:telemetry(b.slice(8))};
+        return {code, prefix:hex(b.slice(2,8)), readings:telemetry(b.slice(8)), data:b.slice(8)};
       default: return {code};
     }
   }
@@ -689,7 +720,7 @@ const Companion = (() => {
     }
     return rows;
   }
-  return {cmd, parse, hashtag, regionKey, publicChannelKey, byteLength, channelAccess, telemetryAccess, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
+  return {cmd, parse, hex, telemetry, pathHashes, hashtag, regionKey, publicChannelKey, byteLength, channelAccess, telemetryAccess, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
     aesDecrypt, hmac, transportCode, cipherLength, repeatWindow, recordRepeat};
 })();
 if (typeof module !== "undefined") module.exports = Companion;
