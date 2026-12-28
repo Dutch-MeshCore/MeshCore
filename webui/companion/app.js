@@ -53,6 +53,9 @@
     pin:"M12 21q-7-7-7-12a7 7 0 0 1 14 0q0 5-7 12Zm2-12a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z",
     plus:"M4 12h16M12 4v16", minus:"M4 12h16", close:"M6 6l12 12M18 6 6 18", clock:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2",
     mute:"M9 5a6 5 0 0 1 9 4v5m0 4H4q2-2 2-5V9m4 12h4M3 3l18 18",
+    open:"m9 5 7 7-7 7",
+    sort:"M7 4v16m-4-4 4 4 4-4M13 6h8m-8 6h6m-6 6h4",
+    unread:"M3 5h18l-7 8v5l-4 2v-7Z",
     refresh:"M21 4v6h-6m6 0A9 9 0 1 0 20 16",
     star:"m12 2 3 6.5 7 1-5 5 1.2 7-6.2-3.4-6.2 3.4 1.2-7-5-5 7-1Z",
     person:"M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21a8 6 0 0 1 16 0Z",
@@ -1057,6 +1060,20 @@
     renderChat(true);
   }});
 
+  const chatList = new ChatList(options);
+  const channelFavorite = index => !!options.get(slots[index]?.tag).favorite;
+  $("chatSort").value = chatList.sort;
+  $("chatSort").onchange = () => {
+    chatList.sort = $("chatSort").value;
+    $("threads").scrollTop = 0;
+    renderThreads();
+  };
+  $("unreadOnly").onclick = () => {
+    $("unreadOnly").setAttribute("aria-pressed",$("unreadOnly").getAttribute("aria-pressed") !== "true");
+    $("threads").scrollTop = 0;
+    renderThreads();
+  };
+
   function renderThreads() {
     const entries = targets();
     const byId = new Map([...contacts.values()].map(c => [prefix(c), c]));
@@ -1069,58 +1086,73 @@
     }
     $("unread").textContent = total || "";
     $("clearFilter").hidden = !$("filter").value;
-    const filter = $("filter").value.trim().toLowerCase();
+    const search = $("filter").value.trim().toLowerCase(), unreadOnly = $("unreadOnly").getAttribute("aria-pressed") === "true";
     const today = day(now());
-    const list = $("threads");
-    const focused = document.activeElement.chatId;
-    list.replaceChildren();
-    for (const group of [true,false]) {
-      const rows = [...entries].filter(([id,name]) => (typeof id === "number") === group && name.toLowerCase().includes(filter));
-      if (!rows.length) continue;
-      // By arrival, because sender clocks can disagree.
-      const latest = ([id]) => archive.chats.get(id)?.messages.at(-1)?.seq || 0;
-      rows.sort((a,b) => latest(b) - latest(a));
-      const heading = element("h3", group ? T`Channels` : T`Contacts`);
-      heading.append(element("span", rows.length));
-      list.append(heading);
-      for (const [id,name] of rows) {
-        const contact = byId.get(id);
-        const type = group ? "channel" : contact?.type || 0;
-        const thread = archive.chats.get(id);
-        const last = thread?.messages.at(-1);
-        const item = element("button", "");
-        item.chatId = id;
-        const caption = element("span", "", "grow");
-        const top = element("span", "", "line");
-        const slot = group && slots[id];
-        const duplicate = slot && sameName(slot.name,id);
-        const title = element("strong", duplicate ? T`${name} · Slot ${id}` : name);
-        top.append(title);
-        if (contact && favorite(contact)) {
-          const star = icon("star");
-          star.classList.add("star");
-          top.append(star, element("span", T`Favorite`, "sr"));
-        }
-        const preview = last ? (last.mine ? T`You · ` : "") + last.body :
-          contact ? types[type] + " · " + route(contact) : T`No messages yet`;
-        const bottom = element("span", "", "line");
-        bottom.append(element("small", preview));
-        if (last) {
-          const stampText = day(last.time) === today ? timeOnly(last.time) : day(last.time);
-          top.append(element("time", stampText));
-        }
-        if (muted(id)) bottom.append(icon("mute"),element("span",T`Muted`,"sr"));
-        else if (thread?.unread) bottom.append(element("span", thread.unread, "count"));
-        caption.append(top,bottom);
-        item.append(duplicate ? channelBadge(slot) : badge(type),caption);
-        if (duplicate) item.setAttribute("aria-label",slotIdentity(slot) + " · " + preview);
-        if (active === id) item.setAttribute("aria-current", "true");
-        item.onclick = () => openChat(id);
-        list.append(item);
-        if (focused === id) item.focus({preventScroll:true});
+    const rows = [...entries].map(([id,name]) => {
+      const group = typeof id === "number", contact = byId.get(id), thread = archive.chats.get(id);
+      return {id, name, group, contact, thread, known:!!contact, type:contact?.type || 0,
+        favorite:group ? channelFavorite(id) : !!contact && favorite(contact),
+        latest:thread?.messages.at(-1)?.seq || 0, unread:!muted(id) && thread?.unread || 0};
+    });
+    const nodes = [];
+    for (const {id, title, count, unread, open, rows:shown} of chatList.sections(rows,{search, unreadOnly, active})) {
+      const heading = element("h3", "");
+      heading.dataset.head = id;
+      // The search opens every section, so then there is nothing to open or close.
+      const label = element(search ? "span" : "button", "", "fold");
+      label.append(icon("open"),element("span",title),element("span",count,"number"));
+      if (!open && unread) label.append(element("span",unread,"count"));
+      if (!search) {
+        label.dataset.section = id;
+        label.setAttribute("aria-expanded",open);
+        label.onclick = () => {
+          chatList.toggle(id);
+          renderThreads();
+          $("threads").querySelector('[data-head="' + id + '"]')?.scrollIntoView({block:"nearest"});
+        };
       }
+      heading.append(label);
+      nodes.push(heading,...shown.map(row => threadRow(row,today,muted(row.id))));
     }
-    if (!list.childElementCount) list.append(element("p", filter ? T`No matching chats. Try a shorter name.` : T`Add a channel or wait for a contact advert.`));
+    for (const id of threadRows.keys()) if (!entries.has(id)) threadRows.delete(id);
+    if (!nodes.length) nodes.push(element("p", search ? T`No matching chats. Try a shorter name.` : unreadOnly ? T`No unread messages.` :
+      T`Add a channel or wait for a contact advert.`));
+    fillChatList($("threads"),nodes);
+  }
+
+  // The rows of the chat list. One that looks the same is used again, so that a long list stays quick.
+  const threadRows = new Map();
+  function threadRow({id, name, group, contact, thread, type, favorite:first, unread}, today, muted) {
+    const last = thread?.messages.at(-1), slot = group && slots[id];
+    const duplicate = slot && sameName(slot.name,id);
+    const title = duplicate ? T`${name} · Slot ${id}` : name;
+    const preview = last ? (last.mine ? T`You · ` : "") + last.body :
+      contact ? types[type] + " · " + route(contact) : T`No messages yet`;
+    const stamp = last && (day(last.time) === today ? timeOnly(last.time) : day(last.time));
+    const looks = JSON.stringify([title, duplicate && slotIdentity(slot), type, first, preview, stamp, unread, muted, active === id]);
+    const kept = threadRows.get(id);
+    if (kept?.looks === looks) return kept.item;
+    const item = element("button", "");
+    item.chatId = id;
+    const caption = element("span", "", "grow");
+    const top = element("span", "", "line"), bottom = element("span", "", "line");
+    top.append(element("strong", title));
+    if (first) {
+      const star = icon("star");
+      star.classList.add("star");
+      top.append(star, element("span", T`Favorite`, "sr"));
+    }
+    if (last) top.append(element("time", stamp));
+    bottom.append(element("small", preview));
+    if (muted) bottom.append(icon("mute"),element("span",T`Muted`,"sr"));
+    else if (unread) bottom.append(element("span", unread, "count"));
+    caption.append(top,bottom);
+    item.append(duplicate ? channelBadge(slot) : badge(group ? "channel" : type),caption);
+    if (duplicate) item.setAttribute("aria-label",slotIdentity(slot) + " · " + preview);
+    if (active === id) item.setAttribute("aria-current", "true");
+    item.onclick = () => openChat(id);
+    threadRows.set(id,{looks,item});
+    return item;
   }
 
   function openChat(id, origin, manage = false) {
@@ -1394,6 +1426,21 @@
     return button;
   }
 
+  // Only for a sender that is no contact: such a chat is nowhere else.
+  async function removeChat() {
+    const id = active, dialog = $("removeChatView");
+    dialog.returnValue = "";
+    $("removeChatName").textContent = $("title").textContent;
+    await new Promise(resolve => {
+      dialog.onclose = resolve;
+      dialog.showModal();
+    });
+    if (dialog.returnValue !== "remove" || active !== id) return;
+    const saved = archive.forget(id);
+    openChat(undefined);
+    await saved;
+  }
+
   function openMessage(message) {
     $("messageText").textContent = message.body;
     $("deleteMessage").onclick = () => run($("deleteMessage"),async () => {
@@ -1455,6 +1502,8 @@
       const focus = [...actions.children].indexOf(document.activeElement);
       actions.replaceChildren();
       if (contact) actions.append(starButton(contact));
+      else if (group && target) actions.append(channelStar(active,target));
+      else if (!group) actions.append(control("removeChat",T`Remove chat`,$("title").textContent,removeChat));
       if (contact?.type === 3) actions.append(action(admin ? T`Chat` : T`Manage`,() => {
         roomChat = admin;
         renderChat();
@@ -1536,7 +1585,10 @@
       }
     };
   }
-  bindSearch($("filter"), $("clearFilter"), renderThreads);
+  bindSearch($("filter"), $("clearFilter"), () => {
+    $("threads").scrollTop = 0;
+    renderThreads();
+  });
   $("back").onclick = () => chatOrigin ? returnToDirectory(chatOrigin) : openChat(undefined);
   $("body").oninput = () => {
     archive.chat(active).draft = $("body").value;
@@ -1784,11 +1836,21 @@
     return row;
   }
 
+  // The radio has no favorite channels, so this browser keeps them.
+  function channelStar(index, name) {
+    const key = slots[index].tag, on = channelFavorite(index);
+    return favoriteButton("channelStar",on,name,() => {
+      const kept = options.set(key,{...options.get(key),favorite:!on});
+      notice(kept ? "" : T`Browser storage unavailable.`,!kept);
+      renderChat(true);
+      $("channelStar")?.focus({preventScroll:true});
+    });
+  }
+
   function starButton(contact, location = "chat") {
     const {key} = contact, on = favorite(contact), name = contactNameOf(contact);
     const id = location + "-star-" + key;
-    const label = (on ? T`Remove from favorites` : T`Add to favorites`) + " · " + name;
-    const button = action("", async () => {
+    return favoriteButton(id, on, name, async () => {
       await updateFlags(key, 1, on ? 0 : 1);
       notice(name + (on ? T` removed from favorites. ` : T` added to favorites. `));
       const undo = control("undoFavorite",T`Undo`,name,async () => {
@@ -1798,7 +1860,12 @@
       });
       $("notice").append(undo);
       focusControl(id,"undoFavorite");
-    }, "plain favorite");
+    });
+  }
+
+  function favoriteButton(id, on, name, fn) {
+    const label = (on ? T`Remove from favorites` : T`Add to favorites`) + " · " + name;
+    const button = action("", fn, "plain favorite");
     button.id = id;
     button.title = label;
     button.setAttribute("aria-label", label);

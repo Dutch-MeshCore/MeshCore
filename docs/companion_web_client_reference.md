@@ -58,6 +58,9 @@ The connection is not encrypted. Use the page on a network that you trust.
 | Part | What it does |
 | --- | --- |
 | Sending again | A direct message without a confirmation goes out again by itself. With a known route: twice over that route, then twice as a flood. Without one: three times as a flood. |
+| Chat list | In sections: favorites, channels, direct messages, room servers, repeaters and sensors, unknown senders, and contacts without messages. Tap a heading to close or open one; the last one starts closed. Beside the search: only unread chats, and the order (newest, unread first or name). |
+| Favorite channels | The star above a channel. This browser keeps it, the radio only has favorite contacts. |
+| Remove chat | Above the chat of an unknown sender: deletes its messages from this browser. |
 | Chat settings | A region, a path hash size and mute for one chat, see below. |
 | Region of a message | Under a message, when the page knows it: the region of the radio, those of your chats, and `nl` with the provinces. A message that came in while the page was closed does not show it. |
 | Stop and delete | "Stop trying" under a direct message ends its later tries. "⋯" under a message has "Delete message": it is gone from this browser and no longer sent. |

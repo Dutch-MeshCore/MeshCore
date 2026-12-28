@@ -26,7 +26,7 @@
 ::selection { color:var(--bg); background:var(--blue) }
 body { overflow-wrap:anywhere }
 svg { width:1.15rem; height:1.15rem; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; flex:none }
-h1, h2, #threads h3, .date, .term-hd, .term-line, [data-icon], .bar, .actions, .line, .check, header, nav, #connection, #compose { display:flex; align-items:center; gap:.5rem }
+h1, h2, .fold, .date, .term-hd, .term-line, [data-icon], .bar, .actions, .line, .check, header, nav, #connection, #compose { display:flex; align-items:center; gap:.5rem }
 h1, h2 { line-height:1.25; font-size:1.25rem }
 h2, h3, h4, strong { font-weight:600 }
 h3 { font-size:1rem }
@@ -50,7 +50,7 @@ button:disabled { opacity:.6; cursor:default }
 .primary { background:var(--signal); color:var(--signal-ink); border-color:transparent }
 .primary:hover { background:color-mix(in srgb,var(--signal) 85%,var(--bg)); border-color:transparent }
 .count { background:var(--blue); color:var(--bg) }
-nav button, .primary, .actions button, #logout, #openMap, #chatActions button, #remotePanels button, .term-hd button, #threads h3, .date, .listing h3 {
+nav button, .primary, .actions button, #logout, #openMap, #chatActions button, #remotePanels button, .term-hd button, .fold, .date, .listing h3 {
   font-family:var(--mono); font-size:.75rem; letter-spacing:.06em; text-transform:uppercase;
 }
 button.danger { border-color:currentColor }
@@ -112,21 +112,38 @@ aside, #settingsIndex, .listing { background:var(--card); border-right:1px solid
 .search .clear { position:absolute; right:1.375rem; top:50%; transform:translateY(-50%); display:grid; place-items:center; width:2rem; height:2rem; padding:0; border:0; border-radius:50%; color:var(--muted) }
 .search .clear svg { position:static }
 .search .clear:hover, .search .clear:focus-visible { color:var(--ink); background:var(--hover) }
+.find { display:flex; align-items:center; gap:.375rem; padding:1rem }
+.find .search { flex:1; min-width:0; padding:0 }
+.find .search svg { left:.75rem }
+.find .search .clear { right:.25rem }
+.find .search input:placeholder-shown { padding-right:.5rem }
+.find > button, .pick { flex:none; position:relative; display:grid; place-items:center; width:2.5rem; height:2.5rem; padding:0; border:1px solid var(--rule); border-radius:4px; color:var(--muted) }
+.find > [aria-pressed=true] { color:var(--blue); background:var(--tint); border-color:currentColor }
+/* The menu of the system, under an icon. */
+.pick select { position:absolute; inset:0; width:100%; height:100%; margin:0; padding:0; opacity:0; cursor:pointer }
+.pick:hover { color:var(--ink) }
+.pick:focus-within { outline:2px solid var(--blue); outline-offset:2px }
 #threads, #log, #panels, #settingsIndex, .listing, .record { overflow:auto; overscroll-behavior:contain }
-#threads h3, .date {
+.fold, .date {
   color:var(--muted); font-weight:600;
 }
-#threads h3 { padding:.5rem 1rem; background:var(--card); position:sticky; top:0; z-index:1 }
-#threads button + h3 { margin-top:.75rem }
-#threads h3:after, .date:after, .date:before { content:""; height:1px; background:var(--rule); flex:1 }
-#threads h3 span { font-weight:500 }
-#threads button {
+#threads { overflow-anchor:none }
+#threads h3 { background:var(--card); position:sticky; top:0; z-index:1 }
+#threads > button + h3 { margin-top:.5rem }
+.fold { width:100%; padding:.5rem 1rem; border:0; border-radius:0; background:none; font-size:inherit; text-align:left }
+button.fold:hover { color:var(--ink); background:var(--hover) }
+.fold svg { width:.875rem; height:.875rem; margin-right:-.125rem }
+.fold[aria-expanded=true] svg, span.fold svg { transform:rotate(90deg) }
+.fold .count { order:1 }
+.fold:after, .date:after, .date:before { content:""; height:1px; background:var(--rule); flex:1 }
+.fold .number { font-weight:500 }
+#threads > button {
   gap:.75rem; text-align:left; width:100%; border:none; padding:.75rem 1rem; border-radius:0;
   scroll-margin-top:3rem; vertical-align:top;
 }
-#threads button + button { border-top:1px solid var(--rule) }
-#threads button[aria-current] { background:var(--tint) }
-#threads button[aria-current] strong { color:var(--blue) }
+#threads > button + button { border-top:1px solid var(--rule) }
+#threads > button[aria-current] { background:var(--tint) }
+#threads > button[aria-current] strong { color:var(--blue) }
 .line strong { font-size:1rem }
 .line small { flex:1; font-weight:400 }
 .line time { color:var(--muted); font-size:.75rem; font-weight:500; margin-left:auto; flex:none }
@@ -136,7 +153,8 @@ aside, #settingsIndex, .listing { background:var(--card); border-right:1px solid
   color:var(--muted); background:color-mix(in srgb,currentColor 11%,transparent); flex:none;
 }
 .badge svg, .tools h2 svg, #settingsIndex svg { width:1.375rem; height:1.375rem }
-.line svg { width:1rem; height:1rem; color:var(--muted) }
+.line svg { width:1rem; height:1rem }
+.line small + svg { color:var(--muted) }
 #route b { color:var(--orange); font-weight:600 }
 .role-1 { color:var(--orange) }
 .role-2, .role-channel { color:var(--blue) }
@@ -464,11 +482,9 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   #chats:not(.open) article, #chats.open aside { display:none }
   #back { display:inline-flex }
   aside { border:none }
-  #panels, .search, #chatBar, #compose { padding:.75rem }
+  #panels, .find, #chatBar, #compose { padding:.75rem }
   #log { padding:0 .75rem 1rem }
   #compose { padding-bottom:max(.75rem,env(safe-area-inset-bottom)) }
-  .search svg { left:1.5rem }
-  .search .clear { right:1.125rem }
   .search input { font-size:1rem }
   .message { max-width:92% }
   #chatActions { gap:.125rem }

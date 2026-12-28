@@ -71,7 +71,16 @@ const until = async (check, what) => {
   }
 };
 const status = (page, text) => page.locator("#status").filter({hasText:text}).waitFor();
-const chat = (page, name) => page.click("#threads strong:text-is('" + name + "')");
+// The section of the contacts without messages is closed at first.
+const showSilent = async page => {
+  const heading = page.locator('#threads [data-section="silent"][aria-expanded="false"]');
+  if (await heading.count()) await heading.click();
+};
+const chat = async (page, name) => {
+  const row = page.locator("#threads strong:text-is('" + name + "')");
+  if (!await row.count()) await showSilent(page);
+  await row.click();
+};
 const bubble = (page, text) => page.locator("#log .message").filter({hasText:text});
 const elsewhere = page => page.locator("#elsewhere").getByText("Open in another tab", {exact:true}).waitFor();
 // Make one long timer of the page short, so that a case does not have to wait for it.
@@ -184,5 +193,5 @@ async function runCases(cases) {
   } else console.log("All " + chosen.length + " cases passed.");
 }
 
-module.exports = {assert, url, tap, connected, login, localLines, run, radio, until, status, chat, bubble,
+module.exports = {assert, url, tap, connected, login, localLines, run, radio, until, status, chat, showSilent, bubble,
   elsewhere, shorten, blockStorage, ask, text, cli, answerOf, freshRadio, answer, runCases};

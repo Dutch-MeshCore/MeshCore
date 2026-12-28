@@ -9,7 +9,7 @@ const http = require("node:http");
 process.env.MOCK_URL ??= "http://127.0.0.1:8081";
 const {
   assert, url, connected, login, localLines, radio, run, until, ask, text, cli, answerOf, freshRadio, answer,
-  runCases
+  chat, showSilent, runCases
 } = require("./companion_web_smoke_common.js");
 
 // The commands MyMesh::handleCommand and the V4 board answer, without secret reads.
@@ -140,7 +140,7 @@ const cases = {
 
   async "repeater console keeps its own list"(page) {
     await login(page);
-    await page.click("#threads strong:text-is('Summit')");
+    await chat(page, "Summit");
     await page.fill("#remotePassword", "admin");
     await page.press("#remotePassword", "Enter");
     await page.click("[data-panel=cli]");
@@ -215,7 +215,7 @@ const cases = {
     assert.doesNotMatch(await page.textContent("#details"), /Battery/);
     assert.doesNotMatch(await page.textContent("#stats"), /Battery|Unavailable|0 V/);
     await page.click("[data-view=chats]");
-    await page.click("#threads strong:text-is('Summit')");
+    await chat(page, "Summit");
     await page.fill("#remotePassword", "admin");
     await page.press("#remotePassword", "Enter");
     await page.click("#refreshRemote");
@@ -414,6 +414,7 @@ const cases = {
     await page.fill("#body", "Walking through");
     await page.press("#body", "Enter");
     await page.locator("#log .mine").getByRole("button", {name:/^heard \d/}).waitFor();
+    await showSilent(page);
     for (const name of await page.locator("#threads strong").allTextContents()) {
       await page.click("#threads strong:text-is('" + name + "')");
       await clean("chat " + name);
@@ -426,7 +427,7 @@ const cases = {
       }
     }
 
-    await page.click("#threads strong:text-is('Summit')");
+    await chat(page, "Summit");
     await page.fill("#remotePassword", "admin");
     await page.press("#remotePassword", "Enter");
     await page.locator("#remoteTools").waitFor();
@@ -522,14 +523,14 @@ const cases = {
     const chats = () => page.locator("#threads strong").allTextContents();
     const time = Math.floor(Date.now() / 1000);
     await radio({messages:[{from:2, text:"River: first", time}]});
-    await until(async () => (await chats())[0] === "#ridge", "the channel with a new message on top");
+    await until(async () => (await chats())[1] === "#ridge", "the channel with a new message on top");
     // A sender with a wrong clock does not stay on top.
     await radio({messages:[{from:0, text:"River: from the future", time:time + 90000}]});
-    await until(async () => (await chats())[0] === "Public", "the other channel on top");
+    await until(async () => (await chats())[1] === "Public", "the other channel on top");
     await radio({messages:[{from:2, text:"River: second", time:time - 90000}]});
-    await until(async () => (await chats())[0] === "#ridge", "the newest arrival on top");
+    await until(async () => (await chats())[1] === "#ridge", "the newest arrival on top");
     await radio({messages:[{from:"05".repeat(6), text:"-", time}, {from:"02".repeat(6), text:"Summit here", time}]});
-    await until(async () => (await chats()).slice(2)[0] === "Summit", "a contact with a new message before a favorite");
+    await until(async () => (await chats()).includes("Summit"), "a repeater with a message is among the chats");
   },
 
   async "contacts by time, name and distance"(page) {

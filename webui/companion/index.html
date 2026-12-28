@@ -55,7 +55,13 @@ try {
   <small id="volatile" role="status" hidden>Browser storage unavailable. New messages only stay in this tab.</small>
   <section id="chats" hidden>
     <aside>
-      <div class="search" data-icon="search"><input type="search" id="filter" aria-label="Find a chat" placeholder="Find a chat"><button id="clearFilter" class="clear" aria-label="Clear search" title="Clear search" data-icon="close" hidden></button></div>
+      <div class="find">
+        <div class="search" data-icon="search"><input type="search" id="filter" aria-label="Find a chat" placeholder="Find a chat"><button id="clearFilter" class="clear" aria-label="Clear search" title="Clear search" data-icon="close" hidden></button></div>
+        <button id="unreadOnly" data-icon="unread" aria-pressed="false" aria-label="Unread only" title="Unread only"></button>
+        <span class="pick" data-icon="sort"><select id="chatSort" aria-label="Order of the chats" title="Order of the chats">
+          <option value="newest">Newest first</option><option value="unread">Unread first</option><option value="name">Name</option>
+        </select></span>
+      </div>
       <div id="threads"></div>
     </aside>
     <article>
@@ -559,6 +565,15 @@ try {
     </fieldset>
   </form>
 </dialog>
+<dialog id="removeChatView" aria-labelledby="removeChatTitle">
+  <h2 id="removeChatTitle">Remove this chat?</h2>
+  <p id="removeChatName"></p>
+  <p>Its messages are deleted from this browser. A new message from this sender starts a new chat.</p>
+  <form method="dialog" class="actions">
+    <button autofocus value="cancel">Cancel</button>
+    <button class="danger" value="remove">Remove chat</button>
+  </form>
+</dialog>
 <dialog id="messageView" aria-labelledby="messageTitle">
   <h2 id="messageTitle">Message</h2>
   <p id="messageText"></p>
@@ -670,6 +685,7 @@ try {
 <script src="dmc.js"></script>
 <script src="templates.js"></script>
 <script src="overview.js"></script>
+<script src="chatlist.js"></script>
 <script src="tempradio.js"></script>
 <script src="regions.js"></script>
 <script src="chatoptions.js"></script>

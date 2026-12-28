@@ -25,9 +25,9 @@ class ChatOptions {
   }
 
   // region: a name, or "" for none. size: 0, 1 or 2 for 1, 2 or 3 bytes. What is missing follows the radio.
-  valid({region, size, muted}) {
+  valid({region, size, muted, favorite}) {
     return {...(typeof region === "string" && !region.startsWith("$") && {region}),
-      ...([0, 1, 2].includes(size) && {size}), ...(muted === true && {muted})};
+      ...([0, 1, 2].includes(size) && {size}), ...(muted === true && {muted}), ...(favorite === true && {favorite})};
   }
 
   get(key) {
@@ -77,7 +77,7 @@ function setupChatSettings({$, options, notice, saved}) {
       error.textContent = problem.message;
       return name.focus();
     }
-    const kept = options.set(key, settings);
+    const kept = options.set(key, {...options.get(key), ...settings});
     $("chatSettings").close();
     notice(kept ? "" : T`Browser storage unavailable.`, !kept);
     saved();

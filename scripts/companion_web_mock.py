@@ -1075,6 +1075,11 @@ class Mock:
             self.radio.temp_radio(order["tempradio"])  # from another app
         if "air" in order:
             self.radio.air = order["air"]
+        if "contacts" in order:
+            # That many more people, for the next time the page connects.
+            for n in range(order["contacts"]):
+                row = contact(9, f"Person {n:03}", 1, 255, prefix=b"\x40" + struct.pack(">H", n))
+                self.radio.people[row[:32]] = row
         if "store" in order:
             # Messages of the first contact, all at once.
             for body in order["store"]:

@@ -68,6 +68,8 @@ const hear = async (region, text) => {
   await radio({push:frame.toString("hex"), messages:[{from:2, text, time:at.readUInt32LE(0)}]});
 };
 
+const names = page => page.locator("#threads strong").allTextContents();
+
 const cases = {
   async "a chat with a region and path hash size of its own"(page) {
     await enter(page);
@@ -282,6 +284,149 @@ const cases = {
     await chat(page, "River");
     assert.equal(await bubble(page, "A mistake").count(), 0);
     assert.equal(await bubble(page, "trailhead").count(), 0);
+  },
+
+  async "the sections of the chat list"(page) {
+    await enter(page);
+    const heads = () => page.locator("#threads .fold").evaluateAll(rows => rows.map(row => [...row.querySelectorAll("span")].map(el => el.textContent).join(" ")));
+    assert.deepEqual(await heads(), ["Favorites 1", "Channels 2", "Direct messages 1", "Contacts without messages 2"]);
+    assert.deepEqual(await names(page), ["Camp", "#ridge", "Public", "River"]);
+    const heading = id => page.locator('#threads [data-section="' + id + '"]');
+    assert.equal(await heading("silent").getAttribute("aria-expanded"), "false");
+    await heading("silent").click();
+    assert.deepEqual((await names(page)).slice(-2), ["Summit", "Weather Station"]);
+    // Closed, a heading has the number of new messages. The keyboard stays on it.
+    await heading("channels").focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await heading("channels").evaluate(el => el === document.activeElement), true);
+    assert.deepEqual(await names(page), ["Camp", "River", "Summit", "Weather Station"]);
+    assert.equal(await heading("channels").locator(".count").textContent(), "2");
+    // A repeater and a stranger that write.
+    await radio({messages:[{from:"02".repeat(6), text:"Summit here", time:time()}, {from:"ee".repeat(6), text:"Who am I", time:time()}]});
+    await heading("unknown").waitFor();
+    assert.deepEqual(await heads(), ["Favorites 1", "Channels 2 2", "Direct messages 1", "Repeaters and sensors 1", "Unknown senders 1",
+      "Contacts without messages 1"]);
+    // The search looks in closed sections too, and changes nothing.
+    await page.fill("#filter", "ridge");
+    assert.deepEqual(await names(page), ["#ridge"]);
+    await chat(page, "#ridge");
+    await page.fill("#filter", "");
+    // The open chat stays, also in a closed section.
+    assert.deepEqual((await names(page)).slice(0, 3), ["Camp", "#ridge", "River"]);
+    await page.reload();
+    await connected(page);
+    await heading("unknown").waitFor();
+    assert.equal(await heading("channels").getAttribute("aria-expanded"), "false");
+    assert.equal(await heading("silent").getAttribute("aria-expanded"), "true");
+    assert.deepEqual(await names(page), ["Camp", "River", "Summit", "Unknown eeeeeeeeeeee", "Weather Station"]);
+    await page.fill("#filter", "nobody");
+    await page.locator("#threads").getByText("No matching chats. Try a shorter name.", {exact:true}).waitFor();
+  },
+
+  async "a favorite channel"(page) {
+    await enter(page);
+    await chat(page, "#ridge");
+    await page.click("#chatActions .favorite");
+    assert.equal(await page.getAttribute("#chatActions .favorite", "aria-pressed"), "true");
+    assert.deepEqual((await names(page)).slice(0, 3), ["#ridge", "Camp", "Public"]);
+    await page.reload();
+    await connected(page);
+    await until(async () => (await names(page)).slice(0, 2).includes("#ridge"), "the favorite after a reload");
+    await chat(page, "#ridge");
+    await page.click("#chatActions .favorite");
+    assert.equal((await names(page))[0], "Camp");
+  },
+
+  async "the order of the chats, and unread only"(page) {
+    await enter(page);
+    await radio({messages:[{from:0, text:"River: one", time:time()}, {from:2, text:"River: two", time:time()}]});
+    await until(async () => (await names(page))[1] === "#ridge", "the newest first");
+    await chat(page, "#ridge");
+    await radio({messages:[{from:2, text:"River: three", time:time()}]});
+    await bubble(page, "three").waitFor();
+    assert.deepEqual((await names(page)).slice(1, 3), ["#ridge", "Public"]);
+    await page.selectOption("#chatSort", "unread");
+    assert.deepEqual((await names(page)).slice(1, 3), ["Public", "#ridge"]);
+    await page.selectOption("#chatSort", "newest");
+    assert.deepEqual((await names(page)).slice(1, 3), ["#ridge", "Public"]);
+    await radio({messages:[{from:0, text:"River: four", time:time()}]});
+    await until(async () => (await names(page))[1] === "Public", "the newest first again");
+    await page.selectOption("#chatSort", "name");
+    assert.deepEqual((await names(page)).slice(1, 3), ["#ridge", "Public"]);
+    await page.reload();
+    await connected(page);
+    assert.equal(await page.inputValue("#chatSort"), "name");
+
+    // The chat that is open stays, also when nothing in it is new any more.
+    await page.click("#unreadOnly");
+    assert.equal(await page.getAttribute("#unreadOnly", "aria-pressed"), "true");
+    const unread = await names(page);
+    assert(unread.includes("Public") && !unread.includes("Summit") && !unread.includes("#ridge"), unread.join());
+    await chat(page, "Public");
+    assert((await names(page)).includes("Public"));
+    await page.click("#unreadOnly");
+    assert((await names(page)).includes("#ridge"));
+  },
+
+  async "350 contacts"(page) {
+    await freshRadio(page);
+    await radio({contacts:350});
+    await login(page);
+    const silent = page.locator('#threads [data-section="silent"]');
+    await until(async () => /352/.test(await silent.textContent()), "all contacts");
+    await silent.click();
+    await page.locator("#threads strong").getByText("Person 349", {exact:true}).waitFor();
+    // Somewhere in the middle, with the keyboard on a row.
+    const place = () => page.evaluate(() => {
+      const row = document.activeElement;
+      return [row.querySelector("strong")?.textContent, Math.round(row.getBoundingClientRect().top)];
+    });
+    await page.locator("#threads > button").filter({hasText:"Person 200"}).focus();
+    const before = await place();
+    assert.equal(before[0], "Person 200");
+    await page.evaluate(() => window.marked = document.querySelectorAll("#threads > button")[100]);
+    // A chat above this place gets its first message: a new section, and every row moves down.
+    await radio({messages:[{from:"02".repeat(6), text:"Summit here", time:time()}]});
+    await page.locator('#threads [data-section="nodes"]').waitFor();
+    assert.deepEqual(await place(), before);
+    assert(await page.evaluate(() => window.marked.isConnected), "rows that did not change are kept");
+    // Also with a contact that moves away from just above it.
+    await radio({messages:[{from:"400064" + "09".repeat(3), text:"Hello from 100", time:time()}]});
+    await page.locator("#threads small").getByText("Hello from 100").waitFor();
+    assert.deepEqual(await place(), before);
+    // The top stays the top.
+    await page.evaluate(() => document.querySelector("#threads").scrollTop = 0);
+    await radio({messages:[{from:"400065" + "09".repeat(3), text:"Hello from 101", time:time()}]});
+    await page.locator("#threads small").getByText("Hello from 101").waitFor();
+    assert.equal(await page.evaluate(() => document.querySelector("#threads").scrollTop), 0);
+    const ms = await page.evaluate(() => {
+      const filter = document.querySelector("#filter"), start = performance.now();
+      for (let i = 0; i < 20; i++) {
+        filter.value = i % 2 ? "" : "person";
+        filter.oninput();
+      }
+      return (performance.now() - start) / 20;
+    });
+    assert(ms < 100, "one update takes " + ms + " ms");
+  },
+
+  async "remove the chat of an unknown sender"(page) {
+    await enter(page);
+    await radio({messages:[{from:"ee".repeat(6), text:"Who am I", time:time()}]});
+    await chat(page, "Unknown eeeeeeeeeeee");
+    await page.click("#removeChat");
+    await page.click("#removeChatView [value=cancel]");
+    await bubble(page, "Who am I").waitFor();
+    await page.click("#removeChat");
+    await page.click("#removeChatView .danger");
+    await until(async () => !(await names(page)).join().includes("Unknown"), "the chat is gone");
+    assert.equal(await page.locator("#log .message").count(), 0);
+    await page.reload();
+    await connected(page);
+    assert(!(await names(page)).join().includes("Unknown"));
+    // Known chats do not have it.
+    await chat(page, "River");
+    assert.equal(await page.locator("#removeChat").count(), 0);
   },
 
   async "a temporary radio, and back"(page) {
