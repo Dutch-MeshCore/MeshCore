@@ -352,6 +352,36 @@ TEST(CompanionFilterCli, SenderAndTextRules) {
   EXPECT_EQ("Failed", cmd(f, "filter sender remove Bot*"));
 }
 
+// `filter ... list` is clipped at the reply size. This one never is, so a client can show every rule.
+TEST(CompanionFilterCli, GetGivesOneWholeRule) {
+  CompanionFilter f;
+  bool changed;
+  cmd(f, "filter sender add Bot*");
+  for (int i = 0; i < FILTER_RULE_COUNT; i++) {
+    std::string c = "filter text add " + std::string(FILTER_TEXT_LEN - 1, 'a' + i) + " 65535 99";
+    cmd(f, c.c_str());
+  }
+
+  EXPECT_EQ("> 0 100 0 0 Bot*", cmd(f, "filter sender get 1", &changed));
+  EXPECT_FALSE(changed);
+  EXPECT_EQ("> 65535 99 0 0 " + std::string(FILTER_TEXT_LEN - 1, 'h'), cmd(f, "filter text get 8"));
+  EXPECT_EQ("> empty", cmd(f, "filter sender get 2"));
+  EXPECT_EQ("> Filter: error <rule> range is 1-8", cmd(f, "filter sender get 0"));
+  EXPECT_EQ("> Filter: error <rule> range is 1-8", cmd(f, "filter sender get 9"));
+  EXPECT_EQ("> Filter: error <rule> range is 1-8", cmd(f, "filter text get x"));
+  EXPECT_EQ("> Filter: error <rule> range is 1-8", cmd(f, "filter text get 1x"));
+}
+
+TEST(CompanionFilterCli, GetCountsWhatTheRuleHidAndLetThrough) {
+  CompanionFilter f;
+  cmd(f, "filter on");
+  cmd(f, "filter sender add A 60");
+  uint8_t buf[64];
+  for (int i = 0; i < 3; i++) f.checkGroupText(buf, plaintext(buf, NOW, "A: b"), NOW, 1000 + i, 0);
+
+  EXPECT_EQ("> 60 100 2 1 A", cmd(f, "filter sender get 1"));
+}
+
 TEST(CompanionFilterCli, StatsTopics) {
   CompanionFilter f;
   f.prefs().enabled = true;
