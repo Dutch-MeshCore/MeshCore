@@ -613,7 +613,8 @@ const cases = {
     assert.equal(labels.filter(label => label === "New").length, 1);
     assert.deepEqual(labels.slice(-3), [labels.at(-3), "Yesterday", "Today"]);
     assert.equal(await page.locator("#rail .fresh").count(), 1);
-    const tops = await marks.evaluateAll(all => all.map(el => el.getBoundingClientRect().top));
+    // In one go in the page: marks that are drawn again in between measure 0.
+    const tops = await page.evaluate(() => [...document.querySelectorAll("#rail button")].map(el => el.getBoundingClientRect().top));
     assert(tops.every((top, i) => !i || top - tops[i - 1] >= 9.5), tops.join());
 
     // A click goes to the day, with its date above it. That date stays in view.

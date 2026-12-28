@@ -465,8 +465,15 @@ const cases = {
     await heard(36, 210);
     await until(async () => await page.evaluate(() => document.querySelector("#packetRows button")) && await count() === 200 &&
       await page.isHidden("#packetNew"), "200 packets");
-    await packetRow(page, 0).click();
-    assert.equal(await page.textContent("#packetRaw"), "0d00" + (209).toString(16).padStart(8, "0"));
+    // The list has 200 rows before the last packets are in it.
+    await until(async () => {
+      await packetRow(page, 0).click();
+      if (await page.textContent("#packetRaw") === "0d00" + (209).toString(16).padStart(8, "0")) return true;
+      await page.click("#packetView .close");
+      await page.hover("#packetClear");
+      await page.locator("#packetType").focus();
+    }, "the last packet on top");
+    assert.equal(await count(), 200);
   },
 
   async "a packet log out of view"(page) {
