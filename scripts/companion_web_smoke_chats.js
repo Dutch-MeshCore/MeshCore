@@ -583,6 +583,143 @@ const cases = {
     assert.equal(await page.inputValue("#body"), "");
   },
 
+  async "the dates in a chat"(page) {
+    await enter(page);
+    const ago = days => time() - days * 86400;
+    await radio({messages:[[400, "long ago"], [8, "last week"], [3, "three days"], [1, "yesterday one"], [0, "today one"]].map(([days, text]) =>
+      ({from:"07".repeat(6), text, time:ago(days)}))});
+    await chat(page, "Unknown 070707070707");
+    await bubble(page, "today one").waitFor();
+    const written = await page.locator("#log .date:not(.new)").allTextContents();
+    const names = await page.evaluate(times => times.map((t, i) => new Date(t * 1000).toLocaleDateString([],
+      i < 2 ? {month:"short", day:"numeric", year:"numeric"} : {weekday:"long"})), [ago(400), ago(8), ago(3)]);
+    assert.deepEqual(written, [...names, "Yesterday", "Today"]);
+  },
+
+  async "the rail beside a long chat"(page) {
+    await page.setViewportSize({width:1280, height:800});
+    await enter(page);
+    const start = time() - 9 * 86400;
+    await chat(page, "#ridge");
+    assert(await page.isHidden("#rail"));
+    await chat(page, "Public");
+    await radio({messages:Array.from({length:50}, (_, i) => ({from:2, text:"Rob: row " + i, time:start + Math.floor(i / 5) * 86400}))});
+    await until(async () => /5\d/.test(await page.locator("#threads > button").filter({hasText:"#ridge"}).locator(".count").textContent()), "all messages");
+    await chat(page, "#ridge");
+    const marks = page.locator("#rail button"), log = page.locator("#log");
+    await page.locator("#rail").waitFor();
+    // Ten days, today of the first message, and the line with what is new, one below the other.
+    const labels = await marks.evaluateAll(all => all.map(el => el.getAttribute("aria-label")));
+    assert.equal(labels.filter(label => label === "New").length, 1);
+    assert.deepEqual(labels.slice(-3), [labels.at(-3), "Yesterday", "Today"]);
+    assert.equal(await page.locator("#rail .fresh").count(), 1);
+    const tops = await marks.evaluateAll(all => all.map(el => el.getBoundingClientRect().top));
+    assert(tops.every((top, i) => !i || top - tops[i - 1] >= 9.5), tops.join());
+
+    // A click goes to the day, with its date above it. That date stays in view.
+    const top = () => page.evaluate(() => {
+      const box = document.querySelector("#log").getBoundingClientRect(), el = document.elementFromPoint(box.left + box.width / 2, box.top + 20);
+      return el.closest(".date")?.textContent;
+    });
+    const row = text => log.getByText(text, {exact:true}).evaluate(el =>
+      el.closest(".message").getBoundingClientRect().top - document.querySelector("#log").getBoundingClientRect().top);
+    const yesterday = marks.nth(labels.length - 2), fourth = labels.length - 5;
+    await marks.nth(fourth).hover();
+    assert(await marks.nth(fourth).locator("span").isVisible());
+    await marks.nth(fourth).click();
+    assert.equal(await top(), labels[fourth]);
+    assert.equal(await marks.nth(fourth).getAttribute("aria-current"), "true");
+    assert(Math.abs(await row("row 25") - 48) < 4, "the first message of the day is under its date");
+    await log.evaluate(el => el.scrollTop += 150);
+    assert.equal(await top(), labels[fourth]);
+
+    // The keyboard.
+    await marks.nth(fourth).focus();
+    await page.keyboard.press("ArrowUp");
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), labels[fourth - 1]);
+    await page.keyboard.press("Enter");
+    assert.equal(await top(), labels[fourth - 1]);
+    // It keeps the focus when a message arrives.
+    await radio({messages:[{from:2, text:"Rob: just now", time:time()}]});
+    await bubble(page, "just now").waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), labels[fourth - 1]);
+    await page.keyboard.press("End");
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Today");
+    assert.equal(await page.locator("#rail [tabindex='0']").count(), 1);
+    await page.waitForTimeout(1700);
+    assert(await page.evaluate(() => document.querySelector("#rail").classList.contains("still")));
+    assert.equal(await yesterday.getAttribute("aria-label"), "Yesterday");
+
+    // Not on a phone.
+    await page.setViewportSize({width:375, height:700});
+    await page.locator("#rail").waitFor({state:"hidden"});
+  },
+
+  async "a long history has a mark for each week or month"(page) {
+    await page.setViewportSize({width:1280, height:500});
+    await enter(page);
+    const start = time() - 119 * 86400;
+    for (let part = 0; part < 120; part += 30) {
+      await radio({messages:Array.from({length:30}, (_, i) => ({from:2, text:"Rob: day " + (part + i), time:start + (part + i) * 86400}))});
+    }
+    await until(async () => /12\d/.test(await page.locator("#threads > button").filter({hasText:"#ridge"}).locator(".count").textContent()), "all messages");
+    await chat(page, "#ridge");
+    await page.locator("#rail").waitFor();
+    const labels = await page.locator("#rail button").evaluateAll(all => all.map(el => el.getAttribute("aria-label")));
+    assert(labels.length >= 5 && labels.length <= 22, labels.length + " marks");
+    assert(labels.filter(label => /^Week of /.test(label)).length > 15, labels.join());
+    await page.getByRole("navigation", {name:"Days in this chat"}).waitFor();
+  },
+
+  async "the button to the newest message"(page) {
+    await enter(page);
+    await radio({messages:Array.from({length:30}, (_, i) => ({from:2, text:"Rob: row " + i, time:time()}))});
+    await chat(page, "#ridge");
+    await bubble(page, "row 29").waitFor();
+    await page.evaluate(() => { const log = document.querySelector("#log"); log.scrollTop = log.scrollHeight; });
+    await page.locator("#newest").waitFor({state:"hidden"});
+    await page.evaluate(() => document.querySelector("#log").scrollTop = 0);
+    await page.locator("#newest").waitFor();
+    assert.equal(await page.getAttribute("#newest", "aria-label"), "Go to the newest message");
+    assert.equal(await page.textContent("#newestCount"), "");
+    await radio({messages:[{from:2, text:"Rob: extra 1", time:time()}, {from:2, text:"Rob: extra 2", time:time()}]});
+    await until(async () => await page.textContent("#newestCount") === "2", "the number that arrived");
+    assert.equal(await page.getAttribute("#newest", "aria-label"), "Go to the newest message · 2 new");
+    assert.equal(await page.evaluate(() => document.querySelector("#log").scrollTop), 0);
+    await page.click("#newest");
+    await page.locator("#newest").waitFor({state:"hidden"});
+    await page.evaluate(() => document.querySelector("#log").scrollTop = 0);
+    await page.locator("#newest").waitFor();
+    assert.equal(await page.textContent("#newestCount"), "");
+    await chat(page, "Camp");
+    assert(await page.isHidden("#newest"));
+  },
+
+  async "letters beside the contacts"(page) {
+    await page.setViewportSize({width:1280, height:700});
+    await freshRadio(page);
+    await radio({contacts:40});
+    await login(page);
+    await page.click("[data-view=contacts]");
+    assert(await page.isHidden("#contactRail"));
+    await page.selectOption("#order", "name");
+    await page.locator("#contactRail").waitFor();
+    const letters = page.locator("#contactRail button");
+    assert.deepEqual(await letters.evaluateAll(all => all.map(el => el.getAttribute("aria-label"))), ["★ Favorites", "P", "R", "S", "W"]);
+    // Inside the list, not over the page beside it.
+    assert(await page.evaluate(() => document.querySelector("#contactRail button").getBoundingClientRect().right <=
+      document.querySelector("#contacts .listing").getBoundingClientRect().right));
+    await letters.nth(4).click();
+    assert.equal(await letters.nth(4).getAttribute("aria-current"), "true");
+    const seen = await page.locator("#people strong").getByText("Weather Station", {exact:true}).evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= innerHeight;
+    });
+    assert(seen);
+    await page.selectOption("#order", "heard");
+    await page.locator("#contactRail").waitFor({state:"hidden"});
+  },
+
   async "clearing the history keeps the choices of this browser"(page) {
     await enter(page);
     await chat(page, "#ridge");

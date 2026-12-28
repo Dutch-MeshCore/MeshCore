@@ -1,6 +1,6 @@
 /* Ported from agessaman/MeshCore (https://github.com/agessaman/MeshCore), observer-firmware-dev 28a57bb2, MIT License. */
 /* Colors and labels: DutchMeshCore-Branding, shell/tokens.css, industrial dark and light. No web fonts: they do not fit
-   in the page's 64 KB, so IBM Plex shows only where it is installed. */
+   in the page, so IBM Plex shows only where it is installed. */
 :root {
   color-scheme:dark;
   --bg:#0b0f11; --card:#11171a; --field:#0e1316; --hover:#1c2427; --rule:#222a2e;
@@ -175,7 +175,35 @@ mark { background:none; color:var(--blue); font-weight:650 }
 .empty { display:grid; height:100%; align-content:center; justify-items:center; text-align:center }
 .empty svg { width:3rem; height:3rem; color:var(--blue); margin-bottom:1rem; stroke-width:1.4 }
 .empty p { max-width:22rem }
-.date { margin:1.25rem auto; gap:1rem }
+.date { margin:.5rem auto; padding:.75rem 0; gap:1rem }
+/* The date of what is on screen. The next one pushes over it. */
+.date:not(.new) { position:sticky; top:0; z-index:1; background:var(--bg) }
+.date.new { scroll-margin-top:3rem }
+#logBox { position:relative; display:flex; flex-direction:column; flex:1; min-height:0 }
+#newest { position:absolute; right:2.5rem; bottom:1rem; z-index:2; min-height:2.75rem; min-width:2.75rem; justify-content:center; padding:.5rem; box-shadow:0 2px 8px var(--shadow) }
+.rail { position:absolute; z-index:2; width:20px; display:block; transition:opacity .3s }
+.rail.still:not(:hover, :focus-within) { opacity:.4 }
+.rail:before { content:""; position:absolute; inset:0 auto 0 11px; width:1px; background:var(--border) }
+.rail[role] button {
+  position:absolute; left:0; width:20px; height:10px; min-width:0; min-height:0; padding:0; border:0; background:none; border-radius:2px;
+  color:var(--muted); font:600 11px/10px var(--mono); text-align:center;
+}
+#rail button:before { content:""; position:absolute; top:4px; left:7px; width:9px; height:2px; background:currentColor }
+.rail button:hover, .rail [aria-current] { color:var(--ink) }
+#rail [aria-current]:before { left:4px; width:15px; background:var(--blue) }
+#rail .fresh:before { background:var(--orange) }
+#contactRail:before { display:none }
+#contactRail [aria-current] { color:var(--blue) }
+.rail span {
+  display:none; position:absolute; right:24px; top:50%; transform:translateY(-50%); padding:.125rem .5rem; white-space:nowrap;
+  font-family:'IBM Plex Sans','Segoe UI',system-ui,sans-serif; font-size:.8125rem; line-height:1.4; color:var(--ink); background:var(--card); border:1px solid var(--border); border-radius:4px;
+}
+.rail button:hover span, .rail button:focus-visible span { display:block }
+.rail button:focus-visible { outline-offset:0 }
+/* The lists too, so that what is only for screen readers scrolls with them. */
+.directory, .listing, .record, #log { position:relative }
+.listing.railed ul { padding-right:1rem }
+@media (prefers-reduced-motion:reduce) { .rail { transition:none } }
 .new { color:var(--orange); scroll-margin-top:1rem }
 .new:after, .new:before { background:currentColor }
 .message {

@@ -53,7 +53,7 @@
     pin:"M12 21q-7-7-7-12a7 7 0 0 1 14 0q0 5-7 12Zm2-12a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z",
     plus:"M4 12h16M12 4v16", minus:"M4 12h16", close:"M6 6l12 12M18 6 6 18", clock:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2",
     mute:"M9 5a6 5 0 0 1 9 4v5m0 4H4q2-2 2-5V9m4 12h4M3 3l18 18",
-    open:"m9 5 7 7-7 7",
+    open:"m9 5 7 7-7 7", down:"m5 9 7 7 7-7",
     sort:"M7 4v16m-4-4 4 4 4-4M13 6h8m-8 6h6m-6 6h4",
     unread:"M3 5h18l-7 8v5l-4 2v-7Z",
     refresh:"M21 4v6h-6m6 0A9 9 0 1 0 20 16",
@@ -1064,6 +1064,39 @@
     renderChat(true);
   }});
 
+  // What has a mark on the rail beside a chat: the first message of each day, and the line with what is new.
+  const updateRail = createRail($("rail"),$("log"),{head:48, items:() => {
+    const byRow = new Map(shownIn(archive.chat(active)).map(message => [String(message.seq),message]));
+    return [...$("log").querySelectorAll(".date")].map(line => {
+      let row = line;
+      while (row && !row.dataset.seq) row = row.nextElementSibling;
+      if (!row) return;
+      return line.classList.contains("new") ? {row, label:T`New`, fresh:true} :
+        {row, levels:dayLevels(byRow.get(row.dataset.seq)?.time ?? 0,now(),day)};
+    }).filter(Boolean);
+  }});
+  // The last message that was there when the end of the chat was in view. What came after it is on the button.
+  let seenTo = 0;
+  function markEnd() {
+    const log = $("log"), rows = active === undefined || $("logBox").hidden ? [] : shownIn(archive.chat(active));
+    const end = !rows.length || log.scrollHeight - log.clientHeight - log.scrollTop < 50;
+    if (end) seenTo = rows.at(-1)?.seq || 0;
+    const count = rows.filter(message => !message.mine && message.seq > seenTo).length;
+    $("newest").hidden = end;
+    $("newestCount").textContent = count || "";
+    const label = T`Go to the newest message` + (count ? " · " + T`${count} new` : "");
+    if ($("newest").title !== label) {
+      $("newest").title = label;
+      $("newest").setAttribute("aria-label",label);
+    }
+  }
+  $("log").addEventListener("scroll",markEnd);
+  $("newest").onclick = () => {
+    $("log").scrollTop = $("log").scrollHeight;
+    $("log").focus({preventScroll:true});
+    markEnd();
+  };
+
   const chatList = new ChatList(options);
   const channelFavorite = index => !!options.get(slots[index]?.tag).favorite;
   $("chatSort").value = chatList.sort;
@@ -1556,7 +1589,7 @@
     $("chats").classList.toggle("open", opened);
     $("chatBar").hidden = !opened;
     $("compose").hidden = !target || admin;
-    log.hidden = admin;
+    $("logBox").hidden = admin;
     link?.admin?.select(admin ? contact : null);
     const focused = document.activeElement;
     const messageFocus = focused.closest(".message")?.dataset.seq;
@@ -1602,7 +1635,6 @@
       const fresh = looking && thread.unread ? thread.messages.find(m => m.unread).seq : undefined;
       if (fresh) firstNew = fresh;
       if (looking) archive.markRead(thread);
-      const today = day(now());
       let date;
       const shown = shownIn(thread);
       const hidden = thread.messages.length - shown.length;
@@ -1615,7 +1647,7 @@
       for (const message of shown) {
         const sent = day(message.time);
         if (sent !== date) {
-          log.append(element("div", sent === today ? T`Today` : sent, "date"));
+          log.append(element("div", dayName(message.time,now(),day), "date"));
           date = sent;
         }
         if (message.seq === firstNew) log.append(element("div", T`New`, "date new"));
@@ -1652,6 +1684,9 @@
     // More new messages than fit: start at the first one.
     const line = log.querySelector(".new");
     if (line && !scroll && line.offsetTop - log.offsetTop < log.scrollTop) line.scrollIntoView({block:"start"});
+    if (!scroll) seenTo = archive.seq;
+    markEnd();
+    updateRail();
     renderThreads();
   }
 
@@ -1743,8 +1778,7 @@
     firstNew = undefined;
     append(message);
     if (resend) {
-      $("log").scrollTop = $("log").scrollHeight;
-      $("log").focus({preventScroll:true});
+      $("newest").onclick();
     } else delete thread.sending;
     try {
       if (!current) throw Error(T`Wait for the radio to reconnect.`);
@@ -2314,7 +2348,18 @@
       emptyRecord("contact",T`Select a name to see routes and permissions.`));
     if (focused.id && !focused.isConnected) focusControl(focused.id,"contactSearch");
     if ($("map").open) updateMap();
+    updateContactRail();
   }
+  // By name: the favorites, the letters of the other contacts, and those of what is only heard.
+  const updateContactRail = createRail($("contactRail"),$("contacts").firstElementChild,{letters:true, items:() => {
+    if ($("order").value !== "name") return [];
+    return [...$("people").children,...$("heard").children].map(row => {
+      const heard = row.parentElement.id === "heard", letter = firstLetter(row.querySelector("strong").textContent);
+      const star = !heard && row.querySelector('.favorite[aria-pressed="true"]');
+      const part = star ? ["*","★ " + T`Favorites`] : heard ? ["heard " + letter,letter + " · " + T`Not saved`] : [letter,letter];
+      return {row, levels:[part,heard ? ["heard","+ " + T`Not saved`] : part]};
+    });
+  }});
 
   const fromHere = contact => hasPosition(self) && hasPosition(contact) ? " · " + distanceFrom(self,contact) : "";
   function mapAnchor(contact) {

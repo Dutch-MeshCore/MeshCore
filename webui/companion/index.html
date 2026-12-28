@@ -104,7 +104,11 @@ try {
         </div>
         <output id="remoteResult" aria-live="polite"></output>
       </div>
-      <div id="log" role="log" tabindex="0" aria-label="Messages"></div>
+      <div id="logBox">
+        <div id="log" role="log" tabindex="0" aria-label="Messages"></div>
+        <div id="rail" class="rail" role="navigation" aria-label="Days in this chat" hidden></div>
+        <button id="newest" data-icon="down" hidden><span id="newestCount" class="count"></span></button>
+      </div>
       <div id="names" class="actions" role="group" aria-label="Names to mention"></div>
       <div id="quick" class="actions" role="group" aria-label="Quick messages" hidden>
         <span id="quickTexts"></span><button id="myPosition" data-icon="pin">Position of this radio</button><button id="quickEdit">Edit quick messages</button>
@@ -149,6 +153,7 @@ try {
       </div>
     </div>
     <div class="record" id="contactInfo"></div>
+    <div id="contactRail" class="rail" role="navigation" aria-label="Contacts by letter" hidden></div>
   </section>
   <section id="channels" class="directory" hidden>
     <div class="listing">
@@ -705,6 +710,7 @@ try {
 <script src="dmc.js"></script>
 <script src="templates.js"></script>
 <script src="overview.js"></script>
+<script src="rail.js"></script>
 <script src="quick.js"></script>
 <script src="search.js"></script>
 <script src="chatlist.js"></script>
