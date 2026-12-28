@@ -184,10 +184,10 @@ const cases = {
     await page.keyboard.press("Escape");
   },
 
-  async "session scope covers every app"(page) {
+  async "a temporary region is for this page"(page) {
     await login(page);
     await page.click("[data-view=device]");
-    assert.match(await page.textContent("#override small"), /Applies to every app connected to this radio\./);
+    assert.match(await page.textContent("#override small"), /^For messages from this page, until its connection ends\./);
   },
 
   async "help and credit texts"(page) {

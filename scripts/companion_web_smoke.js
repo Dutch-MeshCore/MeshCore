@@ -1262,12 +1262,13 @@ async function test(browser) {
   await button("Save variables");
   await see("Variables saved.");
   await page.fill("#scopeName", "Coast");
+  await page.check("#scopeOwn");
   await page.fill("#scopeKey", "ab".repeat(16));
-  await button("Save scope");
-  await see("Default scope saved.");
+  await button("Save region");
+  await see("Region saved.");
   await page.selectOption("#scopeMode", "none");
-  await button("Apply scope");
-  await see("Session scope applied.");
+  await button("Apply region");
+  await see("Region applied until this connection ends.");
   await page.fill("#confirmReset", "RESET");
   assert(await page.isEnabled("#danger button"));
   await click("#danger button");

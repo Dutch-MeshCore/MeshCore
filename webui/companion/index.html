@@ -376,19 +376,21 @@ try {
         <output></output>
       </form>
       <form class="panel" id="scope" autocomplete="off">
-        <h3>Default Flood Scope</h3>
-        <label>Scope name<input id="scopeName" maxlength="30"></label>
-        <label>Scope key (32 hex characters)<input type="password" id="scopeKey" maxlength="32" autocomplete="new-password"></label>
-        <small>Clear both fields to remove the default for messages and flood adverts.</small>
-        <button class="primary">Save scope</button>
+        <h3>Default Region</h3>
+        <label>Region<input id="scopeName" maxlength="30" list="regions" autocapitalize="none" spellcheck="false"></label>
+        <datalist id="regions"><option value="nl" label="Nederland"><option value="nl-dr" label="Drenthe"><option value="nl-fl" label="Flevoland"><option value="nl-fr" label="Friesland"><option value="nl-ge" label="Gelderland"><option value="nl-gr" label="Groningen"><option value="nl-li" label="Limburg"><option value="nl-nb" label="Noord-Brabant"><option value="nl-nh" label="Noord-Holland"><option value="nl-ov" label="Overijssel"><option value="nl-ut" label="Utrecht"><option value="nl-ze" label="Zeeland"><option value="nl-zh" label="Zuid-Holland"></datalist>
+        <label class="check"><input id="scopeOwn" type="checkbox">This region has a secret key</label>
+        <label hidden>Key (32 hex characters)<input type="password" id="scopeKey" maxlength="32" autocomplete="new-password"></label>
+        <small>Your messages and flood adverts carry this region. Repeaters use it to choose what they pass on. Leave it empty for no region.</small>
+        <button class="primary">Save region</button>
         <output></output>
       </form>
       <form class="panel" id="override" autocomplete="off">
-        <h3>Session Flood Scope</h3>
-        <label>Flood messages<select id="scopeMode"><option value="default">Use radio default</option><option value="custom">Use a different key</option><option value="none">Send unscoped</option></select></label>
-        <label hidden>Session key (32 hex characters)<input type="password" id="sessionKey" maxlength="32" autocomplete="new-password"></label>
-        <small>Applies to every app connected to this radio. Adverts always use the radio default.</small>
-        <button class="primary">Apply scope</button>
+        <h3>Temporary Region</h3>
+        <label>Flood messages<select id="scopeMode"><option value="default">Use radio default</option><option value="custom">Use another region</option><option value="none">Send without a region</option></select></label>
+        <label hidden>Region, or its key (32 hex characters)<input id="sessionKey" maxlength="32" list="regions" autocapitalize="none" spellcheck="false"></label>
+        <small>For messages from this page, until its connection ends. Adverts always use the default region.</small>
+        <button class="primary">Apply region</button>
         <output></output>
       </form>
       <form class="panel" id="bluetooth" autocomplete="off">

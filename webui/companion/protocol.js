@@ -30,6 +30,12 @@ const Companion = (() => {
     return hash(text(name, 31));
   }
 
+  // The key of a public region follows from its name, on repeaters too. The # in front may be left out.
+  function regionKey(name) {
+    if (name.startsWith("$")) throw Error(T`A region that starts with $ is private. Enter its key.`);
+    return hashtag(name.startsWith("#") ? name : "#" + name);
+  }
+
   function channelAccess({name, secret}) {
     if (secret === publicChannelKey) return "Public";
     // Compare even legacy names that the current editor wouldn't accept.
@@ -674,7 +680,7 @@ const Companion = (() => {
     }
     return rows;
   }
-  return {cmd, parse, hashtag, publicChannelKey, byteLength, channelAccess, telemetryAccess, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
+  return {cmd, parse, hashtag, regionKey, publicChannelKey, byteLength, channelAccess, telemetryAccess, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
     aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat};
 })();
 if (typeof module !== "undefined") module.exports = Companion;

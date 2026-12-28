@@ -379,11 +379,18 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   });
 
   $("scope").hidden = !scope;
-  $("scopeName").value = scope?.name || "";
-  $("scopeKey").value = scope?.key || "";
+  $("scopeName").value = scope?.name.replace(/^#/, "") || "";
+  // A key of its own is only for a private region. The other keys follow from the name.
+  let own = Boolean(scope?.key);
+  try { own &&= scope.key !== Companion.regionKey(scope.name); } catch {}
+  $("scopeOwn").checked = own;
+  $("scopeKey").value = own ? scope.key : "";
+  $("scopeOwn").onchange = () => $("scopeKey").parentElement.hidden = !$("scopeOwn").checked;
+  $("scopeOwn").onchange();
   bind("scope", async () => {
-    await request(cmd.setScope($("scopeName").value.trim(), $("scopeKey").value.trim()));
-    return T`Default scope saved.`;
+    const name = $("scopeName").value.trim();
+    await request(cmd.setScope(name, !name ? "" : $("scopeOwn").checked ? $("scopeKey").value.trim() : Companion.regionKey(name)));
+    return T`Region saved.`;
   });
   $("override").hidden = version < 8;
   $("scopeMode").querySelector('[value="none"]').disabled = version < 12;
@@ -393,10 +400,10 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   $("scopeMode").onchange();
   bind("override", async () => {
     const mode = $("scopeMode").value, key = $("sessionKey").value.trim();
-    if (mode === "custom" && !key) throw Error(T`Enter a session key.`);
-    if (mode === "none" && version < 12) throw Error(T`Unscoped sending is unavailable.`);
-    await request(cmd.sessionScope(mode === "default" ? "" : mode === "custom" ? key : null));
-    return T`Session scope applied.`;
+    if (mode === "custom" && !key) throw Error(T`Enter a region.`);
+    if (mode === "none" && version < 12) throw Error(T`This firmware cannot send without a region.`);
+    await request(cmd.sessionScope(mode === "default" ? "" : mode !== "custom" ? null : /^[0-9a-f]{32}$/i.test(key) ? key : Companion.regionKey(key)));
+    return T`Region applied until this connection ends.`;
   });
 
   $("bluetooth").hidden = device.pin === undefined;

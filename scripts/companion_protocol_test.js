@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 globalThis.T = require("../webui/companion/text.js");
 const {createHash, createHmac, createCipheriv} = require("node:crypto");
 const {publicChannelKey, byteLength, channelAccess, telemetryAccess, parse, cmd, hashtag, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
-  aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat} = require("../webui/companion/protocol.js");
+  aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat, regionKey} = require("../webui/companion/protocol.js");
 const frame = hex => Uint8Array.from(Buffer.from(hex.replace(/ /g, ""), "hex"));
 const key = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 const prefix = "000102030405";
@@ -121,6 +121,10 @@ assert.equal(channelAccess({name:"Public",secret:"ab".repeat(16)}),"Shared key")
 assert.equal(channelAccess({name:"#ridge",secret:"ab".repeat(16)}),"Shared key");
 assert.equal(channelAccess({name:"#ridge",secret:hashtag("#ridge")}),"Hashtag");
 assert.equal(byteLength("#" + "é".repeat(15)),31);
+// A repeater makes the key of a region the same way. The name counts with or without its #.
+assert.equal(regionKey("nl-nh"), "a1379645314d526f6b45c576af090996");
+assert.equal(regionKey("#nl-nh"), regionKey("nl-nh"));
+for (const invalid of ["", "#", "$club"]) assert.throws(() => regionKey(invalid));
 for (const invalid of ["#", "# ", "ridge", "#" + "é".repeat(16)]) assert.throws(() => hashtag(invalid));
 assert.deepEqual(telemetryAccess(0,14),[false,false,false]);
 assert.deepEqual(telemetryAccess(0b101000,14),[false,false,false]);
