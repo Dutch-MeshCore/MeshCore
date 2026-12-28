@@ -1,9 +1,11 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 globalThis.T = require("../webui/companion/text.js");
 const {cmd} = require("../webui/companion/protocol.js");
-const {AirMeter, cliReply, patternOut, patternIn, filterRule, filterSummary, keyRules, hashLists, pageEnd} = require("../webui/companion/dmc.js");
+const {AirMeter, cliReply, patternOut, patternIn, filterRule, filterSummary, keyRules, hashLists, pageEnd, FORGED_NL} = require("../webui/companion/dmc.js");
 
 // The attempt number is the third byte. Without one it is the first try.
 assert.deepEqual([...cmd.direct("010203040506", 1, "Hi", 2)], [2, 0, 2, 1, 0, 0, 0, 1, 2, 3, 4, 5, 6, 72, 105]);
@@ -36,6 +38,11 @@ assert.deepEqual(hashLists("011e, 01C8;a1b2c3\n011E"), ["011E,01C8,A1B2C3"]);
 assert.deepEqual(hashLists("filter forged add 011e,01c8\r\nfilter forged add 0490"), ["011E,01C8,0490"]);
 assert.deepEqual(hashLists(" , "), []);
 assert.throws(() => hashLists("011E,01C"), {message:"“01C” is not a hash. A hash has 4 or 6 hex characters."});
+// The button adds the list of the manual, which follows the Toolbox.
+const manual = fs.readFileSync(path.join(__dirname, "../docs/packet_filter_reference.md"), "utf8")
+  .split("## List for the Dutch spam generator")[1].match(/```text([^`]*)```/)[1];
+assert.equal(hashLists(FORGED_NL).join().split(",").length, 52);
+assert.deepEqual(hashLists(FORGED_NL), hashLists(manual));
 const many = hashLists(Array.from({length:128}, (_, i) => (0xA00000 + i).toString(16)).join());
 assert.equal(many.join().split(",").length, 128);
 // The radio refuses a command of 158 characters or more.

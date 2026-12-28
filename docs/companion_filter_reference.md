@@ -212,7 +212,8 @@ commands and replies.
   spaces. One bad hash and the whole command changes nothing.
 * The list is empty, and the rule does nothing, until you fill it. The repeater
   manual has [the list for the Dutch channels](packet_filter_reference.md#list-for-the-dutch-spam-generator):
-  three commands that work here as they are.
+  three commands that work here as they are. The web page of a companion has a button
+  that adds it.
 * `filter forged run <2-8>` sets how many hops from the start must be listed.
 * Paths with 1-byte hops never match. Adverts and direct messages are left alone.
 * A command holds up to 157 characters. A longer one is refused:
@@ -224,6 +225,11 @@ commands and replies.
 hidden too.** Try the list with `filter dryrun on` first, and look at the counter in
 `filter stats forged`. If a real route near you starts with listed hashes, remove those.
 Do not put this list in `filter path`: that drops everything that passes one of them.
+
+For maintainers: the button on the web page uses `FORGED_NL` in `webui/companion/dmc.js`.
+That list must follow `FORGED_HOPS_NL` in the Toolbox (`src/lib/config/filterCommands.ts`),
+and so must the list in the repeater manual. `scripts/companion_dmc_test.js` checks that
+the page and the manual are the same.
 
 ---
 

@@ -241,6 +241,7 @@ try {
         <p>Hides junk and unwanted channel messages on this radio, for every connected app. Direct messages always come through.</p>
         <form id="filterMain">
           <label class="check"><input id="filterOn" type="checkbox">Filter on</label>
+          <label class="check"><input id="filterDry" type="checkbox">Only count, hide nothing</label>
           <label class="check"><input id="filterMalformed" type="checkbox">Hide broken messages</label>
           <label>Hide messages older than (minutes)<input id="filterAge" type="number" min="1" max="10080" placeholder="No limit"></label>
           <small>Also hides messages from that far in the future. Works once the radio has the right time.</small>
@@ -257,6 +258,7 @@ try {
           <button class="primary">Save filter</button>
         </form>
         <dl id="filterCounts"></dl>
+        <small id="filterDryNote" hidden>Nothing is hidden now. The numbers show what would be.</small>
         <h4>Senders</h4>
         <ul id="senderRules"></ul>
         <small id="senderFull" hidden>All 8 places are in use. Remove a rule to add another.</small>
@@ -298,11 +300,13 @@ try {
           <button>Add repeater</button>
         </form>
         <h4>Made-up hops</h4>
-        <p id="forgedCount"></p>
+        <strong id="forgedCount"></strong>
+        <p id="forgedWarning"></p>
         <code id="forgedList"></code>
+        <div class="actions"><button type="button" id="forgedDutch"></button></div>
         <form id="forgedForm" autocomplete="off">
           <label>Hashes of repeaters<textarea id="forgedHashes" rows="3" class="mono" required placeholder="011E,01C8,0490" autocapitalize="none" spellcheck="false"></textarea></label>
-          <small>Some spam starts with hops it never took. Hides channel messages whose first hops are all on this list. They belong to real repeaters, so use a list that you trust.</small>
+          <small>Some spam starts with hops it never took. Hides channel messages whose first hops are all on this list.</small>
           <div class="actions"><button>Add hashes</button><button type="button" id="forgedRemove">Remove hashes</button><button type="button" id="forgedClear" class="danger">Clear list</button></div>
         </form>
         <h4>Adverts of a node</h4>

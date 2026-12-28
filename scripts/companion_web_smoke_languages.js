@@ -73,7 +73,7 @@ for (const [locale, word] of [["en-US", "Connected"], ["nl-NL", "Verbonden"], ["
     // The longest rules, and hashes over more than one line.
     await ask(page, ["sender add " + "W".repeat(15) + " 65535 99", "text add " + "W".repeat(23) + " 65535 99",
       "allow add " + "W".repeat(15), "path add A1B2C3D4", "key add 1122334455667788 65535",
-      "forged add " + Array.from({length:19}, (_, i) => (0xA00000 + i).toString(16)).join()].map(line => cli("filter " + line)));
+      "dryrun on", "forged add " + Array.from({length:19}, (_, i) => (0xA00000 + i).toString(16)).join()].map(line => cli("filter " + line)));
     const phone = await open({locale, viewport:{width:360, height:740}});
     await phone.goto(url);
     assert.deepEqual(await wide(phone), []);

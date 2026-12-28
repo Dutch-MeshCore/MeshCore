@@ -291,7 +291,7 @@ class Radio:
     def reset_filter(self):
         # Sender and text rules map a pattern to (secs, probability).
         self.filters = {"on": False, "malformed": False, "age": 0, "path": [], "sender": {}, "text": {},
-                        "first": 0, "allow": [], "key": {}, "forged": [], "run": 3}
+                        "first": 0, "allow": [], "key": {}, "forged": [], "run": 3, "dry": False}
 
     @staticmethod
     def pages(items, start, between):
@@ -388,7 +388,7 @@ class Radio:
         rules = self.filters
         if not words:
             state = "on" if rules["on"] else "off"
-            return f"> Filter {state}: Hidden [ Malformed: 0 | Age: 0 | Path: 0 | Sender: 0 | Text: 0 ]"
+            return f"> Filter {state}: Hidden [ Malformed: 0 | Age: 0 | Path: 0 | Sender: 0 | Text: 0 ]" + (" (dry-run)" if rules["dry"] else "")
         sub, args = words[0], words[1:]
         if not args:
             if sub in ("on", "off"):
@@ -397,6 +397,8 @@ class Radio:
             if sub == "reset":
                 self.reset_filter()
                 return "> Filter: preferences reset"
+            if sub == "dryrun":
+                return "> Filter: dry-run " + ("on" if rules["dry"] else "off")
             if sub == "malformed":
                 return "> Filter: malformed text scan " + ("on" if rules["malformed"] else "off")
             if sub == "age":
@@ -431,6 +433,11 @@ class Radio:
             return self.filter_key(args)
         if sub == "allow":
             return self.filter_allow(args)
+        if sub == "dryrun":
+            if arg not in ("on", "off"):
+                return "> Filter: syntax error 'filter dryrun <on | off>'"
+            rules["dry"] = arg == "on"
+            return f"> Filter: dry-run {arg}"
         if sub == "malformed":
             if arg not in ("on", "off"):
                 return "> Filter: syntax error 'filter malformed <on | off>'"

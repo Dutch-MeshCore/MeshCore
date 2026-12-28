@@ -117,20 +117,43 @@ const cases = {
     await page.click("#forgedForm button");
     await says(page, "messageFilter", "Hashes added.");
     assert.equal(await page.textContent("#forgedList"), hashes.join(" "));
-    assert.equal(await page.textContent("#forgedCount"), "128 of 128 places in use.");
+    assert.equal(await page.textContent("#forgedCount"), "128 of 128 places in use. Hidden: 0");
     await page.fill("#forgedHashes", "011E");
     await page.click("#forgedForm button");
-    await page.locator("#messageFilter > output").getByText(/forged list is full/).waitFor();
+    await says(page, "messageFilter", "That is more than the 128 hashes that fit. Nothing was added.");
     assert.equal(await page.inputValue("#forgedHashes"), "011E");
     await page.fill("#forgedHashes", hashes[0]);
     await page.click("#forgedRemove");
     await says(page, "messageFilter", "Hashes removed.");
-    assert.equal(await page.textContent("#forgedCount"), "127 of 128 places in use.");
+    assert.equal(await page.textContent("#forgedCount"), "127 of 128 places in use. Hidden: 0");
     await page.click("#forgedClear");
     await page.click("#approve");
     await says(page, "messageFilter", "List cleared.");
-    assert.equal(await page.textContent("#forgedCount"), "No hashes.");
+    assert.equal(await page.textContent("#forgedCount"), "No hashes. Hidden: 0");
     assert(await page.isHidden("#forgedClear"));
+
+    await page.click("#forgedDutch");
+    await says(page, "messageFilter", "Hashes added.");
+    assert.equal(await page.textContent("#forgedCount"), "52 of 128 places in use. Hidden: 0");
+    assert.match(await page.textContent("#forgedWarning"), /starts with 4 of them is hidden too/);
+  },
+
+  async "only counting"(page) {
+    await settings(page);
+    await page.locator("#keyRules").getByText("No rules.").waitFor();
+    assert(await page.isHidden("#filterDryNote"));
+    await page.check("#filterOn");
+    await page.check("#filterDry");
+    await page.click("#filterMain button");
+    await says(page, "messageFilter", "Filter saved.");
+    assert(await page.isChecked("#filterDry"));
+    assert(await page.isVisible("#filterDryNote"));
+    const lines = await localLines(page);
+    assert(lines.indexOf("filter dryrun on") < lines.indexOf("filter on"));
+    await page.uncheck("#filterDry");
+    await page.click("#filterMain button");
+    await page.locator("#filterDryNote").waitFor({state:"hidden"});
+    assert.equal(await page.isChecked("#filterDry"), false);
   },
 
   async "eight long rules all show"(page) {
