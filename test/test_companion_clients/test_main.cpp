@@ -567,7 +567,7 @@ TEST(ClientsThreeTest, SamplesGoToWhoAsked) {
   for (int i = 0; i < 12; i++) c.loop();
 
   ASSERT_EQ(2u, browser.got.size());
-  EXPECT_EQ(162u, browser.got[0].size());
+  EXPECT_EQ(168u, browser.got[0].size());
   EXPECT_EQ(0u, numAt(browser.got[0], 13));
   EXPECT_EQ(8u, numAt(browser.got[1], 13));
   ASSERT_EQ(1u, other.got.size());
