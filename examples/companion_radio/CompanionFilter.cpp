@@ -23,7 +23,7 @@ static const char CFILTER_HELP_LIMITS[] =
 static const char CFILTER_HELP_ROUTE[] =
     "> filter [path|key|forged]\n> filter stats [path|key|forged]";
 static const char CFILTER_HELP_CONTENT[] =
-    "> filter [sender|text|allow|malformed]\n> filter stats [sender|text|allow|malformed]";
+    "> filter [sender|text|sig|allow|malformed]\n> filter stats [sender|text|sig|allow|malformed]";
 static const char CFILTER_RULE_ARGS_ERR[] =
     "> Filter: error <secs> range is 0-65535, <prob> range is 1-100";
 static const char CFILTER_PATTERN_ERR[] =
@@ -35,6 +35,7 @@ static_assert(sizeof(CFILTER_PATH_HELP) <= CFILTER_REPLY_SIZE, "filter path help
 static_assert(sizeof(CFILTER_RULE_HELP) <= CFILTER_REPLY_SIZE, "filter rule help text no longer fits the reply buffer");
 static_assert(sizeof(CFILTER_HELP_CONTENT) <= CFILTER_REPLY_SIZE, "filter help content no longer fits the reply buffer");
 static_assert(sizeof(FilterKeys::HELP) <= CFILTER_REPLY_SIZE, "filter key help text no longer fits the reply buffer");
+static_assert(sizeof(Signatures::HELP) <= CFILTER_REPLY_SIZE, "filter sig help text no longer fits the reply buffer");
 static_assert(sizeof(FilterForged::HELP) <= CFILTER_REPLY_SIZE, "filter forged help text no longer fits the reply buffer");
 
 // ---- preferences ---------------------------------------------------------------
@@ -50,6 +51,7 @@ void CompanionFilterPrefs::reset() {
   memset(allow_rules, 0, sizeof(allow_rules));
   memset(key_rules, 0, sizeof(key_rules));
   FilterForged::reset(forged);
+  memset(signatures, 0, sizeof(signatures));
   dryrun = false;
 }
 
@@ -75,6 +77,7 @@ void CompanionFilterPrefs::sanitize() {
   }
   FilterKeys::sanitize(key_rules, CFILTER_KEY_COUNT);
   FilterForged::sanitize(forged);
+  Signatures::sanitize(signatures);
 }
 
 bool CompanionFilterPrefs::anyKey() const {
@@ -85,7 +88,7 @@ bool CompanionFilterPrefs::anyKey() const {
 }
 
 static const char* const SLOT_KEYS[] = { "0", "1", "2", "3", "4", "5", "6", "7" };
-static_assert(FILTER_ALLOW_COUNT <= 8 && CFILTER_KEY_COUNT <= 8, "add keys for the extra slots");
+static_assert(FILTER_ALLOW_COUNT <= 8 && CFILTER_KEY_COUNT <= 8 && SIGNATURE_COUNT <= 8, "add keys for the extra slots");
 
 void CompanionFilterPrefs::AllowSer::structure() {
   for (int i = 0; i < FILTER_ALLOW_COUNT; i++) {
@@ -98,6 +101,24 @@ void CompanionFilterPrefs::KeySer::structure() {
   for (int i = 0; i < CFILTER_KEY_COUNT; i++) {
     if (_context->op() == OP::WRITE && _rules[i].len == 0) continue;
     def(SLOT_KEYS[i], (void*)&_rules[i], sizeof(KeyRule));
+  }
+}
+
+void CompanionFilterPrefs::SigSer::One::structure() {
+  bool write = _context->op() == OP::WRITE;
+  if (!write || sig->sender[0] != '\0') def("s", sig->sender, sizeof(sig->sender));
+  if (!write || sig->text[0] != '\0') def("t", sig->text, sizeof(sig->text));
+  if (!write || sig->path.len > 0) def("p", (void*)&sig->path, sizeof(sig->path));
+  if (write && !sig->hops) return;
+  def("h", sig->hops);
+  def("a", sig->hops_min);
+  def("b", sig->hops_max);
+}
+
+void CompanionFilterPrefs::SigSer::structure() {
+  for (int i = 0; i < SIGNATURE_COUNT; i++) {
+    if (_context->op() == OP::WRITE && _items[i].sig->empty()) continue;
+    def(SLOT_KEYS[i], _items[i]);
   }
 }
 
@@ -121,7 +142,7 @@ bool CompanionFilter::wantsGroupText() const {
   if (!_prefs.enabled) return false;
   return _prefs.malformed || _prefs.age_mins > 0 ||
          FilterRules::anyRule(_prefs.sender_rules, FILTER_RULE_COUNT) ||
-         FilterRules::anyRule(_prefs.text_rules, FILTER_RULE_COUNT);
+         FilterRules::anyRule(_prefs.text_rules, FILTER_RULE_COUNT) || Signatures::any(_prefs.signatures);
 }
 
 CFilterVerdict CompanionFilter::checkPath(const mesh::Packet* packet) {
@@ -154,7 +175,8 @@ bool CompanionFilter::hidesAdvert(const mesh::Packet* packet, const uint8_t* pub
   return slot >= 0 && !_keys.allow(_prefs.key_rules, slot, now_ms) && !_prefs.dryrun;
 }
 
-CFilterVerdict CompanionFilter::checkGroupText(const uint8_t* data, int len, uint32_t now_secs, uint32_t now_ms, uint8_t roll) {
+CFilterVerdict CompanionFilter::checkGroupText(const uint8_t* data, int len, uint32_t now_secs, uint32_t now_ms, uint8_t roll,
+                                               const mesh::Packet* packet) {
   if (!_prefs.enabled || data == nullptr || len <= 0) return CFilterVerdict::PASS;
   if (len > 255) len = 255;   // a LoRa payload never is; keeps the uint8_t length below honest
 
@@ -196,6 +218,14 @@ CFilterVerdict CompanionFilter::checkGroupText(const uint8_t* data, int len, uin
                                [&](const TextRule& r) { return FilterRules::matchText(r.text, gt.text, gt.text_len); });
   if (slot >= 0) {
     FilterStat::recordText(_cnt, slot);
+    return CFilterVerdict::HIDE;
+  }
+
+  Signatures::Route route = {};
+  if (packet != nullptr) route = { packet->path, packet->getPathHashSize(), packet->getPathHashCount() };
+  slot = Signatures::find(_prefs.signatures, gt, packet != nullptr ? &route : nullptr, _prefs.path_first);
+  if (slot >= 0) {
+    _sig_hits[slot]++;
     return CFilterVerdict::HIDE;
   }
   return CFilterVerdict::PASS;
@@ -360,6 +390,14 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
 
   const char* sub = parts[1];
 
+  if (strcmp(sub, "sig") == 0) {   // splits its own words, there can be more of them
+    if (strlen(command) >= sizeof(buf)) {
+      strcpy(reply, CFILTER_TOO_LONG);
+      return false;
+    }
+    return Signatures::command(_prefs.signatures, _sig_hits, command, reply, CFILTER_REPLY_SIZE);
+  }
+
   if (n == 2) {
     if (strcmp(sub, "help") == 0) {
       strcpy(reply, CFILTER_HELP);
@@ -371,6 +409,7 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
       _prefs.reset();
       clearThrottles();
       _keys.resetStats();
+      memset(_sig_hits, 0, sizeof(_sig_hits));
       memset(_cnt.allow_slot, 0, sizeof(_cnt.allow_slot));
       strcpy(reply, "> Filter: preferences reset");
       changed = true;
@@ -419,6 +458,8 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
       FilterKeys::formatList(reply, CFILTER_REPLY_SIZE, _prefs.key_rules, CFILTER_KEY_COUNT, &_keys, from);
     } else if (strcmp(arg, "allow") == 0) {
       formatAllowList(reply, _prefs.allow_rules, _cnt.allow_slot);
+    } else if (strcmp(arg, "sig") == 0) {
+      Signatures::formatStats(_prefs.signatures, _sig_hits, reply, CFILTER_REPLY_SIZE);
     } else {
       strcpy(reply, CFILTER_STATS_HELP);
     }

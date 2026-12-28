@@ -15,6 +15,7 @@ It filters on:
 * Made-up hops (channel spam that starts with hops from a fixed list)
 * Sender name or message text of a group text (block, throttle, or dose), with
   senders that always come through
+* Your own signatures: sender, text, route and number of hops in one rule
 * The adverts of one node, by its public key
 
 The filter is **disabled by default**.
@@ -33,7 +34,7 @@ is simply not shown. The difference only matters with repeat enabled:
 | Reason | Verdict | Shown in the app | Repeated (repeat on) |
 | --- | --- | --- | --- |
 | malformed, age, path, forged | **drop** (junk) | no | no |
-| sender, text, key | **hide** (personal) | no | yes |
+| sender, text, sig, key | **hide** (personal) | no | yes |
 
 Junk helps nobody, so it is not passed on. A sender, text or key rule is one user's
 taste: the message is hidden here, but still repeated for everyone else, so a
@@ -90,6 +91,11 @@ filter text add <pattern> [secs] [prob]
 filter text remove <pattern>
 filter text get <1-8>
 
+filter sig list [from]
+filter sig add [sender=<name>] [text=<pattern>] [path=<hex>] [hops=<n or n-m>]
+filter sig remove <1-8>
+filter sig get <1-8>
+
 filter allow list
 filter allow add <sender>
 filter allow remove <sender>
@@ -97,7 +103,7 @@ filter allow get <1-8>
 
 filter stats
 filter stats malformed|age|path|sender|text
-filter stats forged|key|allow
+filter stats forged|key|sig|allow
 ```
 
 Every change is saved immediately.
@@ -304,6 +310,40 @@ filter text get 1
 > 300 100 41 7 ^!ping
 ```
 
+## Your own signatures
+
+A sender rule hides everything of one name, and a text rule every message with one text.
+A signature combines conditions, and hides a message only when all of them match:
+
+```text
+filter sig add sender=Win* text=your\sprize path=A1B2 hops=0-3
+> Filter: signature 1 added
+```
+
+| Condition | Matches |
+| --- | --- |
+| `sender=` | the name, with the patterns of a sender rule (up to 15 characters) |
+| `text=` | the message, with the patterns of a text rule (up to 23 characters, a space is `\s`) |
+| `path=` | a repeater in the route, by the start of its ID (2 to 8 hex digits); looks at the same hops as `filter path first` says |
+| `hops=` | the number of hops the message took to get here: `5`, or `0-3` (0 to 63) |
+
+At least one, in any order, each at most once. Up to 8 signatures. They only count for
+channel messages, come after the sender and text rules, and let a sender on the
+`filter allow` list through. Like those rules they only hide a message: with repeat
+enabled it is still repeated for others.
+
+A signature keeps its number when another one is removed. `filter sig list` shows them
+with their numbers; when it ends in `, more: 5`, go on with `filter sig list 5`.
+`filter sig get <1-8>` gives how many messages it matched and its conditions, or `> empty`:
+
+```text
+filter sig get 1
+> 12 sender=Win* text=your\sprize path=A1B2 hops=0-3
+```
+
+`Failed` means that the same signature is there already, that all 8 places are in use, or
+that there is nothing to remove.
+
 ## Senders that always come through
 
 ```text
@@ -311,7 +351,7 @@ filter allow add PA1XYZ
 > Filter: allow PA1XYZ on any added
 ```
 
-An exception lets a sender past every sender and text rule, for example a club
+An exception lets a sender past every sender and text rule and every signature, for example a club
 station past a rule that hides links. With `filter sender add *` it turns the filter
 around: only the senders you allow are shown.
 
@@ -342,11 +382,12 @@ Per topic:
 | `filter stats sender` / `text` | `Bot*: 41` per rule, with `(pass N)` for throttle passes |
 | `filter stats forged` | `> Forged: 52 hashes, run 3, dropped 17` (or `> Filter: forged list empty, inactive`) |
 | `filter stats key` | `A1B2C3D4 block: 3, 1122334455667788 3600s: 12` per rule, in pages like `filter key list` |
+| `filter stats sig` | `1: 12, 3: 0`: the number of each signature and how many messages it matched |
 | `filter stats allow` | `PA1XYZ@any: 14` per exception: messages of that sender, whether a rule would have hidden them or not |
 
 The summary says `Hidden`, but its malformed, age and path counts are drops
 (see [Hidden or dropped](#hidden-or-dropped)); the wording is kept because
-tools parse it. For the same reason it does not count the made-up hops and key rules:
+tools parse it. For the same reason it does not count the made-up hops, key rules and signatures:
 those have their own statistics.
 
 Counters live in RAM and restart at zero after a reboot. A message is counted

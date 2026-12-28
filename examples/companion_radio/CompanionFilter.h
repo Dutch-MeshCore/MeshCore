@@ -16,6 +16,7 @@
 #include "../simple_repeater/MessageContent.h"
 #include "../simple_repeater/PathBlock.h"
 #include "../simple_repeater/SenderRules.h"
+#include "SignatureRules.h"
 
 // DMC receive-side filter for the companion firmware. A companion does not
 // normally repeat, so this exists to keep junk and unwanted channel traffic
@@ -23,7 +24,7 @@
 //
 //   DROP  junk (malformed text, too old, via a blocked repeater, made-up hops):
 //         not shown, and not repeated either when the companion has repeat enabled.
-//   HIDE  personal taste (sender / text rules, adverts of one node): not shown,
+//   HIDE  personal taste (sender / text rules, signatures, adverts of one node): not shown,
 //         but still repeated, so one user's mute list never censors the mesh for
 //         others.
 //
@@ -58,9 +59,10 @@ public:
   AllowRule allow_rules[FILTER_ALLOW_COUNT] = {};       // always `any`: for every channel
   KeyRule key_rules[CFILTER_KEY_COUNT] = {};
   ForgedPrefs forged;
+  Signature signatures[SIGNATURE_COUNT] = {};
   bool dryrun = false;                                  // count what the rules match, hide nothing
 
-  CompanionFilterPrefs() : _sender(sender_rules), _text(text_rules), _allow(allow_rules), _key(key_rules), _forged(forged) { }
+  CompanionFilterPrefs() : _sender(sender_rules), _text(text_rules), _allow(allow_rules), _key(key_rules), _forged(forged), _sig(signatures) { }
   CompanionFilterPrefs(const CompanionFilterPrefs&) = delete;   // the list serializers point into this object
   CompanionFilterPrefs& operator=(const CompanionFilterPrefs&) = delete;
 
@@ -128,11 +130,29 @@ private:
     void structure() override;
   };
 
+  // The signatures as {"0":{"s":"sender","t":"text","p":"<PathPrefix in hex>","h":1,"a":0,"b":3}}.
+  class SigSer : public ConfigSerializer {
+    class One : public ConfigSerializer {
+    public:
+      Signature* sig = nullptr;
+    protected:
+      void structure() override;
+    };
+    One _items[SIGNATURE_COUNT];
+  public:
+    explicit SigSer(Signature* list) {
+      for (int i = 0; i < SIGNATURE_COUNT; i++) _items[i].sig = &list[i];
+    }
+  protected:
+    void structure() override;
+  };
+
   RuleListSer<SenderRule> _sender;
   RuleListSer<TextRule> _text;
   AllowSer _allow;
   KeySer _key;
   ForgedSer _forged;
+  SigSer _sig;
 
   bool anyKey() const;
 
@@ -150,6 +170,7 @@ protected:
     if (!write || FilterRules::anyAllow(allow_rules, FILTER_ALLOW_COUNT)) def("allow", _allow);
     if (!write || anyKey()) def("key", _key);
     if (!write || FilterForged::count(forged) > 0 || forged.run != FILTER_FORGED_RUN_DEFAULT) def("forged", _forged);
+    if (!write || Signatures::any(signatures)) def("sig", _sig);
     if (!write || dryrun) def("dryrun", dryrun);
   }
 };
@@ -160,6 +181,7 @@ class CompanionFilter {
   uint32_t _sender_last[FILTER_RULE_COUNT];   // throttle state per sender rule (millis, 0 = never)
   uint32_t _text_last[FILTER_RULE_COUNT];     // throttle state per text rule
   KeyRuleState _keys;                         // throttle state and counts per key rule
+  uint32_t _sig_hits[SIGNATURE_COUNT] = {};   // messages each signature matched
   uint8_t _judged[CFILTER_JUDGED_COUNT][MAX_HASH_SIZE];
   uint8_t _judged_count = 0;
   uint8_t _judged_next = 0;
@@ -190,8 +212,10 @@ public:
   CFilterVerdict enforced(CFilterVerdict verdict) const { return _prefs.dryrun ? CFilterVerdict::PASS : verdict; }
 
   // `data` is a decrypted GRP_TXT plaintext (timestamp, flags, "Sender: text").
-  // `roll` is a random 0..99 for the rules' probability.
-  CFilterVerdict checkGroupText(const uint8_t* data, int len, uint32_t now_secs, uint32_t now_ms, uint8_t roll);
+  // `roll` is a random 0..99 for the rules' probability. `packet` is the one it came in, for a signature
+  // that looks at the route.
+  CFilterVerdict checkGroupText(const uint8_t* data, int len, uint32_t now_secs, uint32_t now_ms, uint8_t roll,
+                                const mesh::Packet* packet = nullptr);
 
   // True when this packet hash was judged recently; otherwise records it.
   // The caller lets such a copy through to the mesh's own duplicate check.

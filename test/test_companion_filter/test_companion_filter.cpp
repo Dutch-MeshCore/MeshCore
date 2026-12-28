@@ -730,7 +730,7 @@ TEST(CompanionFilterCli, HelpGroupsNameEveryRule) {
   CompanionFilter f;
   EXPECT_EQ("> filter [age]\n> filter stats [age]", cmd(f, "filter help limits"));
   EXPECT_EQ("> filter [path|key|forged]\n> filter stats [path|key|forged]", cmd(f, "filter help route"));
-  EXPECT_EQ("> filter [sender|text|allow|malformed]\n> filter stats [sender|text|allow|malformed]", cmd(f, "filter help content"));
+  EXPECT_EQ("> filter [sender|text|sig|allow|malformed]\n> filter stats [sender|text|sig|allow|malformed]", cmd(f, "filter help content"));
   EXPECT_EQ("> Filter: command error", cmd(f, "filter help channels")) << "a companion has no such rules";
 }
 
