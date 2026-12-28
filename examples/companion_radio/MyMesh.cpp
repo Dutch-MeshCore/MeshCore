@@ -981,6 +981,7 @@ void MyMesh::begin() {
   _store->loadPrefs(_prefs);
   loadCompanionFilter(_cfilter, *_store);   // DMC companion filter
   loadCompanionNet(_cnet, *_store);   // DMC companion SNMP / OTA settings
+  if (importMeshcomodWifi(_prefs, *_store, _cnet.had_wifi)) saveCompanionNet(_cnet, *_store);
   sensors.node_lat = _prefs.node_lat;
   sensors.node_lon = _prefs.node_lon;
 

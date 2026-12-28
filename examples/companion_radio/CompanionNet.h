@@ -40,6 +40,7 @@ public:
   bool snmp_on = false;
   char snmp_community[CNET_SNMP_COMMUNITY_MAX] = "public";
   bool web_on = true;        // the web client, in builds that have it
+  bool had_wifi = false;     // a network was set before, see MeshcomodPrefs.h
   uint8_t ota_channel = 0;   // OTA_CHANNEL_NATIVE / _STABLE / _DEV (helpers/OtaManifest.h)
 
   void reset();
@@ -50,6 +51,9 @@ protected:
     def("snmp", snmp_on);
     def("snmp_comm", snmp_community, sizeof(snmp_community));
     def("ota_ch", ota_channel);
+#if defined(ESP32) && defined(ENABLE_WIFI_INTERFACE)
+    def("had_wifi", had_wifi);
+#endif
 #ifdef DMC_COMPANION_WEB
     def("web", web_on);
 #endif
