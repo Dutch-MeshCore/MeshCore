@@ -78,7 +78,8 @@ public:
     SRC_PRESET,  // the clock was already set when the feature looked at it
     SRC_ADMIN,   // `time` / `clock sync`
     SRC_GPS,
-    SRC_OTHER    // clock moved away from our own sync
+    SRC_OTHER,   // clock moved away from our own sync
+    SRC_NTP      // companions, see CompanionClock.h
   };
 
   explicit MeshClock(uint32_t min_epoch) : _min_epoch(min_epoch) {
@@ -177,12 +178,13 @@ public:
 
   // Called regularly with the current RTC time and uptime. Returns true when the
   // clock should be set to *new_time now; the sync is recorded on that basis.
-  bool poll(uint32_t rtc_now, uint32_t uptime, uint32_t* new_time) {
+  // guessed: the caller knows that this time is only a guess, however late it is.
+  bool poll(uint32_t rtc_now, uint32_t uptime, uint32_t* new_time, bool guessed = false) {
     if (_state != WAITING && _state != SYNCED) return false;
     expire(uptime);
 
     if (_state == WAITING) {
-      if (rtc_now >= _min_epoch) {   // already set by something we do not know
+      if (rtc_now >= _min_epoch && !guessed) {   // already set by something we do not know
         markExternal(SRC_PRESET);
         return false;
       }
@@ -251,6 +253,7 @@ public:
       case SRC_ADMIN:  return "set by admin";
       case SRC_GPS:    return "GPS";
       case SRC_OTHER:  return "set elsewhere";
+      case SRC_NTP:    return "NTP";
       default:         return "-";
     }
   }

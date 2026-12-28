@@ -108,6 +108,7 @@ void MyMesh::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, uint32
   bool imported = _cfilter_import && memcmp(_cfilter_import_key, id.pub_key, PUB_KEY_SIZE) == 0;
   if (imported) _cfilter_import = false;
   if (!imported && _cfilter.hidesAdvert(packet, id.pub_key, millis())) return;
+  if (!imported) dmcClockAdvert(packet, id, timestamp);
   BaseChatMesh::onAdvertRecv(packet, id, timestamp, app_data, app_data_len);
 }
 

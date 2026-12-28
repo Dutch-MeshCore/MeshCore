@@ -22,12 +22,23 @@ void CompanionNetPrefs::reset() {
   web_on = true;
   web_login = false;
   had_wifi = false;
+#ifdef DMC_COMPANION_WEB
+  ntp_on = clock_mesh = false;
+  ntp_server[0] = '\0';
+  clock_quorum = MeshClock::QUORUM_DEFAULT;
+  clock_window = MeshClock::WINDOW_DEFAULT;
+  clock_timeout = MeshClock::TIMEOUT_DEFAULT;
+#endif
 }
 
 void CompanionNetPrefs::sanitize() {
   snmp_community[sizeof(snmp_community) - 1] = '\0';
   if (snmp_community[0] == '\0') strcpy(snmp_community, "public");
   if (ota_channel > OTA_CHANNEL_DEV) ota_channel = OTA_CHANNEL_NATIVE;
+#ifdef DMC_COMPANION_WEB
+  ntp_server[sizeof(ntp_server) - 1] = '\0';
+  if (!CompanionClock::serverValid(ntp_server)) ntp_server[0] = '\0';
+#endif
 }
 
 bool loadCompanionNet(CompanionNetPrefs& prefs, DataStore& store) {

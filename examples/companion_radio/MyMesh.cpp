@@ -1012,6 +1012,7 @@ void MyMesh::begin() {
   resetContacts();
   _store->loadContacts(this);
   bootstrapRTCfromContacts();
+  dmcClockBegin();   // DMC
   addChannel("Public", PUBLIC_GROUP_PSK); // pre-configure public channel
   _store->loadChannels(this);
 
@@ -1299,6 +1300,8 @@ void MyMesh::handleCmdFrame(size_t len) {
     uint32_t now = getRTCClock()->getCurrentTime();
     memcpy(&reply[1], &now, 4);
     _serial->writeFrame(reply, 5);
+  } else if (cmd_frame[0] == CMD_SET_DEVICE_TIME && len >= 5 && dmcKeepsClock()) {   // DMC: it has the time of NTP
+    writeOKFrame();
   } else if (cmd_frame[0] == CMD_SET_DEVICE_TIME && len >= 5) {
     uint32_t secs;
     memcpy(&secs, &cmd_frame[1], 4);
@@ -2434,6 +2437,7 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
 
   if (_temp_radio.handleCommand(command, millis(), reply)) return true;   // DMC temporary radio settings
   if (dmcFilterCommand(command, reply)) return true;   // DMC companion filter
+  if (dmcClockCommand(command, reply)) return true;   // DMC clock: NTP and the time of the mesh
   if (dmcNetCommand(command, sender_timestamp, reply)) return true;   // DMC companion SNMP / OTA / MAC
 
   return false;  // not handled
@@ -2646,6 +2650,7 @@ void MyMesh::loop() {
   BaseChatMesh::loop();
   dmcTempRadioLoop();   // DMC
   dmcSampleLoop();      // DMC
+  dmcClockLoop();       // DMC
 
   if (_cli_rescue) {
     checkCLIRescueCmd();

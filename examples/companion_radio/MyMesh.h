@@ -159,7 +159,23 @@ protected:
   bool dmcWebCommand(const char* command, uint32_t sender_timestamp, char* reply);
   bool dmcSetWebLogin(bool on);
   void dmcWebHold(bool on);
+
+  // DMC clock (CompanionClockHook.cpp)
+  void dmcClockBegin();
+  void dmcClockLoop();
+  void dmcClockCheck();
+  void dmcClockAdvert(const mesh::Packet* packet, const mesh::Identity& id, uint32_t timestamp);
+  bool dmcKeepsClock() const;
+  bool dmcClockCommand(const char* command, char* reply);
+  CompanionClock _cclock{ companionClockMinEpoch() };
+  MonotonicMillis _cclock_uptime;
+  unsigned long _cclock_next = 0;
 #else
+  void dmcClockBegin() { }
+  void dmcClockLoop() { }
+  void dmcClockAdvert(const mesh::Packet*, const mesh::Identity&, uint32_t) { }
+  bool dmcKeepsClock() const { return false; }
+  bool dmcClockCommand(const char*, char*) { return false; }
   void dmcSampleLoop() { }
   void dmcHeard(const uint8_t*, int) { }
   bool dmcSendSamples(size_t len) { return false; }
