@@ -757,6 +757,19 @@ Find more information in [companion_snmp_ota_reference.md](companion_snmp_ota_re
 
 ---
 
+## Companion Web Page (Companion Only)
+
+The DMC `*_companion_radio_web` builds serve a page of their own at the radio's address. Without a Wi-Fi network the radio opens one to set it up, `DMC-xxxx`.
+
+Find more information in [companion_web_client_reference.md](companion_web_client_reference.md)
+
+**Usage:**
+- `get web.enabled` / `set web.enabled <0|1>` — the page, on by default; works at once
+- `get web.status` — `> web=on http://<address> name=<name> browsers=<n> free=<bytes> block=<bytes> lowest=<bytes>`
+- `get web.password` / `set web.password <8-64 characters>` / `web.password reset` — only over USB or Bluetooth
+
+---
+
 ## Configuration
 
 ### Radio

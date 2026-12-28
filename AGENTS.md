@@ -84,6 +84,8 @@ companion clients examples/companion_radio/{MyMesh.{cpp,h},main.cpp},
                   src/helpers/ethernet/{SerialEthernetInterface,ch390/CH390EthernetInterface}.{cpp,h}
 mesh clock sync   src/helpers/CommonCLI.h (NodePrefs "clock"), examples/simple_repeater/MyMesh.{cpp,h},
                   docs/cli_commands.md
+web page          examples/companion_radio/{MyMesh.{cpp,h},main.cpp} (DMC_COMPANION_WEB),
+                  src/helpers/ui/companion-new/UITask.cpp, docs/cli_commands.md
 boot logo         src/helpers/ui/{companion-new,companion-orig,companion-tiny,server}/UITask.cpp,
                   variants/heltec_meshpocket_v2/ui-{companion,server}/UITask.cpp
 variant tweaks    variants/minewsemi_me25ls01/platformio.ini, variants/tenstar_c3/target.h
