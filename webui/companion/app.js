@@ -128,6 +128,7 @@
   for (const button of document.querySelectorAll("dialog .close")) {
     button.onclick = () => button.closest("dialog").close();
   }
+  setupAboutData($);
 
   function confirmAction(message, label) {
     const dialog = $("confirmTemplate").content.firstElementChild.cloneNode(true);

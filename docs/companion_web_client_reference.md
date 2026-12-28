@@ -124,6 +124,12 @@ One trace runs at a time, with a pause of two seconds after it, because each one
 A trace has no hashes of 3 bytes: the page uses the first 2. It has at most 63 hops of 1 byte or 54 of 2 bytes,
 there and back together. Repeaters older than version 1.11 only know 1 byte per hop.
 
+### Your data
+
+At the first visit a window tells what stays on the radio, what this browser keeps and when the page uses the internet.
+It comes back at the next visit until you choose "Do not show this again". You can read it again with "Your data" under
+Settings, Web Client.
+
 ### Packets
 
 A page of its own with the last 500 packets that the radio heard, newest first and live. Each one has its time,

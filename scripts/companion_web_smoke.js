@@ -1419,6 +1419,13 @@ async function test(browser) {
 
 (async () => {
   const browser = await chromium.launch({channel:process.env.BROWSER_CHANNEL || "chrome"});
+  // Not the window of the first visit. The additions test it.
+  const newPage = browser.newPage.bind(browser);
+  browser.newPage = async options => {
+    const page = await newPage(options);
+    await page.addInitScript(() => { try { localStorage.setItem("aboutData", "read"); } catch {} });
+    return page;
+  };
   try {
     await test(browser);
   } finally {

@@ -162,6 +162,7 @@ async function runCases(cases) {
     // Each context is a browser of its own.
     const open = async options => {
       const context = await browser.newContext({viewport:{width:1280, height:800}, ...options});
+      if (!options?.firstVisit) await context.addInitScript(() => { try { localStorage.setItem("aboutData", "read"); } catch {} });
       context.on("page", watch);
       contexts.push(context);
       return context.newPage();

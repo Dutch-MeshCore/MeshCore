@@ -618,7 +618,7 @@ try {
         <p>This browser stores its own copy of your messages. Other apps get them too. Logging out keeps your history.</p>
         <p>If you forget the web password, retrieve it over USB or Bluetooth.</p>
         <p>Page based on the companion web client by agessaman (MIT). Source: agessaman/MeshCore.</p>
-        <div class="actions"><button id="endSession">Log out</button><button id="clear" class="danger">Clear message history on this browser</button></div>
+        <div class="actions"><button id="aboutDataShow">Your data</button><button id="endSession">Log out</button><button id="clear" class="danger">Clear message history on this browser</button></div>
         <output></output>
       </div>
       <form class="panel" id="danger" autocomplete="off">
@@ -699,6 +699,17 @@ try {
       </div>
     </fieldset>
   </form>
+</dialog>
+<dialog id="aboutData" aria-labelledby="aboutDataTitle">
+  <h2 id="aboutDataTitle">Your data</h2>
+  <h3>On the radio</h3>
+  <p>Your contacts, channels and settings. New messages wait there until your apps have read them, or until the radio restarts.</p>
+  <h3>In this browser</h3>
+  <p>Your messages, heard packets, graphs, chat settings and the last answers of repeaters. Everybody who uses this browser can see them. You can clear them under Settings.</p>
+  <h3>On the internet</h3>
+  <p>This page sends nothing to DMC. It only uses the internet for the map background and filter templates, when you ask for them.</p>
+  <label class="check"><input type="checkbox" id="aboutDataHide">Do not show this again</label>
+  <div class="actions"><button class="close primary" autofocus>Close</button></div>
 </dialog>
 <dialog id="quickView" aria-labelledby="quickTitle">
   <form id="quickForm">
@@ -909,6 +920,7 @@ try {
 <script src="trace.js"></script>
 <script src="packetlog.js"></script>
 <script src="kept.js"></script>
+<script src="aboutdata.js"></script>
 <script src="reports.js"></script>
 <script src="app.js"></script>
 </body>

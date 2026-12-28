@@ -238,6 +238,8 @@ dialog {
   width:min(92%,29rem); max-height:85dvh; margin:auto; padding:1.25rem; color:var(--ink);
   background:var(--card); border:1px solid var(--rule); border-radius:8px; box-shadow:0 12px 32px var(--shadow);
 }
+#aboutData > * + * { margin-top:.75rem }
+#aboutData h3 + p { margin-top:.25rem }
 dialog::backdrop { background:rgba(0,0,0,.55) }
 #confirmation .actions { justify-content:flex-end; margin-top:1.25rem }
 #contactEditor { width:min(94%,32rem) }

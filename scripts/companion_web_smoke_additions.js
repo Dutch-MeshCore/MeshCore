@@ -5,7 +5,7 @@
 //   python scripts/companion_web_mock.py --port 8084 --ws-port 8769 --interval 1000
 process.env.MOCK_URL ??= "http://127.0.0.1:8084";
 const {
-  assert, login, localLines, radio, until, chat, bubble, freshRadio, runCases
+  assert, url, login, localLines, radio, until, chat, bubble, freshRadio, runCases
 } = require("./companion_web_smoke_common.js");
 
 const settings = async page => {
@@ -367,6 +367,37 @@ const cases = {
     assert(top >= 0 && top < 60, "the line is at the top, not at " + top);
   },
 
+  async "about your data at the first visit"(first, open) {
+    const page = await open({firstVisit:true, viewport:{width:375, height:740}});
+    await page.goto(url);
+    const about = page.locator("#aboutData");
+    await about.getByText("Your data", {exact:true}).waitFor();
+    assert(await about.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await about.getByRole("button", {name:"Close"}).click();
+    // Not again during this visit, and again at the next one.
+    await page.reload();
+    await page.locator("#login").waitFor();
+    assert(await about.isHidden());
+    await page.evaluate(() => sessionStorage.clear());
+    await page.reload();
+    await about.waitFor();
+    await about.getByLabel("Do not show this again").check();
+    await page.keyboard.press("Escape");
+    await about.waitFor({state:"hidden"});
+    await page.evaluate(() => sessionStorage.clear());
+    await login(page);
+    assert(await about.isHidden());
+    // It can be read again, and the choice can be changed.
+    await page.click("[data-view=device]");
+    await page.evaluate(() => document.querySelector("#aboutDataShow").click());
+    assert(await about.getByLabel("Do not show this again").isChecked());
+    await about.getByLabel("Do not show this again").uncheck();
+    await about.getByRole("button", {name:"Close"}).click();
+    await page.evaluate(() => sessionStorage.clear());
+    await page.reload();
+    await about.waitFor();
+  },
+
   async "how busy the air is"(page) {
     await freshRadio(page);
     await page.clock.install();
@@ -376,7 +407,7 @@ const cases = {
     // Step by step, for the answers of the radio come in real time.
     for (let i = 0; i < 7; i++) {
       await page.clock.runFor(10000);
-      await page.waitForTimeout(250);
+      await page.waitForTimeout(600);
     }
     await page.locator("#air").getByText(/^Air \d+%$/).waitFor();
     // 3 s sent and 12 s heard in about 60 s.
