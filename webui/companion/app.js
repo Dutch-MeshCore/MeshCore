@@ -723,7 +723,7 @@
       if (link !== this) return;
       if (sampler?.key !== self.key) sampler = new Sampler(self.key);
       sampler.samples.sync();
-      this.loadOverview = setupOverview({...ui, device, self, firmware, isCurrent:() => link === this});
+      this.loadOverview = setupOverview({...ui, sampler, device, self, firmware, isCurrent:() => link === this});
       $("discover").hidden = device.version < 8;
       renderLists();
       this.ready = true;

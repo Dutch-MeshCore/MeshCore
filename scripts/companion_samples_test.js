@@ -4,6 +4,8 @@
 const assert = require("node:assert/strict");
 globalThis.Companion = require("../webui/companion/protocol.js");
 const {Samples, Sampler, mergeSamples, packSamples, unpackSamples} = require("../webui/companion/samples.js");
+globalThis.mergeSamples = mergeSamples;
+const {graphSteps, graphScale} = require("../webui/companion/graphs.js");
 
 class Storage {
   #room;
@@ -163,6 +165,25 @@ const answers = (sampler, minute, {uptime, tx, rx, received, sent, errors = 0}) 
     sampler.take(at(minute));
   }
   assert.deepEqual(Object.keys(sampler.samples.rows[0]).filter(name => ["mv", "rssi", "snr", "free"].includes(name) && sampler.samples.rows[0][name] !== undefined), []);
+}
+
+// The steps of a graph, with a hole where nothing is known. The last one has now in it.
+{
+  const now = M + 60, [first, steps] = graphSteps([full(M - 40), full(M + 30), full(now)], [60, 1], now);
+  assert.deepEqual([first, steps.length], [M + 1, 60]);
+  assert.deepEqual(steps.map((step, i) => step && i).filter(i => i !== undefined), [29, 59]);
+  const [, long] = graphSteps([full(now)], [43200, 720], now);
+  assert.deepEqual([long.length, long.at(-1).n], [60, 1]);
+}
+// Round numbers that hold every value, from 0 for amounts, and never one flat line that looks like a cliff.
+{
+  assert.deepEqual(graphScale([0, 0], 1, true), [0, 1]);
+  assert.deepEqual(graphScale([3, 17.2], 1, true), [0, 5, 10, 15, 20]);
+  assert.deepEqual(graphScale([-117, -116], 10), [-125, -120, -115, -110]);
+  for (const values of [[4.01, 4.12], [0, 83211], [-3.25, 11], [120], [.2, .31]]) {
+    const ticks = graphScale(values, .1);
+    assert(ticks.length >= 2 && ticks.length <= 6 && ticks[0] <= Math.min(...values) && ticks.at(-1) >= Math.max(...values), JSON.stringify([values, ticks]));
+  }
 }
 
 console.log("History samples passed.");

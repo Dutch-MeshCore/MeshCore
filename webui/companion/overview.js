@@ -37,8 +37,8 @@ function overviewRows({core, radio, packets, battery, clock, contacts, maxContac
 }
 
 // Returns what loads the page. While it is open the numbers of the radio follow every 10 s.
-function setupOverview({link, device, self, firmware, contacts, $, element, readings, notice, isCurrent}) {
-  const {cmd} = Companion;
+function setupOverview({link, sampler, device, self, firmware, contacts, $, element, readings, confirmAction, notice, isCurrent}) {
+  const {cmd} = Companion, draw = setupGraphs({sampler, $, element, confirmAction, isCurrent});
   let slow = {}, timer, busy;
   // An answer that says no leaves out a row. A connection that ended is for the caller.
   const read = (...args) => readRadio(link, ...args);
@@ -50,6 +50,7 @@ function setupOverview({link, device, self, firmware, contacts, $, element, read
   async function load(all) {
     if (busy) return;
     busy = true;
+    draw(parseFloat(slow.duty));
     $("overviewRefresh").disabled = true;
     try {
       if (all) {
@@ -72,6 +73,7 @@ function setupOverview({link, device, self, firmware, contacts, $, element, read
         readings($(name + "Now"), rows);
         $(name + "Now").parentElement.hidden = !rows.length;
       }
+      draw(parseFloat(slow.duty));
     } finally {
       busy = false;
       $("overviewRefresh").disabled = false;

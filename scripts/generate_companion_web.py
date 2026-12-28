@@ -33,6 +33,7 @@ ASSETS = {
     '<script src="dmc.js"></script>': ("dmc.js", "script"),
     '<script src="templates.js"></script>': ("templates.js", "script"),
     '<script src="samples.js"></script>': ("samples.js", "script"),
+    '<script src="graphs.js"></script>': ("graphs.js", "script"),
     '<script src="overview.js"></script>': ("overview.js", "script"),
     '<script src="rail.js"></script>': ("rail.js", "script"),
     '<script src="quick.js"></script>': ("quick.js", "script"),
