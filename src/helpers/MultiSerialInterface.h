@@ -18,7 +18,8 @@ enum class InterfaceType : uint8_t {
   USB,
   WiFi,
   Ethernet,
-  HardwareSerial
+  HardwareSerial,
+  Browser   // DMC: the web client
 };
 
 class MultiSerialInterface : public BaseSerialInterface {

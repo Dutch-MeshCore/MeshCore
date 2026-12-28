@@ -307,14 +307,14 @@ TEST(WebRequest, TakesTheLocalName) {
   auto local = [](const char* host, const char* origin, const char* name) {
     return CompanionWebRequest::check(host, "192.0.2.10", "radio", 80, 80, true, false, origin, nullptr, name);
   };
-  EXPECT_EQ(0,   local("meshcomod.local", "http://meshcomod.local", "meshcomod.local"));
-  EXPECT_EQ(0,   local("Meshcomod.Local", "http://meshcomod.local", "meshcomod.local"));
-  EXPECT_EQ(0,   local("radio", "http://radio", "meshcomod.local"));
-  EXPECT_EQ(403, local("meshcomod.local", "http://192.0.2.10", "meshcomod.local"));
-  EXPECT_EQ(421, local("meshcomod", "http://meshcomod", "meshcomod.local"));
-  EXPECT_EQ(421, local("meshcomod.local", "http://meshcomod.local", "meshcomod-2.local"));
-  EXPECT_EQ(421, local("meshcomod.local.example", "http://meshcomod.local.example", "meshcomod.local"));
-  EXPECT_EQ(421, local("meshcomod.local", "http://meshcomod.local", ""));   // mDNS is not running
+  EXPECT_EQ(0,   local("dmc-companion.local", "http://dmc-companion.local", "dmc-companion.local"));
+  EXPECT_EQ(0,   local("DMC-Companion.Local", "http://dmc-companion.local", "dmc-companion.local"));
+  EXPECT_EQ(0,   local("radio", "http://radio", "dmc-companion.local"));
+  EXPECT_EQ(403, local("dmc-companion.local", "http://192.0.2.10", "dmc-companion.local"));
+  EXPECT_EQ(421, local("dmc-companion", "http://dmc-companion", "dmc-companion.local"));
+  EXPECT_EQ(421, local("dmc-companion.local", "http://dmc-companion.local", "dmc-companion-2.local"));
+  EXPECT_EQ(421, local("dmc-companion.local.example", "http://dmc-companion.local.example", "dmc-companion.local"));
+  EXPECT_EQ(421, local("dmc-companion.local", "http://dmc-companion.local", ""));   // mDNS is not running
   EXPECT_EQ(421, local("", "http://", ""));
 }
 
@@ -326,10 +326,10 @@ TEST(WebLocalName, FollowsTheNameThatTheLibraryHas) {
     CompanionWebLocalName::find([&](const char* asked) { return ours == asked; }, name);
     return std::string(name);
   };
-  EXPECT_EQ("meshcomod.local", find("meshcomod"));
-  EXPECT_EQ("meshcomod-2.local", find("meshcomod-2"));
-  EXPECT_EQ("meshcomod-9.local", find("meshcomod-9"));
-  EXPECT_EQ("", find("meshcomod-10"));
+  EXPECT_EQ("dmc-companion.local", find("dmc-companion"));
+  EXPECT_EQ("dmc-companion-2.local", find("dmc-companion-2"));
+  EXPECT_EQ("dmc-companion-9.local", find("dmc-companion-9"));
+  EXPECT_EQ("", find("dmc-companion-10"));
 }
 
 static int check(const char* host, const char* origin, unsigned port = 80, bool post = true) {

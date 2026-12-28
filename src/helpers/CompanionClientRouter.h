@@ -19,6 +19,7 @@ public:
 
   bool addInterface(InterfaceType type, BaseSerialInterface* iface) {
     if (_count >= MAX_CLIENTS || !MultiSerialInterface::addInterface(type, iface)) return false;
+    _types[_count] = type;
     _ifaces[_count++] = iface;
     return true;
   }
@@ -68,6 +69,11 @@ public:
   void end() {
     _in_command = false;
     _held_len = 0;
+  }
+
+  // What the client uses whose command runs now, NONE outside a command.
+  InterfaceType askerType() const {
+    return _in_command && isClient(_asker.target) ? _types[_asker.target] : InterfaceType::NONE;
   }
 
   // About the last command, valid until the next begin().
@@ -137,6 +143,7 @@ private:
   };
 
   BaseSerialInterface* _ifaces[MAX_CLIENTS] = {};
+  InterfaceType _types[MAX_CLIENTS] = {};
   CompanionConnectionCounter _conns[MAX_CLIENTS];
   int _count = 0;
   int _last_served = -1;
