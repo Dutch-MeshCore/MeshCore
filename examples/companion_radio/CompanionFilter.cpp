@@ -12,6 +12,18 @@ static const char CFILTER_PATH_HELP[] =
     "> filter path [ list | add | remove ] <hex prefix, 2-8 digits>";
 static const char CFILTER_RULE_HELP[] =
     "> filter sender|text [ list | add <pattern> [secs] [prob] | remove <pattern> ]";
+static const char CFILTER_ALLOW_HELP[] =
+    "> filter allow [ list | add <sender> | remove <sender> ]";
+static const char CFILTER_TOO_LONG[] =
+    "> Filter: error command too long";
+// `filter help` itself is read by tools and does not change. The groups are those
+// of the repeater, with the rules a companion has.
+static const char CFILTER_HELP_LIMITS[] =
+    "> filter [age]\n> filter stats [age]";
+static const char CFILTER_HELP_ROUTE[] =
+    "> filter [path|key|forged]\n> filter stats [path|key|forged]";
+static const char CFILTER_HELP_CONTENT[] =
+    "> filter [sender|text|allow|malformed]\n> filter stats [sender|text|allow|malformed]";
 static const char CFILTER_RULE_ARGS_ERR[] =
     "> Filter: error <secs> range is 0-65535, <prob> range is 1-100";
 static const char CFILTER_PATTERN_ERR[] =
@@ -21,6 +33,9 @@ static_assert(sizeof(CFILTER_HELP) <= CFILTER_REPLY_SIZE, "filter help text no l
 static_assert(sizeof(CFILTER_STATS_HELP) <= CFILTER_REPLY_SIZE, "filter stats help text no longer fits the reply buffer");
 static_assert(sizeof(CFILTER_PATH_HELP) <= CFILTER_REPLY_SIZE, "filter path help text no longer fits the reply buffer");
 static_assert(sizeof(CFILTER_RULE_HELP) <= CFILTER_REPLY_SIZE, "filter rule help text no longer fits the reply buffer");
+static_assert(sizeof(CFILTER_HELP_CONTENT) <= CFILTER_REPLY_SIZE, "filter help content no longer fits the reply buffer");
+static_assert(sizeof(FilterKeys::HELP) <= CFILTER_REPLY_SIZE, "filter key help text no longer fits the reply buffer");
+static_assert(sizeof(FilterForged::HELP) <= CFILTER_REPLY_SIZE, "filter forged help text no longer fits the reply buffer");
 
 // ---- preferences ---------------------------------------------------------------
 
@@ -31,6 +46,11 @@ void CompanionFilterPrefs::reset() {
   memset(path_block, 0, sizeof(path_block));
   memset(sender_rules, 0, sizeof(sender_rules));
   memset(text_rules, 0, sizeof(text_rules));
+  path_first = 0;
+  memset(allow_rules, 0, sizeof(allow_rules));
+  memset(key_rules, 0, sizeof(key_rules));
+  FilterForged::reset(forged);
+  dryrun = false;
 }
 
 void CompanionFilterPrefs::sanitize() {
@@ -45,6 +65,53 @@ void CompanionFilterPrefs::sanitize() {
     TextRule& tr = text_rules[i];
     tr.text[FILTER_TEXT_LEN - 1] = '\0';
     if (tr.prob == 0 || tr.prob > 100) tr.prob = 100;
+  }
+  if (path_first > FILTER_PATH_FIRST_MAX) path_first = 0;
+  for (int i = 0; i < FILTER_ALLOW_COUNT; i++) {
+    AllowRule& r = allow_rules[i];
+    r.name[FILTER_SENDER_LEN - 1] = '\0';
+    r.channel = 0;
+    r.any = r.name[0] != '\0';   // the file only has the pattern
+  }
+  FilterKeys::sanitize(key_rules, CFILTER_KEY_COUNT);
+  FilterForged::sanitize(forged);
+}
+
+bool CompanionFilterPrefs::anyKey() const {
+  for (int i = 0; i < CFILTER_KEY_COUNT; i++) {
+    if (key_rules[i].len != 0) return true;
+  }
+  return false;
+}
+
+static const char* const SLOT_KEYS[] = { "0", "1", "2", "3", "4", "5", "6", "7" };
+static_assert(FILTER_ALLOW_COUNT <= 8 && CFILTER_KEY_COUNT <= 8, "add keys for the extra slots");
+
+void CompanionFilterPrefs::AllowSer::structure() {
+  for (int i = 0; i < FILTER_ALLOW_COUNT; i++) {
+    if (_context->op() == OP::WRITE && _rules[i].name[0] == '\0') continue;
+    def(SLOT_KEYS[i], _rules[i].name, sizeof(_rules[i].name));
+  }
+}
+
+void CompanionFilterPrefs::KeySer::structure() {
+  for (int i = 0; i < CFILTER_KEY_COUNT; i++) {
+    if (_context->op() == OP::WRITE && _rules[i].len == 0) continue;
+    def(SLOT_KEYS[i], (void*)&_rules[i], sizeof(KeyRule));
+  }
+}
+
+void CompanionFilterPrefs::ForgedSer::structure() {
+  static const int PER_PIECE = 20;   // 120 hex characters
+  static_assert((FILTER_FORGED_COUNT + PER_PIECE - 1) / PER_PIECE <= 8, "add keys for the extra pieces");
+  static_assert(PER_PIECE * FILTER_FORGED_MAX_LEN * 2 < CONFIG_MAX_TOKEN_LEN, "a piece no longer fits a value");
+  def("run", _p.run);
+  def("two", _p.count2);     // how many of them are 2 bytes long,
+  def("three", _p.count3);   // and how many 3
+  for (int i = 0, from = 0; from < FILTER_FORGED_COUNT; i++, from += PER_PIECE) {
+    if (_context->op() == OP::WRITE && from >= FilterForged::count(_p)) break;
+    int n = FILTER_FORGED_COUNT - from < PER_PIECE ? FILTER_FORGED_COUNT - from : PER_PIECE;
+    def(SLOT_KEYS[i], (void*)_p.hash[from], (size_t)n * FILTER_FORGED_MAX_LEN);
   }
 }
 
@@ -65,11 +132,26 @@ CFilterVerdict CompanionFilter::checkPath(const mesh::Packet* packet) {
     return CFilterVerdict::PASS;
   }
 
-  int slot = FilterPath::findMatch(packet->path, packet->getPathHashSize(), packet->getPathHashCount(),
-                                   _prefs.path_block, FILTER_PATH_COUNT);
-  if (slot < 0) return CFilterVerdict::PASS;
-  FilterStat::recordPath(_cnt, slot);
-  return CFilterVerdict::DROP;
+  int slot = FilterPath::findMatchFirst(packet->path, packet->getPathHashSize(), packet->getPathHashCount(),
+                                        _prefs.path_first, _prefs.path_block, FILTER_PATH_COUNT);
+  if (slot >= 0) {
+    FilterStat::recordPath(_cnt, slot);
+    return CFilterVerdict::DROP;
+  }
+
+  // channel traffic only, as on the repeater: an advert over a real route of listed repeaters is left alone
+  if (type != PAYLOAD_TYPE_ADVERT &&
+      FilterForged::matches(_prefs.forged, packet->path, packet->getPathHashSize(), packet->getPathHashCount())) {
+    FilterStat::bump(_cnt.forged);
+    return CFilterVerdict::DROP;
+  }
+  return CFilterVerdict::PASS;
+}
+
+bool CompanionFilter::hidesAdvert(const mesh::Packet* packet, const uint8_t* pub_key, uint32_t now_ms) {
+  if (!_prefs.enabled || packet == nullptr || !packet->isRouteFlood()) return false;
+  int slot = FilterKeys::findMatch(_prefs.key_rules, CFILTER_KEY_COUNT, pub_key);
+  return slot >= 0 && !_keys.allow(_prefs.key_rules, slot, now_ms) && !_prefs.dryrun;
 }
 
 CFilterVerdict CompanionFilter::checkGroupText(const uint8_t* data, int len, uint32_t now_secs, uint32_t now_ms, uint8_t roll) {
@@ -98,7 +180,13 @@ CFilterVerdict CompanionFilter::checkGroupText(const uint8_t* data, int len, uin
   FilterRules::GroupText gt;
   if (!FilterRules::parseGroupText(data, len, &gt)) return CFilterVerdict::PASS;
 
-  int slot = FilterRules::evaluate(_prefs.sender_rules, FILTER_RULE_COUNT, now_ms, roll, _sender_last, _cnt.sender_pass,
+  int slot = FilterRules::findAllow(_prefs.allow_rules, FILTER_ALLOW_COUNT, 0, gt.sender, gt.sender_len);
+  if (slot >= 0) {
+    FilterStat::recordAllow(_cnt, slot);
+    return CFilterVerdict::PASS;
+  }
+
+  slot = FilterRules::evaluate(_prefs.sender_rules, FILTER_RULE_COUNT, now_ms, roll, _sender_last, _cnt.sender_pass,
                                    [&](const SenderRule& r) { return FilterRules::matchName(r.name, gt.sender, gt.sender_len); });
   if (slot >= 0) {
     FilterStat::recordSender(_cnt, slot);
@@ -144,13 +232,116 @@ bool CompanionFilter::isCommand(const char* command) {
   return command != nullptr && strncmp(command, "filter", 6) == 0 && (command[6] == '\0' || command[6] == ' ');
 }
 
-static void formatSummary(char* out, const Counters& c, bool enabled) {
+static void formatSummary(char* out, const Counters& c, bool enabled, bool dryrun) {
   FilterStat::Buf b(out, CFILTER_REPLY_SIZE);
   b.add("> Filter %s: Hidden [ Malformed: %lu | Age: %lu | Path: %lu | Sender: %lu | Text: %lu ]",
         enabled ? "on" : "off",
         (unsigned long)c.malformed, (unsigned long)c.age, (unsigned long)c.path,
         (unsigned long)c.sender, (unsigned long)c.text);
+  if (dryrun) b.add(" (dry-run)");   // after the bracket, as on the repeater
   b.markTruncated("..");
+}
+
+// One rule per reply. The pattern comes last, so nothing that is in it can be read as something else.
+template <typename Rule>
+static void formatRule(char* out, const char* number, const Rule* rules, const uint32_t* drops, const uint32_t* passes) {
+  FilterStat::Buf b(out, CFILTER_REPLY_SIZE);
+  long n;
+  if (!FilterRules::parseUint(number, FILTER_RULE_COUNT, &n) || n == 0) {
+    b.add("> Filter: error <rule> range is 1-%d", FILTER_RULE_COUNT);
+    return;
+  }
+  const Rule& rule = rules[n - 1];
+  const char* pattern = FilterRules::patternOf(rule);
+  if (pattern[0] == '\0') {
+    b.add("> empty");
+  } else {
+    b.add("> %u %u %lu %lu %s", (unsigned)rule.secs, (unsigned)rule.prob,
+          (unsigned long)drops[n - 1], (unsigned long)passes[n - 1], pattern);
+  }
+}
+
+// `filter allow list`, and `filter stats allow` with `drops`: in the shape of the repeater, where
+// an exception can be for one channel. Here each one is for any.
+static void formatAllowList(char* out, const AllowRule* rules, const uint32_t* counts) {
+  FilterStat::Buf b(out, CFILTER_REPLY_SIZE);
+  int listed = 0;
+  for (int i = 0; i < FILTER_ALLOW_COUNT; i++) {
+    if (rules[i].name[0] == '\0') continue;
+    if (listed++ > 0) b.add(counts != nullptr ? ", " : ",");
+    b.add("%s@any", rules[i].name);
+    if (counts != nullptr) b.add(": %lu", (unsigned long)counts[i]);
+  }
+  if (listed == 0) b.add("None");
+  b.markTruncated("..");
+}
+
+// `filter path first [1-3 | off]`. Returns true when it changed.
+static bool pathFirst(uint8_t& first, const char* arg, char* reply) {
+  long num = first;
+  if (arg != nullptr) {
+    if (strcmp(arg, "off") == 0) {
+      num = 0;
+    } else if (!FilterRules::parseUint(arg, FILTER_PATH_FIRST_MAX, &num)) {
+      strcpy(reply, "> Filter: error path first is 1-3 or off");
+      return false;
+    }
+    first = (uint8_t)num;
+  }
+  if (num == 0) {
+    strcpy(reply, "> Filter: path match any hop");
+  } else {
+    sprintf(reply, "> Filter: path match first %u hop%s", (unsigned)num, num == 1 ? "" : "s");
+  }
+  return arg != nullptr;
+}
+
+// `filter allow <what> ...`, with <what> in parts[2]. Returns true when the list changed.
+static bool allowCommand(AllowRule* rules, Counters& cnt, const char* const* parts, int n, char* reply) {
+  const char* arg = parts[2];
+  if (strcmp(arg, "list") == 0) {
+    formatAllowList(reply, rules, nullptr);
+    return false;
+  }
+  if (n >= 4 && strcmp(arg, "get") == 0) {   // one exception in full: its count and the pattern
+    FilterStat::Buf b(reply, CFILTER_REPLY_SIZE);
+    long i;
+    if (!FilterRules::parseUint(parts[3], FILTER_ALLOW_COUNT, &i) || i == 0) {
+      b.add("> Filter: error <rule> range is 1-%d", FILTER_ALLOW_COUNT);
+    } else if (rules[i - 1].name[0] == '\0') {
+      b.add("> empty");
+    } else {
+      b.add("> %lu %s", (unsigned long)cnt.allow_slot[i - 1], rules[i - 1].name);
+    }
+    return false;
+  }
+  bool is_add = strcmp(arg, "add") == 0;
+  if ((!is_add && strcmp(arg, "remove") != 0) || n < 4 || (n >= 5 && strcmp(parts[4], "any") != 0)) {
+    strcpy(reply, CFILTER_ALLOW_HELP);
+    return false;
+  }
+  if (is_add && strlen(parts[3]) > FILTER_SENDER_LEN - 1) {
+    sprintf(reply, "> Filter: error <sender> max %u chars", (unsigned)(FILTER_SENDER_LEN - 1));
+    return false;
+  }
+  if (is_add && !FilterRules::validPattern(parts[3])) {
+    strcpy(reply, CFILTER_PATTERN_ERR);
+    return false;
+  }
+  bool ok;
+  if (is_add) {
+    ok = FilterRules::addAllow(rules, FILTER_ALLOW_COUNT, parts[3], 0, true);
+  } else {
+    int slot = FilterRules::removeAllow(rules, FILTER_ALLOW_COUNT, parts[3], 0, true);
+    ok = slot >= 0;
+    if (ok) cnt.allow_slot[slot] = 0;   // the next one in this slot starts from zero
+  }
+  if (ok) {
+    snprintf(reply, CFILTER_REPLY_SIZE, "> Filter: allow %s on any %s", parts[3], is_add ? "added" : "removed");
+  } else {
+    strcpy(reply, "Failed");
+  }
+  return ok;
 }
 
 bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t now_secs) {
@@ -163,7 +354,7 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
   bool changed = false;
 
   if (n <= 1) {
-    formatSummary(reply, _cnt, _prefs.enabled);
+    formatSummary(reply, _cnt, _prefs.enabled, _prefs.dryrun);
     return false;
   }
 
@@ -179,10 +370,14 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
     } else if (strcmp(sub, "reset") == 0) {
       _prefs.reset();
       clearThrottles();
+      _keys.resetStats();
+      memset(_cnt.allow_slot, 0, sizeof(_cnt.allow_slot));
       strcpy(reply, "> Filter: preferences reset");
       changed = true;
     } else if (strcmp(sub, "stats") == 0) {
       strcpy(reply, CFILTER_STATS_HELP);
+    } else if (strcmp(sub, "dryrun") == 0) {
+      strcpy(reply, _prefs.dryrun ? "> Filter: dry-run on" : "> Filter: dry-run off");
     } else if (strcmp(sub, "malformed") == 0) {
       sprintf(reply, "> Filter: malformed text scan %s", _prefs.malformed ? "on" : "off");
     } else if (strcmp(sub, "age") == 0) {
@@ -191,6 +386,12 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
       strcpy(reply, CFILTER_PATH_HELP);
     } else if (strcmp(sub, "sender") == 0 || strcmp(sub, "text") == 0) {
       strcpy(reply, CFILTER_RULE_HELP);
+    } else if (strcmp(sub, "forged") == 0) {
+      strcpy(reply, FilterForged::HELP);
+    } else if (strcmp(sub, "key") == 0) {
+      strcpy(reply, FilterKeys::HELP);
+    } else if (strcmp(sub, "allow") == 0) {
+      strcpy(reply, CFILTER_ALLOW_HELP);
     } else {
       strcpy(reply, "> Filter: command error");
     }
@@ -210,8 +411,44 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
       FilterStat::formatRuleList(reply, CFILTER_REPLY_SIZE, _prefs.sender_rules, FILTER_RULE_COUNT, _cnt.sender_slot, _cnt.sender_pass);
     } else if (strcmp(arg, "text") == 0) {
       FilterStat::formatRuleList(reply, CFILTER_REPLY_SIZE, _prefs.text_rules, FILTER_RULE_COUNT, _cnt.text_slot, _cnt.text_pass);
+    } else if (strcmp(arg, "forged") == 0) {
+      FilterForged::formatStats(reply, CFILTER_REPLY_SIZE, _prefs.forged, _cnt.forged);
+    } else if (strcmp(arg, "key") == 0) {
+      long from = 1;
+      if (n >= 4 && !FilterRules::parseUint(parts[3], CFILTER_KEY_COUNT, &from)) from = 1;
+      FilterKeys::formatList(reply, CFILTER_REPLY_SIZE, _prefs.key_rules, CFILTER_KEY_COUNT, &_keys, from);
+    } else if (strcmp(arg, "allow") == 0) {
+      formatAllowList(reply, _prefs.allow_rules, _cnt.allow_slot);
     } else {
       strcpy(reply, CFILTER_STATS_HELP);
+    }
+
+  } else if (strcmp(sub, "help") == 0 && strcmp(arg, "limits") == 0) {
+    strcpy(reply, CFILTER_HELP_LIMITS);
+  } else if (strcmp(sub, "help") == 0 && strcmp(arg, "route") == 0) {
+    strcpy(reply, CFILTER_HELP_ROUTE);
+  } else if (strcmp(sub, "help") == 0 && strcmp(arg, "content") == 0) {
+    strcpy(reply, CFILTER_HELP_CONTENT);
+
+  } else if (strcmp(sub, "forged") == 0) {
+    // a list of hashes is the one argument that can be cut without anyone noticing
+    if (strlen(command) >= sizeof(buf)) {
+      strcpy(reply, CFILTER_TOO_LONG);
+    } else {
+      changed = FilterForged::command(_prefs.forged, parts, n, reply, CFILTER_REPLY_SIZE);
+    }
+  } else if (strcmp(sub, "key") == 0) {
+    changed = FilterKeys::command(_prefs.key_rules, CFILTER_KEY_COUNT, _keys, parts, n, reply, CFILTER_REPLY_SIZE);
+  } else if (strcmp(sub, "allow") == 0) {
+    changed = allowCommand(_prefs.allow_rules, _cnt, parts, n, reply);
+
+  } else if (strcmp(sub, "dryrun") == 0) {
+    if (strcmp(arg, "on") == 0 || strcmp(arg, "off") == 0) {
+      _prefs.dryrun = strcmp(arg, "on") == 0;
+      strcpy(reply, _prefs.dryrun ? "> Filter: dry-run on" : "> Filter: dry-run off");
+      changed = true;
+    } else {
+      strcpy(reply, "> Filter: syntax error 'filter dryrun <on | off>'");
     }
 
   } else if (strcmp(sub, "malformed") == 0) {
@@ -238,6 +475,8 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
     bool is_add = strcmp(arg, "add") == 0;
     if (strcmp(arg, "list") == 0) {
       FilterStat::formatPathList(reply, CFILTER_REPLY_SIZE, _prefs.path_block, nullptr);
+    } else if (strcmp(arg, "first") == 0) {
+      changed = pathFirst(_prefs.path_first, n >= 4 ? parts[3] : nullptr, reply);
     } else if (n >= 4 && (is_add || strcmp(arg, "remove") == 0)) {
       bool ok = is_add ? FilterPath::add(_prefs.path_block, FILTER_PATH_COUNT, parts[3], hex)
                        : FilterPath::remove(_prefs.path_block, FILTER_PATH_COUNT, parts[3], hex);
@@ -261,6 +500,12 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
         FilterStat::formatRuleList(reply, CFILTER_REPLY_SIZE, _prefs.sender_rules, FILTER_RULE_COUNT, nullptr, nullptr);
       } else {
         FilterStat::formatRuleList(reply, CFILTER_REPLY_SIZE, _prefs.text_rules, FILTER_RULE_COUNT, nullptr, nullptr);
+      }
+    } else if (n >= 4 && strcmp(arg, "get") == 0) {
+      if (is_sender) {
+        formatRule(reply, parts[3], _prefs.sender_rules, _cnt.sender_slot, _cnt.sender_pass);
+      } else {
+        formatRule(reply, parts[3], _prefs.text_rules, _cnt.text_slot, _cnt.text_pass);
       }
     } else if (n >= 4 && strcmp(arg, "add") == 0) {
       uint16_t secs;
