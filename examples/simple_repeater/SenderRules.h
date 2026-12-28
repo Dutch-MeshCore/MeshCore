@@ -228,8 +228,12 @@ namespace FilterRules {
     return c == a.lit;
   }
 
+  // The nRF52 boards build for speed, and the compiler then puts a copy of the matcher in every
+  // caller, 6 KB each. One copy is fast enough for a name and a line of text.
+#define FILTER_ONE_COPY __attribute__((noinline, noclone))
+
   // Does the item sequence [p, end) match s from i, ending at n when anchored?
-  inline bool matchSeq(const char* p, const char* end, const char* s, size_t n, size_t i,
+  FILTER_ONE_COPY inline bool matchSeq(const char* p, const char* end, const char* s, size_t n, size_t i,
                        bool anchor_end, int* steps) {
     if (--(*steps) < 0) return false;
     if (p >= end) return !anchor_end || i == n;
@@ -300,7 +304,7 @@ namespace FilterRules {
     return p;
   }
 
-  inline bool matchPattern(const char* pattern, const char* s, size_t n, bool name) {
+  FILTER_ONE_COPY inline bool matchPattern(const char* pattern, const char* s, size_t n, bool name) {
     int steps = MATCH_STEPS;
     const char* p = pattern;
     for (;;) {
@@ -528,6 +532,13 @@ namespace FilterRules {
       }
     }
     return -1;
+  }
+
+  inline bool anyAllow(const AllowRule* rules, int count) {
+    for (int i = 0; i < count; i++) {
+      if (rules[i].name[0] != '\0') return true;
+    }
+    return false;
   }
 
   // Slot of the first exception covering this sender on this channel, or -1.

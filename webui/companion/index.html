@@ -255,6 +255,16 @@ try {
           <label class="check"><input id="filterMalformed" type="checkbox">Hide broken messages</label>
           <label>Hide messages older than (minutes)<input id="filterAge" type="number" min="1" max="10080" placeholder="No limit"></label>
           <small>Also hides messages from that far in the future. Works once the radio has the right time.</small>
+          <div class="pair">
+            <label>Look for a repeater at<select id="pathFirst">
+              <option value="0">Every hop</option>
+              <option value="1">The first hop</option>
+              <option value="2">The first 2 hops</option>
+              <option value="3">The first 3 hops</option>
+            </select></label>
+            <label>Made-up hops in a row<input id="forgedRun" type="number" min="2" max="8" required></label>
+          </div>
+          <small>For the repeaters and the made-up hops below. The first hops are where a message entered the mesh.</small>
           <button class="primary">Save filter</button>
         </form>
         <dl id="filterCounts"></dl>
@@ -282,6 +292,14 @@ try {
           <small>^ in front means at the start, $ at the end means at the end. Upper and lower case count.</small>
           <button>Add text</button>
         </form>
+        <h4>Always show</h4>
+        <ul id="allowRules"></ul>
+        <small id="allowFull" hidden>All 8 places are in use. Remove a rule to add another.</small>
+        <form id="allowForm" autocomplete="off">
+          <label>Name<input id="allowPattern" data-bytes="15" required placeholder="Bot*" autocapitalize="none" spellcheck="false"></label>
+          <small>The rules above do not hide this sender. With * as the only sender rule you see nobody else.</small>
+          <button>Add sender</button>
+        </form>
         <h4>Repeaters</h4>
         <ul id="pathRules"></ul>
         <small id="pathFull" hidden>All 8 places are in use. Remove a rule to add another.</small>
@@ -289,6 +307,23 @@ try {
           <label>Start of the repeater ID<input id="pathPattern" required pattern="([0-9A-Fa-f]{2}){1,4}" maxlength="8" placeholder="A1B2" class="mono" autocapitalize="none" spellcheck="false"></label>
           <small>2 to 8 hex characters. Hides everything that came through this repeater. Two characters match many repeaters.</small>
           <button>Add repeater</button>
+        </form>
+        <h4>Made-up hops</h4>
+        <p id="forgedCount"></p>
+        <code id="forgedList"></code>
+        <form id="forgedForm" autocomplete="off">
+          <label>Hashes of repeaters<textarea id="forgedHashes" rows="3" class="mono" required placeholder="011E,01C8,0490" autocapitalize="none" spellcheck="false"></textarea></label>
+          <small>Some spam starts with hops it never took. Hides channel messages whose first hops are all on this list. They belong to real repeaters, so use a list that you trust.</small>
+          <div class="actions"><button>Add hashes</button><button type="button" id="forgedRemove">Remove hashes</button><button type="button" id="forgedClear" class="danger">Clear list</button></div>
+        </form>
+        <h4>Adverts of a node</h4>
+        <ul id="keyRules"></ul>
+        <small id="keyFull" hidden>All 8 places are in use. Remove a rule to add another.</small>
+        <form id="keyForm" autocomplete="off">
+          <label>Public key, or the start of it<input id="keyPattern" required pattern="([0-9A-Fa-f]{2}){4,32}" maxlength="64" placeholder="A1B2C3D4" class="mono" autocapitalize="none" spellcheck="false"></label>
+          <label>Show one per (seconds)<input id="keySecs" type="number" min="0" max="65535" placeholder="Hide all"></label>
+          <small>At least 8 hex characters. The node no longer comes back to your contacts by itself. Its messages still show.</small>
+          <button>Add node</button>
         </form>
         <div class="actions"><button id="filterRefresh" data-icon="refresh">Refresh</button><button id="filterReset" class="danger">Reset filter</button></div>
         <output></output>

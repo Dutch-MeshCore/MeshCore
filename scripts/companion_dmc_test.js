@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 globalThis.T = require("../webui/companion/text.js");
 const {cmd} = require("../webui/companion/protocol.js");
-const {AirMeter, cliReply, patternOut, patternIn, filterRule, filterSummary} = require("../webui/companion/dmc.js");
+const {AirMeter, cliReply, patternOut, patternIn, filterRule, filterSummary, keyRules, hashLists, pageEnd} = require("../webui/companion/dmc.js");
 
 // The attempt number is the third byte. Without one it is the first try.
 assert.deepEqual([...cmd.direct("010203040506", 1, "Hi", 2)], [2, 0, 2, 1, 0, 0, 0, 1, 2, 3, 4, 5, 6, 72, 105]);
@@ -26,6 +26,20 @@ assert.equal(filterRule("empty"), null);
 assert.deepEqual(filterSummary("Filter on: Hidden [ Malformed: 3 | Age: 0 | Path: 12 | Sender: 41 | Text: 7 ]"),
   {on:true, counts:[["Malformed","3"], ["Age","0"], ["Path","12"], ["Sender","41"], ["Text","7"]]});
 assert.equal(filterSummary(""), null);
+assert.deepEqual(keyRules("A1B2C3D4 block: 3, 1122334455667788 600s: 12, more: 7"),
+  [{pattern:"A1B2C3D4", secs:0, hidden:3}, {pattern:"1122334455667788", secs:600, hidden:12}]);
+assert.deepEqual(keyRules("None"), []);
+assert.equal(pageEnd("A1B2C3D4 block: 3, more: 7"), 7);
+assert.equal(pageEnd("011E,01C8"), 0);
+// Pasted in any shape, also the commands of the manual. Each hash once.
+assert.deepEqual(hashLists("011e, 01C8;a1b2c3\n011E"), ["011E,01C8,A1B2C3"]);
+assert.deepEqual(hashLists("filter forged add 011e,01c8\r\nfilter forged add 0490"), ["011E,01C8,0490"]);
+assert.deepEqual(hashLists(" , "), []);
+assert.throws(() => hashLists("011E,01C"), {message:"“01C” is not a hash. A hash has 4 or 6 hex characters."});
+const many = hashLists(Array.from({length:128}, (_, i) => (0xA00000 + i).toString(16)).join());
+assert.equal(many.join().split(",").length, 128);
+// The radio refuses a command of 158 characters or more.
+for (const list of many) assert(("filter forged remove " + list).length < 158);
 
 const meter = new AirMeter();
 assert.equal(meter.add({txAir:10, rxAir:100}, 0), undefined);

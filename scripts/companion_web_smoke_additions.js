@@ -75,6 +75,64 @@ const cases = {
     assert((await localLines(page)).includes("filter text remove free\\scrypto"));
   },
 
+  async "senders that always show, made-up hops and adverts"(page) {
+    await settings(page);
+    await page.locator("#keyRules").getByText("No rules.").waitFor();
+    assert.equal(await page.inputValue("#pathFirst"), "0");
+    assert.equal(await page.inputValue("#forgedRun"), "3");
+    await page.selectOption("#pathFirst", "2");
+    await page.fill("#forgedRun", "4");
+    await page.check("#filterOn");
+    await page.click("#filterMain button");
+    await says(page, "messageFilter", "Filter saved.");
+    assert.equal(await page.inputValue("#pathFirst"), "2");
+    assert.equal(await page.inputValue("#forgedRun"), "4");
+
+    await page.fill("#allowPattern", "Hut keeper");
+    await page.click("#allowForm button");
+    await page.locator("#allowRules li").filter({hasText:"Hut keeper"}).getByText("Shown: 0", {exact:true}).waitFor();
+    assert((await localLines(page)).includes("filter allow add Hut\\skeeper"));
+
+    // A whole key: the radio keeps the first 16 characters.
+    await page.fill("#keyPattern", "a1b2c3d4".repeat(8));
+    await page.fill("#keySecs", "600");
+    await page.click("#keyForm button");
+    await page.locator("#keyRules li").filter({hasText:"A1B2C3D4A1B2C3D4"}).getByText("Shows one per 600 s · Hidden: 0").waitFor();
+    for (let i = 0; i < 7; i++) {
+      await page.fill("#keyPattern", String(i).repeat(16));
+      await page.click("#keyForm button");
+      // The radio sends this list in parts.
+      await page.locator("#keyRules li").nth(i + 1).getByText(String(i).repeat(16)).waitFor();
+    }
+    assert(await page.isHidden("#keyForm"));
+    await page.click("#keyRules button");
+    await says(page, "messageFilter", "Rule removed.");
+    assert.equal(await page.locator("#keyRules li").count(), 7);
+
+    await page.fill("#forgedHashes", "011E,01C");
+    await page.click("#forgedForm button");
+    await says(page, "messageFilter", "“01C” is not a hash. A hash has 4 or 6 hex characters.");
+    const hashes = Array.from({length:128}, (_, i) => (0xA00000 + i).toString(16).toUpperCase());
+    await page.fill("#forgedHashes", hashes.join("\n"));
+    await page.click("#forgedForm button");
+    await says(page, "messageFilter", "Hashes added.");
+    assert.equal(await page.textContent("#forgedList"), hashes.join(" "));
+    assert.equal(await page.textContent("#forgedCount"), "128 of 128 places in use.");
+    await page.fill("#forgedHashes", "011E");
+    await page.click("#forgedForm button");
+    await page.locator("#messageFilter > output").getByText(/forged list is full/).waitFor();
+    assert.equal(await page.inputValue("#forgedHashes"), "011E");
+    await page.fill("#forgedHashes", hashes[0]);
+    await page.click("#forgedRemove");
+    await says(page, "messageFilter", "Hashes removed.");
+    assert.equal(await page.textContent("#forgedCount"), "127 of 128 places in use.");
+    await page.click("#forgedClear");
+    await page.click("#approve");
+    await says(page, "messageFilter", "List cleared.");
+    assert.equal(await page.textContent("#forgedCount"), "No hashes.");
+    assert(await page.isHidden("#forgedClear"));
+  },
+
   async "eight long rules all show"(page) {
     await settings(page);
     await page.locator("#pathRules").getByText("No rules.").waitFor();

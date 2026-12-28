@@ -101,6 +101,26 @@ bool MyMesh::dmcFilterHidden(const mesh::Packet* packet) {
   return true;
 }
 
+// The mesh has checked the signature by now, and still repeats the advert when repeat is on:
+// this only keeps it from the contacts and the app.
+void MyMesh::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, uint32_t timestamp, const uint8_t* app_data, size_t app_data_len) {
+  bool imported = _cfilter_import && memcmp(_cfilter_import_key, id.pub_key, PUB_KEY_SIZE) == 0;
+  if (imported) _cfilter_import = false;
+  if (!imported && _cfilter.hidesAdvert(packet, id.pub_key, millis())) return;
+  BaseChatMesh::onAdvertRecv(packet, id, timestamp, app_data, app_data_len);
+}
+
+// A contact the user adds from a link or QR code comes back in as if its advert was received.
+// That one is asked for, so a key rule does not hide it. It is handled in a later step of the loop,
+// after any other advert that waits, so the key is remembered.
+bool MyMesh::importContact(const uint8_t src_buf[], uint8_t len) {
+  if (!BaseChatMesh::importContact(src_buf, len)) return false;
+  mesh::Packet advert;
+  _cfilter_import = advert.readFrom(src_buf, len) && advert.payload_len >= PUB_KEY_SIZE;
+  if (_cfilter_import) memcpy(_cfilter_import_key, advert.payload, PUB_KEY_SIZE);
+  return true;
+}
+
 // From handleCommand(): `filter ...`.
 bool MyMesh::dmcFilterCommand(const char* command, char* reply) {
   if (!CompanionFilter::isCommand(command)) return false;

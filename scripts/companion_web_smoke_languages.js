@@ -3,7 +3,7 @@
 // The page in Dutch and German. Needs its own mock, so that it can run beside the other browser tests:
 //   python scripts/companion_web_mock.py --port 8085 --ws-port 8770 --interval 1000
 process.env.MOCK_URL ??= "http://127.0.0.1:8085";
-const {assert, tap, url, login, connected, chat, bubble, freshRadio, runCases} = require("./companion_web_smoke_common.js");
+const {assert, tap, url, login, connected, chat, bubble, ask, cli, freshRadio, runCases} = require("./companion_web_smoke_common.js");
 
 // Log in on a page whose buttons are not in English.
 async function enter(page, word) {
@@ -70,12 +70,17 @@ const cases = {
 for (const [locale, word] of [["en-US", "Connected"], ["nl-NL", "Verbonden"], ["de-DE", "Verbunden"]]) {
   cases["everything fits a phone, " + locale] = async (page, open) => {
     await freshRadio(page);
+    // The longest rules, and hashes over more than one line.
+    await ask(page, ["sender add " + "W".repeat(15) + " 65535 99", "text add " + "W".repeat(23) + " 65535 99",
+      "allow add " + "W".repeat(15), "path add A1B2C3D4", "key add 1122334455667788 65535",
+      "forged add " + Array.from({length:19}, (_, i) => (0xA00000 + i).toString(16)).join()].map(line => cli("filter " + line)));
     const phone = await open({locale, viewport:{width:360, height:740}});
     await phone.goto(url);
     assert.deepEqual(await wide(phone), []);
     await enter(phone, word);
     for (const view of await phone.locator("nav button[data-view]").evaluateAll(all => all.map(b => b.dataset.view))) {
       await phone.click(`nav [data-view=${view}]`);
+      if (view === "device") await phone.locator("#forgedList").getByText("A00012").waitFor();
       if (view === "device") await phone.locator("#snmpState dd, #snmpState td, #snmpState *").first().waitFor();
       assert.deepEqual(await wide(phone), [], view);
     }

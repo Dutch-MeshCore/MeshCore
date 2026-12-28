@@ -732,8 +732,15 @@ Find more information in [companion_filter_reference.md](companion_filter_refere
 - `filter text list|add <pattern> [secs] [prob]|remove <pattern>` — hide group text by content (up to 8; `^` = start of message)
 - `filter sender get <1-8>` / `filter text get <1-8>` — one rule in full: `> <secs> <prob> <hidden> <let through> <pattern>`, or `> empty`
 - `filter stats malformed|age|path|sender|text` — what each setting filtered, in the same formats as the repeater filter
+- `filter help limits|route|content`: every rule of a group and its statistics, in the format of the repeater; `filter help` itself stays as it was
+- `filter path first` / `filter path first <1-3>|off`: compare the path prefixes with the first hops only, or with every hop (default)
+- `filter forged list [from]|add <hash,...>|remove <hash,...>|run <2-8>|clear`: drop channel traffic whose first hops are all on this list of made-up hops (up to 128 hashes of 4 or 6 hex digits), same commands and replies as the repeater
+- `filter key list [from]|add <hex> [secs]|remove <hex>|clear`: hide the flood adverts of a node by the start of its public key (8-16 hex digits, up to 8)
+- `filter allow list|add <sender>|remove <sender>`: senders the sender and text rules let through, on every channel (up to 8)
+- `filter allow get <1-8>`: one exception in full: `> <let through> <pattern>`, or `> empty`
+- `filter stats forged|key|allow`: in the same formats as the repeater filter
 
-**Note:** Malformed, age and path filtering *drop* a packet: with repeat enabled it is not repeated either. Sender and text rules only *hide* it: it is still repeated for others.
+**Note:** Malformed, age, path and forged filtering *drop* a packet: with repeat enabled it is not repeated either. Sender, text and key rules only *hide* it: it is still repeated for others.
 
 ---
 
