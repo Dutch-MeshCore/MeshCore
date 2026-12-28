@@ -206,9 +206,6 @@ class Filter {
   // Full-key rules: false when a rule blocks or throttles the packet.
   bool keyAllow(const mesh::Packet *packet);
   void handleKeyCommand(FILESYSTEM *fs, const char **parts, int n, char *reply);
-  // From the `from`-th rule (1-based) on, as many as fit; ends with "more: <n>"
-  // when rule n and later did not.
-  void formatKeyList(char *reply, bool with_counts, long from = 1) const;
 #endif
 
 #ifndef DMC_NO_FILTER_AIR
