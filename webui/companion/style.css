@@ -357,8 +357,12 @@ a { color:var(--blue); font-size:.875rem; font-weight:600; display:inline-flex; 
 .listing h3, #resultCount { color:var(--muted); font-weight:600 }
 .listing h3 { padding:0 1rem .5rem }
 #sorting { padding:0 1rem .5rem }
-#names { margin:0; padding:.5rem 1.5rem; background:var(--card); border-top:1px solid var(--rule) }
-#names button { text-transform:none; letter-spacing:0 }
+#names, #quick { margin:0; padding:.5rem 1.5rem; background:var(--card); border-top:1px solid var(--rule) }
+#quick { flex-wrap:wrap; max-height:35dvh; overflow:auto }
+#quickTexts { display:contents }
+#quickOpen { flex:none }
+#quickTexts button { max-width:100%; overflow:hidden; text-overflow:ellipsis }
+#names button, #quick button { text-transform:none; letter-spacing:0 }
 .listing h3 { margin-top:1.25rem }
 #restorePublic { margin:1rem }
 .hint { color:var(--muted); padding:1rem }

@@ -6,6 +6,7 @@ globalThis.Companion = require("../webui/companion/protocol.js");
 const {tempState} = require("../webui/companion/tempradio.js");
 const {KnownRegions} = require("../webui/companion/regions.js");
 const {findMessages, excerpt} = require("../webui/companion/search.js");
+const {QuickMessages} = require("../webui/companion/quick.js");
 const {ChatOptions} = require("../webui/companion/chatoptions.js");
 
 // What the browser keeps, per chat.
@@ -94,6 +95,18 @@ assert.equal(regions.name(Companion.cmd.sessionScope("ab".repeat(16))), "another
   }
   kept.set("blockedSenders", '["Al",3,null,""]');
   assert.deepEqual([...new ChatOptions(storage).blocked], ["Al"]);
+}
+
+// Quick messages, one on each line.
+{
+  const kept = new Map(), options = new ChatOptions(() => ({getItem:name => kept.get(name) ?? null, setItem:(name, value) => kept.set(name, value)}));
+  const quick = new QuickMessages(options);
+  assert(quick.set(" On my way \r\n\nHome\nHome"));
+  assert.deepEqual(new QuickMessages(options).texts, ["On my way", "Home"]);
+  for (const value of ['{"a":1}', "null", "x"]) {
+    kept.set("quickMessages", value);
+    assert.deepEqual(new QuickMessages(options).texts, []);
+  }
 }
 
 // The search in messages: newest first, from two letters, not the hidden ones.

@@ -1195,8 +1195,10 @@
 
   // The message that the search opened, marked until another chat opens.
   let foundAt;
+  const closeQuick = setupQuick({$, options, insert, notice});
   function openChat(id, origin, manage = false) {
     foundAt = undefined;
+    closeQuick();
     if (active !== id) firstNew = undefined;
     active = id;
     chatOrigin = origin;
@@ -1213,11 +1215,12 @@
     }
   }
 
-  function tag(name, start = $("body").selectionStart) {
+  const tag = (name, start) => insert("@[" + name + "]",start);
+  function insert(text, start = $("body").selectionStart) {
     const input = $("body"), end = input.selectionEnd;
     const before = start && !/\s/.test(input.value[start-1]) ? " " : "";
     const after = /[\s.,!?:;)]/.test(input.value[end] || "") ? "" : " ";
-    input.setRangeText(before + "@[" + name + "]" + after,start,end,"end");
+    input.setRangeText(before + text + after,start,end,"end");
     input.oninput();
     input.focus();
   }
@@ -2888,7 +2891,7 @@
   }
 
   async function clearHistory() {
-    if (!await confirmAction(T`Clear all messages for this radio on this browser?`, T`Clear history`)) return;
+    if (!await confirmAction(T`Clear all messages for this radio on this browser? Chat settings, blocked senders and quick messages stay.`, T`Clear history`)) return;
     pending.clear();
     link.watching.clear();
     link.rx = new Companion.ReceptionTracker();

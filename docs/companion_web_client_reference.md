@@ -65,6 +65,7 @@ The connection is not encrypted. Use the page on a network that you trust.
 | Chat settings | A region, a path hash size and mute for one chat, see below. |
 | Region of a message | Under a message, when the page knows it: the region of the radio, those of your chats, and `nl` with the provinces. A message that came in while the page was closed does not show it. |
 | Block a sender | "⋯" under a channel message, then "Block". Messages with that name are hidden in all channels and not counted, in this browser only. The line under the name of the channel shows how many, and opens the list to unblock. |
+| Quick messages | "+" beside the message field. Write your own short texts, one on each line. A tap puts one in your message; you send it yourself. This browser keeps them. |
 | Stop and delete | "Stop trying" under a direct message ends its later tries. "⋯" under a message has "Delete message": it is gone from this browser and no longer sent. |
 | New | A line above the first message that you have not read. |
 | Air | How busy the air was in the last five minutes, and how much of that was this radio. |

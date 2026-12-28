@@ -513,6 +513,60 @@ const cases = {
     assert(await page.isHidden("#blockSender"));
   },
 
+  async "quick messages"(page) {
+    await enter(page);
+    await chat(page, "#ridge");
+    assert(await page.isHidden("#quick"));
+    await page.click("#quickOpen");
+    assert.equal(await page.locator("#quickTexts button").count(), 0);
+    await page.click("#quickEdit");
+    await page.fill("#quickLines", "On my way\n\nHome in 10 minutes\n");
+    await page.click("#quickForm .primary");
+    assert.deepEqual(await page.locator("#quickTexts button").allTextContents(), ["On my way", "Home in 10 minutes"]);
+    // It goes where the cursor is, and is not sent.
+    await page.fill("#body", "Hi all.");
+    await page.click("#quickTexts button");
+    assert.equal(await page.inputValue("#body"), "Hi all. On my way ");
+    assert(await page.isHidden("#quick"));
+    assert(await page.evaluate(() => document.activeElement.id === "body"));
+    assert.equal(await page.locator("#log .mine").count(), 0);
+    await page.press("#body", "Enter");
+    await bubble(page, "Hi all. On my way").waitFor();
+    await page.reload();
+    await connected(page);
+    await chat(page, "River");
+    await page.click("#quickOpen");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Escape");
+    assert(await page.isHidden("#quick"));
+    await page.click("#quickOpen");
+    assert.equal(await page.locator("#quickTexts button").count(), 2);
+    await page.click("#quickOpen");
+    assert(await page.isHidden("#quick"));
+  },
+
+  async "clearing the history keeps the choices of this browser"(page) {
+    await enter(page);
+    await chat(page, "#ridge");
+    await choose(page, {region:"custom", name:"nl", muted:true});
+    await page.click("#quickOpen");
+    await page.click("#quickEdit");
+    await page.fill("#quickLines", "Hello");
+    await page.click("#quickForm .primary");
+    await bubble(page, "Clear above").locator(".more").click();
+    await page.click("#blockSender");
+    const kept = () => page.evaluate(() => ["chatSettings", "blockedSenders", "quickMessages"].map(name => localStorage.getItem(name)));
+    const before = await kept();
+    assert(before.every(value => value?.length > 2), before.join());
+    await page.click("[data-view=device]");
+    await page.click("#clear");
+    await page.locator("dialog[open]").getByText(/Chat settings, blocked senders and quick messages stay\.$/).waitFor();
+    await page.locator("dialog[open]").getByRole("button", {name:"Clear history"}).click();
+    await until(() => page.evaluate(() => document.querySelector("#unread").textContent === ""), "no messages");
+    assert.deepEqual(await kept(), before);
+  },
+
   async "a temporary radio, and back"(page) {
     await enter(page);
     assert(await page.isHidden("#tempNotice"));

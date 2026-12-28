@@ -106,7 +106,11 @@ try {
       </div>
       <div id="log" role="log" tabindex="0" aria-label="Messages"></div>
       <div id="names" class="actions" role="group" aria-label="Names to mention"></div>
+      <div id="quick" class="actions" role="group" aria-label="Quick messages" hidden>
+        <span id="quickTexts"></span><button id="quickEdit">Edit quick messages</button>
+      </div>
       <form id="compose" hidden>
+        <button id="quickOpen" type="button" class="plain" data-icon="plus" aria-label="Quick messages" title="Quick messages" aria-expanded="false" aria-controls="quick"></button>
         <input id="body" aria-label="Message" autocomplete="off" required placeholder="Message">
         <button class="primary" data-icon="send">Send</button>
       </form>
@@ -565,6 +569,14 @@ try {
     </fieldset>
   </form>
 </dialog>
+<dialog id="quickView" aria-labelledby="quickTitle">
+  <form id="quickForm">
+    <h2 id="quickTitle">Quick messages</h2>
+    <label>One on each line<textarea id="quickLines" rows="7"></textarea></label>
+    <small>This browser keeps them. A tap puts one in your message, and you send it yourself.</small>
+    <div class="actions"><button type="button" class="close">Cancel</button><button class="primary">Save</button></div>
+  </form>
+</dialog>
 <dialog id="blockedView" aria-labelledby="blockedTitle">
   <h2 id="blockedTitle">Blocked senders</h2>
   <p>Their messages are hidden in all channels, in this browser only. Somebody with another name is not blocked.</p>
@@ -693,6 +705,7 @@ try {
 <script src="dmc.js"></script>
 <script src="templates.js"></script>
 <script src="overview.js"></script>
+<script src="quick.js"></script>
 <script src="search.js"></script>
 <script src="chatlist.js"></script>
 <script src="tempradio.js"></script>
