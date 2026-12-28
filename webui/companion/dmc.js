@@ -22,6 +22,24 @@ function filterRule(text) {
   return match && {secs:Number(match[1]), share:Number(match[2]), hidden:Number(match[3]), passed:Number(match[4]), pattern:match[5]};
 }
 
+// "A1B2C3D4 block: 3, 1122334455667788 600s: 12, more: 7"
+const keyRules = text => [...text.matchAll(/([0-9A-F]+) (?:block|(\d+)s): (\d+)/g)]
+  .map(([,pattern,secs,hidden]) => ({pattern, secs:Number(secs || 0), hidden:Number(hidden)}));
+
+// Hashes as people paste them: with commas, spaces or lines between them, or as the commands of the manual.
+// Returns lists that each fit one command of 157 characters.
+function hashLists(text) {
+  const hashes = text.replace(/filter\s+forged\s+add/gi, " ").split(/[\s,;]+/).filter(Boolean).map(hash => hash.toUpperCase());
+  const wrong = hashes.find(hash => !/^([0-9A-F]{4}|[0-9A-F]{6})$/.test(hash));
+  if (wrong) throw Error(T`“${wrong}” is not a hash. A hash has 4 or 6 hex characters.`);
+  const unique = [...new Set(hashes)], lists = [];
+  while (unique.length) lists.push(unique.splice(0, 19).join());
+  return lists;
+}
+
+// "011E,01C8,more: 40": goes on at number 40.
+const pageEnd = text => Number(text.match(/more: (\d+)$/)?.[1] || 0);
+
 function filterSummary(text) {
   const match = text.match(/^Filter (on|off): Hidden \[ (.*) \]/);
   if (!match) return null;
@@ -47,9 +65,10 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
   function ruleRow(kind, rule) {
     const name = patternIn(rule.pattern), row = element("li", ""), text = element("div", "", "grow");
     const parts = [];
-    if (kind !== "path") parts.push(rule.secs ? T`Shows one per ${rule.secs} s` : T`Hides all`,
+    if (rule.secs !== undefined) parts.push(rule.secs ? T`Shows one per ${rule.secs} s` : T`Hides all`,
       ...(rule.share < 100 ? [T`${rule.share}% of the matches`] : []));
-    parts.push(T`Hidden: ${rule.hidden}`, ...(rule.passed ? [T`Shown: ${rule.passed}`] : []));
+    if (rule.hidden !== undefined) parts.push(T`Hidden: ${rule.hidden}`);
+    if (rule.passed || rule.hidden === undefined) parts.push(T`Shown: ${rule.passed}`);
     text.append(element("code", name), element("small", parts.join(" · ")));
     const remove = element("button", T`Remove`);
     remove.type = "button";
@@ -71,8 +90,16 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
       // With large numbers this one can be cut off, the list cannot.
       const counts = new Map((await cli("filter stats path")).split(", ").map(part => part.split(": ")));
       if (list !== "None") for (const pattern of list.split(",")) rules.push({pattern, hidden:Number(counts.get(pattern) || 0)});
+    } else if (kind === "key") {
+      for (let from = 1; from;) {
+        const page = await cli("filter stats key " + from);
+        rules.push(...keyRules(page));
+        from = pageEnd(page);
+      }
     } else for (let i = 1; i <= RULES; i++) {
-      const rule = filterRule(await cli("filter " + kind + " get " + i));
+      const reply = await cli("filter " + kind + " get " + i);
+      const allowed = kind === "allow" && reply.match(/^(\d+) (.+)$/);
+      const rule = allowed ? {passed:Number(allowed[1]), pattern:allowed[2]} : filterRule(reply);
       if (rule) rules.push(rule);
     }
     if (!isCurrent()) return;
@@ -85,16 +112,36 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
     $(kind + "Full").hidden = rules.length < RULES;
   }
 
+  const FORGED = 128;
+  async function loadForged() {
+    const hashes = [];
+    for (let from = 1; from;) {
+      const page = await cli("filter forged list " + from);
+      if (page !== "None") hashes.push(...page.replace(/,more: \d+$/, "").split(","));
+      from = pageEnd(page);
+    }
+    if (!isCurrent()) return;
+    $("forgedCount").textContent = hashes.length ? T`${hashes.length} of ${FORGED} places in use.` : T`No hashes.`;
+    $("forgedList").textContent = hashes.join(" ");
+    $("forgedClear").hidden = !hashes.length;
+  }
+  const dropped = async topic => Number((await cli("filter stats " + topic)).match(/dropped (\d+)/)?.[1] || 0);
+
   async function loadFilter() {
     const {on, counts} = filterSummary(await cli("filter"));
     const malformed = await cli("filter malformed"), age = await cli("filter age");
+    const first = await cli("filter path first"), run = await cli("filter forged run"), forged = await dropped("forged");
     if (!isCurrent()) return;
     $("filterOn").checked = on;
     $("filterMalformed").checked = / on$/.test(malformed);
     $("filterAge").value = age.match(/max (\d+)m/)?.[1] || "";
+    $("pathFirst").value = first.match(/first (\d)/)?.[1] || "0";
+    $("forgedRun").value = run.match(/\d+/)[0];
     const labels = {Malformed:T`Hidden as broken`, Age:T`Hidden by age`, Path:T`Hidden by repeater`, Sender:T`Hidden by sender`, Text:T`Hidden by text`};
-    readings($("filterCounts"), counts.map(([name, count]) => [labels[name] || name, count]));
-    for (const kind of ["sender", "text", "path"]) await loadRules(kind);
+    readings($("filterCounts"), [...counts.map(([name, count]) => [labels[name] || name, count]), [T`Hidden by made-up hops`, forged]]);
+    for (const kind of ["sender", "text", "allow", "path"]) await loadRules(kind);
+    await loadForged();
+    await loadRules("key");
   }
 
   if (filter) {
@@ -103,6 +150,8 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
       const age = $("filterAge").value;
       await cli("filter malformed " + ($("filterMalformed").checked ? "on" : "off"));
       await cli("filter age " + (age || "off"));
+      await cli("filter path first " + (Number($("pathFirst").value) || "off"));
+      await cli("filter forged run " + $("forgedRun").value);
       await cli("filter " + ($("filterOn").checked ? "on" : "off"));
       await loadFilter();
       return T`Filter saved.`;
@@ -111,22 +160,52 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
       await loadFilter();
       return T`Filter updated.`;
     });
-    for (const kind of ["sender", "text"]) bind(kind + "Form", async () => {
+    const added = () => $("filterOn").checked ? T`Rule added.` : T`Rule added. The filter itself is off.`;
+    for (const kind of ["sender", "text", "allow"]) bind(kind + "Form", async () => {
       const field = $(kind + "Pattern"), secs = $(kind + "Secs"), share = $(kind + "Share"), limit = Number(field.dataset.bytes);
       const pattern = patternOut(field.value);
       if (!pattern) throw Error(T`Enter a name or text.`);
       if (Companion.byteLength(pattern) > limit) throw Error(T`Too long. The radio keeps up to ${limit} bytes, and a space takes two.`);
-      await cli("filter " + kind + " add " + pattern + " " + (secs.value || 0) + " " + (share.value || 100));
-      field.value = secs.value = share.value = "";
+      await cli("filter " + kind + " add " + pattern + (secs ? " " + (secs.value || 0) + " " + (share.value || 100) : ""));
+      field.value = "";
+      if (secs) secs.value = share.value = "";
       await loadRules(kind);
-      return $("filterOn").checked ? T`Rule added.` : T`Rule added. The filter itself is off.`;
+      return added();
+    });
+    bind("keyForm", async () => {
+      const field = $("keyPattern"), secs = $("keySecs");
+      // The radio compares up to 16 characters of a key.
+      await cli("filter key add " + field.value.trim().slice(0, 16) + " " + (secs.value || 0));
+      field.value = secs.value = "";
+      await loadRules("key");
+      return added();
+    });
+    const changeHashes = async (what, done) => {
+      const lists = hashLists($("forgedHashes").value);
+      if (!lists.length) throw Error(T`Enter a hash.`);
+      try {
+        for (const list of lists) await cli("filter forged " + what + " " + list);
+      } finally {
+        // Also when a later part is refused: the list shows what the radio has.
+        if (isCurrent()) await loadForged();
+      }
+      $("forgedHashes").value = "";
+      return done;
+    };
+    bind("forgedForm", () => changeHashes("add", $("filterOn").checked ? T`Hashes added.` : T`Hashes added. The filter itself is off.`));
+    bind("forgedRemove", () => changeHashes("remove", T`Hashes removed.`));
+    bind("forgedClear", async () => {
+      if (!await confirmAction(T`Erase the list of made-up hops on this radio?`, T`Clear list`)) return;
+      await cli("filter forged clear");
+      await loadForged();
+      return T`List cleared.`;
     });
     bind("pathForm", async () => {
       const field = $("pathPattern");
       await cli("filter path add " + field.value.trim());
       field.value = "";
       await loadRules("path");
-      return $("filterOn").checked ? T`Rule added.` : T`Rule added. The filter itself is off.`;
+      return added();
     });
     bind("filterReset", async () => {
       if (!await confirmAction(T`Erase all filter settings and rules on this radio?`, T`Reset filter`)) return;
@@ -242,4 +321,4 @@ class AirMeter {
   }
 }
 
-if (typeof module !== "undefined") module.exports = {AirMeter, cliReply, patternOut, patternIn, filterRule, filterSummary};
+if (typeof module !== "undefined") module.exports = {AirMeter, cliReply, patternOut, patternIn, filterRule, filterSummary, keyRules, hashLists, pageEnd};

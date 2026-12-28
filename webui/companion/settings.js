@@ -521,6 +521,15 @@ function localCommands(fem) {
     ["filter sender add ","Block a sender"], ["filter sender remove ","Unblock a sender"], ["filter sender get ","One rule in full, 1 to 8"],
     ["filter text list","Blocked text"], ["filter text add ","Block a text"],
     ["filter text remove ","Unblock a text"], ["filter text get ","One rule in full, 1 to 8"],
+    ["filter allow list","Senders that always show"], ["filter allow add ","Always show a sender"],
+    ["filter allow remove ","No longer always show a sender"], ["filter path first","Hops that path rules look at"],
+    ["filter path first ","1 to 3, or off"], ["filter forged list","Made-up hops"],
+    ["filter forged add ","Add made-up hops, with commas"], ["filter forged remove ","Remove made-up hops"],
+    ["filter forged run ","Hops in a row, 2 to 8"], ["filter forged clear","Erase the made-up hops"],
+    ["filter key list","Nodes with hidden adverts"], ["filter key add ","Hide the adverts of a node"],
+    ["filter key remove ","Show the adverts of a node"], ["filter key clear","Erase the key rules"],
+    ["filter stats forged","Hidden by made-up hops"], ["filter stats key","Hidden adverts per node"],
+    ["filter stats allow","Shown per allowed sender"],
     ["reboot","Restart the radio"], ["poweroff","Power off"], ["shutdown","Power off"]
   ];
   // Not the radioKeys of the repeater console: that node runs other firmware.
@@ -566,7 +575,7 @@ function setupLocalConsole({link, $, element, confirmAction, isCurrent, fem}) {
       if (disconnect === "poweroff") return T`Power off this radio and disconnect all sessions?`;
       if (disconnect === "reboot") return T`Reboot this radio and disconnect all sessions?`;
       if (secret) return command.startsWith("get ") ? T`Show the private reply on this screen?` : T`Send this private command to your radio?`;
-      if (/^(set (radio |wifi\.)|wifi\.clear|ota update$|filter reset$)/.test(command)) {
+      if (/^(set (radio |wifi\.)|wifi\.clear|ota update$|filter (reset|forged clear|key clear)$)/.test(command)) {
         return T`Run “${command}” on this radio?`;
       }
     },

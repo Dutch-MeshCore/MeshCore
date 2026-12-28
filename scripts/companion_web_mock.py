@@ -50,6 +50,14 @@ FILTER_HELP = "> filter [ help | on | off | reset | stats | malformed | age | pa
 FILTER_STATS_HELP = "> filter stats [ malformed | age | path | sender | text ]"
 FILTER_PATH_HELP = "> filter path [ list | add | remove ] <hex prefix, 2-8 digits>"
 FILTER_RULE_HELP = "> filter sender|text [ list | add <pattern> [secs] [prob] | remove <pattern> ]"
+FILTER_ALLOW_HELP = "> filter allow [ list | add <sender> | remove <sender> ]"
+FILTER_GROUPS = {"limits": "> filter [age]\n> filter stats [age]",
+                 "route": "> filter [path|key|forged]\n> filter stats [path|key|forged]",
+                 "content": "> filter [sender|text|allow|malformed]\n> filter stats [sender|text|allow|malformed]"}
+# ForgedHops.h and KeyRules.h, shared with the repeater.
+FILTER_FORGED_HELP = "> filter forged [ list [from] | clear | add <hash,hash,...> | remove <hash,...> | run <2-8> ]"
+FILTER_KEY_HELP = "> filter key [ list [from] | clear | add <hex 8-16 digits> [secs] | remove <hex> ]"
+FILTER_REPLY = 158
 
 
 def now():
@@ -282,7 +290,94 @@ class Radio:
 
     def reset_filter(self):
         # Sender and text rules map a pattern to (secs, probability).
-        self.filters = {"on": False, "malformed": False, "age": 0, "path": [], "sender": {}, "text": {}}
+        self.filters = {"on": False, "malformed": False, "age": 0, "path": [], "sender": {}, "text": {},
+                        "first": 0, "allow": [], "key": {}, "forged": [], "run": 3}
+
+    @staticmethod
+    def pages(items, start, between):
+        """What fits one reply. The rest is announced as "more: <n>"."""
+        start = int(start[0]) if start and start[0].isdecimal() else 1
+        out = ""
+        for rank, item in enumerate(items, 1):
+            if rank < start:
+                continue
+            item = (between if out else "") + item
+            if len(out) + len(item) + 12 > FILTER_REPLY:
+                return f"{out}{between}more: {rank}"
+            out += item
+        return out or "None"
+
+    def filter_forged(self, args, line):
+        """FilterForged::command."""
+        listed, what = self.filters["forged"], args[0]
+        if len(line) >= FILTER_REPLY:
+            return "> Filter: error command too long"
+        if what == "list":
+            return self.pages(listed, args[1:], ",")
+        if what == "clear":
+            listed.clear()
+            return "> Filter: forged list cleared"
+        if what == "run":
+            if len(args) > 1:
+                if args[1] not in "2345678":
+                    return "> Filter: error forged run is 2-8"
+                self.filters["run"] = int(args[1])
+            return f"> Filter: forged run {self.filters['run']}"
+        if what not in ("add", "remove") or len(args) != 2:
+            return FILTER_FORGED_HELP
+        hashes = args[1].upper().split(",")
+        if not all(re.fullmatch("[0-9A-F]{4}|[0-9A-F]{6}", item) for item in hashes):
+            return "> Filter: error forged hash is 4 or 6 hex digits, comma separated"
+        changed = [item for item in dict.fromkeys(hashes) if (item in listed) != (what == "add")]
+        if what == "add":
+            if len(listed) + len(changed) > 128:
+                return f"> Filter: error forged list is full ({len(listed)}/128), nothing added"
+            listed += changed
+        else:
+            listed[:] = [item for item in listed if item not in changed]
+        done, other = ("added", "already") if what == "add" else ("removed", "not")
+        return f"> Filter: forged {done} {len(changed)}, {other} listed {len(hashes) - len(changed)}, total {len(listed)}/128"
+
+    def filter_key(self, args):
+        """FilterKeys::command."""
+        rules, what = self.filters["key"], args[0]
+        if what == "list":
+            return self.pages([f"{key} " + (f"{secs}s" if secs else "block") for key, secs in rules.items()], args[1:], ", ")
+        if what == "clear":
+            rules.clear()
+            return "> Filter: key rules cleared"
+        if what not in ("add", "remove") or len(args) < 2:
+            return FILTER_KEY_HELP
+        key, secs = args[1].upper(), args[2] if len(args) > 2 else "0"
+        if not re.fullmatch("([0-9A-F]{2}){4,8}", key):
+            return "> Filter: error key prefix is 8-16 hex digits"
+        if what == "remove":
+            return "Failed" if rules.pop(key, None) is None else f"> Filter: key {key} removed"
+        if not (secs.isdecimal() and int(secs) <= 65535):
+            return "> Filter: error <secs> range is 0-65535 (0 = block)"
+        if key not in rules and len(rules) >= 8:
+            return "> Filter: error key list is full"
+        rules[key] = int(secs)
+        return f"> Filter: key {key} added"
+
+    def filter_allow(self, args):
+        """CompanionFilter.cpp allowCommand."""
+        rules, what = self.filters["allow"], args[0]
+        if what == "list":
+            return ",".join(name + "@any" for name in rules) or "None"
+        if what not in ("add", "remove", "get") or len(args) < 2:
+            return FILTER_ALLOW_HELP
+        name = args[1]
+        if what == "get":
+            if name not in "12345678":
+                return "> Filter: error <rule> range is 1-8"
+            return f"> 0 {rules[int(name)-1]}" if int(name) <= len(rules) else "> empty"
+        if len(name) > 15:
+            return "> Filter: error <sender> max 15 chars"
+        if (what == "add") == (name in rules) or what == "add" and len(rules) >= 8:
+            return "Failed"
+        rules.append(name) if what == "add" else rules.remove(name)
+        return f"> Filter: allow {name} on any " + ("added" if what == "add" else "removed")
 
     def filter_age(self):
         age = self.filters["age"]
@@ -307,7 +402,8 @@ class Radio:
             if sub == "age":
                 return self.filter_age()
             return {"help": FILTER_HELP, "stats": FILTER_STATS_HELP, "path": FILTER_PATH_HELP,
-                    "sender": FILTER_RULE_HELP, "text": FILTER_RULE_HELP}.get(sub, "> Filter: command error")
+                    "sender": FILTER_RULE_HELP, "text": FILTER_RULE_HELP, "allow": FILTER_ALLOW_HELP,
+                    "forged": FILTER_FORGED_HELP, "key": FILTER_KEY_HELP}.get(sub, "> Filter: command error")
         arg = args[0]
         if sub == "stats":
             if arg == "malformed":
@@ -318,7 +414,23 @@ class Radio:
                 return ",".join(f"{prefix}: 0" for prefix in rules["path"]) or "None"
             if arg in ("sender", "text"):
                 return ",".join(f"{pattern}: 0" for pattern in rules[arg]) or "None"
+            if arg == "allow":
+                return ", ".join(f"{name}@any: 0" for name in rules["allow"]) or "None"
+            if arg == "key":
+                return self.pages([f"{key} " + (f"{secs}s" if secs else "block") + ": 0"
+                                   for key, secs in rules["key"].items()], args[1:], ", ")
+            if arg == "forged":
+                return (f"> Forged: {len(rules['forged'])} hashes, run {rules['run']}, dropped 0" if rules["forged"]
+                        else "> Filter: forged list empty, inactive")
             return FILTER_STATS_HELP
+        if sub == "help":
+            return FILTER_GROUPS.get(arg, "> Filter: command error")
+        if sub == "forged":
+            return self.filter_forged(args, " ".join(["filter", *words]))
+        if sub == "key":
+            return self.filter_key(args)
+        if sub == "allow":
+            return self.filter_allow(args)
         if sub == "malformed":
             if arg not in ("on", "off"):
                 return "> Filter: syntax error 'filter malformed <on | off>'"
@@ -332,6 +444,13 @@ class Radio:
         if sub == "path":
             if arg == "list":
                 return ",".join(rules["path"]) or "None"
+            if arg == "first":
+                if len(args) > 1:
+                    if args[1] not in ("1", "2", "3", "off"):
+                        return "> Filter: error path first is 1-3 or off"
+                    rules["first"] = 0 if args[1] == "off" else int(args[1])
+                first = rules["first"]
+                return "> Filter: path match " + (f"first {first} hop{'s' if first > 1 else ''}" if first else "any hop")
             if len(args) < 2 or arg not in ("add", "remove"):
                 return FILTER_PATH_HELP
             prefix = args[1].upper()  # PathBlock.h prints %02X

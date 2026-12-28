@@ -23,7 +23,10 @@ const suggested = [
   "filter stats text", "filter malformed on", "filter malformed off", "filter age ",
   "filter path list", "filter path add ", "filter path remove ", "filter sender list",
   "filter sender add ", "filter sender remove ", "filter sender get ", "filter text list", "filter text add ",
-  "filter text remove ", "filter text get ", "reboot", "poweroff", "shutdown",
+  "filter text remove ", "filter text get ", "filter allow list", "filter allow add ", "filter allow remove ",
+  "filter path first", "filter path first ", "filter forged list", "filter forged add ", "filter forged remove ",
+  "filter forged run ", "filter forged clear", "filter key list", "filter key add ", "filter key remove ",
+  "filter key clear", "filter stats forged", "filter stats key", "filter stats allow", "reboot", "poweroff", "shutdown",
   "get name", "set name ", "get radio", "set radio ", "get tx", "set tx ", "get af", "set af ",
   "get dutycycle", "set dutycycle ", "get cad", "set cad on", "set cad off",
   "get radio.rxgain", "set radio.rxgain on", "set radio.rxgain off", "get rxdelay", "set rxdelay ",
@@ -337,7 +340,9 @@ const cases = {
       "set dutycycle ":"50", "set rxdelay ":"0", "set multi.acks ":"1", "set wifi.ssid ":"Trail",
       "set wifi.pwd ":"secret-pass", "set pin ":"123456", "set tz.offset ":"1", "set snmp.community ":"public",
       "filter age ":"60", "filter path add ":"a1", "filter path remove ":"a1", "filter sender add ":"Bob",
-      "filter sender remove ":"Bob", "filter sender get ":"1", "filter text get ":"8", "filter text add ":"spam", "filter text remove ":"spam"};
+      "filter sender remove ":"Bob", "filter sender get ":"1", "filter text get ":"8", "filter text add ":"spam", "filter text remove ":"spam",
+      "filter allow add ":"Bob", "filter allow remove ":"Bob", "filter path first ":"2", "filter forged add ":"011e,01c8",
+      "filter forged remove ":"01c8", "filter forged run ":"4", "filter key add ":"a1b2c3d4 600", "filter key remove ":"a1b2c3d4"};
     const lines = table.filter(line => !["reboot", "poweroff", "shutdown"].includes(line)).map(line => {
       if (!line.endsWith(" ")) return line;
       assert(line in values, "No test value for " + line);
