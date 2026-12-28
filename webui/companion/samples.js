@@ -121,7 +121,45 @@ class Samples {
 
   clear() {
     this.rows = [];
-    this.save(Math.floor(Date.now() / 60000));
+    // The radio can still have what was cleared. next stays, so nobody asks for it.
+    this.cleared = Math.floor(Date.now() / 60000);
+    this.save(this.cleared);
+  }
+
+  // Whether an answer is about the same start of the radio as the samples that are already here.
+  follows({count, since, step}, at) {
+    const zero = count ? at / 1000 - since - (count - 1) * step : undefined, off = Math.abs(zero - this.zero);
+    const same = count >= this.next && off < step / 2;
+    if (!same) this.next = 0;
+    // Small differences are the time that an answer takes. Following those would leave holes of a minute.
+    if (!same || off > 30) this.zero = zero;
+    return same;
+  }
+
+  // Samples of the radio: [number, steps since the one before it, values]. Only for minutes that have nothing yet.
+  fill(found, next, step) {
+    const now = Math.floor(Date.now() / 60000), taken = new Set();
+    for (const row of this.rows) for (let i = 0; i < row.n; i++) taken.add(row.t + i);
+    for (const [number, steps, values] of found) {
+      const minutes = Math.round(steps * step / 60), end = Math.floor((this.zero + number * step) / 60);
+      const added = [];
+      // The radio divided by one step.
+      values.used /= steps;
+      values.own /= steps;
+      for (let t = end - minutes + 1, run; t <= end; t++) {
+        if (taken.has(t) || t <= this.cleared || t > now) run = undefined;
+        else {
+          if (!run) added.push(run = {...values, t, n:0});
+          run.n++;
+          taken.add(t);
+        }
+      }
+      for (const row of added) for (const name of SAMPLE_COUNTS) row[name] *= row.n / minutes;
+      this.rows.push(...added);
+    }
+    this.rows.sort((a, b) => a.t - b.t);
+    this.next = next;
+    this.save(now);
   }
 }
 
@@ -229,11 +267,41 @@ async function readRadio(link, data, code) {
   }
 }
 
-// Asks the radio once a minute for what a history needs and nobody else asked.
-function followRadio({link, device, sampler, isCurrent}) {
-  const {cmd} = Companion;
-  let minute, busy, web = device.version >= 14;
+// Asks the radio for what a history needs: once a minute what nobody else asked, and every five minutes the samples
+// that the radio keeps itself. Resolves after the first of those.
+async function followRadio({link, device, sampler, isCurrent}) {
+  const {cmd} = Companion, {samples} = sampler;
+  // alone: this radio keeps no samples. Unknown until it answers.
+  let minute, asked, busy, web = device.version >= 14;
+  sampler.alone = undefined;
   const read = (...args) => readRadio(link, ...args);
+
+  async function pull() {
+    asked = Date.now();
+    samples.sync();
+    const first = samples.next;
+    const ask = number => read(cmd.samples(number), 24);
+    let answer = await ask(first);
+    sampler.alone = !answer?.samples;
+    if (sampler.alone) return samples.changed();
+    // Another start of the radio has numbers of its own.
+    if (!samples.follows(answer, Date.now()) && first) answer = await ask(0);
+    const found = [];
+    let next = samples.next;
+    while (answer?.samples?.length) {
+      // The radio keeps a day. It skips numbers from when it was too busy to measure, and what it counted then is in
+      // the first sample after those.
+      const start = Math.max(next, answer.count - 86400 / answer.step);
+      answer.samples.forEach((values, n) => found.push([answer.first + n, n ? 1 : answer.first - start + 1, values]));
+      next = answer.first + answer.samples.length;
+      if (next >= answer.count) break;
+      answer = await ask(next);
+      // It restarted meanwhile. The next time finds that out.
+      if (!(answer?.count >= next)) return;
+    }
+    if (found.length) samples.fill(found, next, answer.step);
+    else samples.changed();
+  }
 
   async function tick() {
     if (!isCurrent()) return clearInterval(timer);
@@ -248,11 +316,14 @@ function followRadio({link, device, sampler, isCurrent}) {
         web = !!status;
         if (isCurrent()) sampler.take(Date.now(), Number(status?.body?.match(/ free=(\d+)/)?.[1]));
       }
+      if (!sampler.alone && at - asked >= 300000) await pull();
     } catch {} finally {
       busy = false;
     }
   }
   const timer = setInterval(tick, 10000);
+  busy = true;
+  try { await pull(); } catch {} finally { busy = false; }
 }
 
 if (typeof module !== "undefined") module.exports = {Samples, Sampler, Heard, mergeSamples, packSamples, unpackSamples, followRadio};

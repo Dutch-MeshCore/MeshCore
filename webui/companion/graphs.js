@@ -162,7 +162,9 @@ function setupGraphs({sampler, $, element, confirmAction, isCurrent}) {
     $("graphNone").hidden = !few;
     $("graphs").hidden = few;
     $("graphResets").hidden = few || !resets.length;
-    $("graphNote").textContent = T`Only collected while a page of this radio is open. This browser keeps up to 30 days.`;
+    $("graphNote").textContent = sampler.alone === false
+      ? T`The radio keeps the last 24 hours. This browser keeps up to 30 days, while the page is open.`
+      : T`Only collected while a page of this radio is open. This browser keeps up to 30 days.`;
     if (!few) for (const graph of graphs) {
       graph.box.hidden = false;
       drawOne(graph);

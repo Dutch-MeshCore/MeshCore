@@ -184,7 +184,10 @@ class Radio:
         self.manual = 1
         self.repeat = 0
         self.clock_offset = -30
-        self.start = time.monotonic()
+        # Longer on than it keeps samples, see kept_samples.
+        self.keeps_samples = True
+        self.sample_gap = range(0)  # numbers without a sample
+        self.start = time.monotonic() - 300 * 300 - 100
         self.path_mode = 0
         self.pin = 0
         self.multi, self.policy, self.telemetry = 0, 0, 1
@@ -320,6 +323,32 @@ class Radio:
             frame = struct.pack("<Bbb", 0x88, 15-i*13, -87-i*8) + header + path + payload
             if len(frame) <= 176:
                 asyncio.get_running_loop().call_later(0.35 + i*0.55, self.broadcast, frame)
+
+    def kept_samples(self, first):
+        """The answer to 56, 208: up to 8 of the last 288 samples, one per 5 minutes since the radio started.
+
+        As CompanionSamples.h: an answer starts after a gap and stops before one.
+        """
+        up = int(time.monotonic() - self.start)
+        count = up // 300
+        first = max(first, count - 288)
+        while first < count and first in self.sample_gap:
+            first += 1
+        rows = []
+        while len(rows) < 8 and first + len(rows) < count and first + len(rows) not in self.sample_gap:
+            rows.append(self.sample(first + len(rows)))
+        return struct.pack("<BBBHIIIB", 24, 208, 1, 300, count, up % 300, first, len(rows)) + b"".join(rows)
+
+    def sample(self, number):
+        """A day with a quiet and a busy part. The same number always gives the same sample."""
+        busy = 1 + math.sin(number * math.tau / 288)
+        wobble = (number * 7919 % 101) / 101
+        # The first one after a gap has what was counted in it too.
+        steps = len(self.sample_gap) + 1 if number - 1 in self.sample_gap else 1
+        received = int(8 + 14 * busy + 9 * wobble) * steps
+        return struct.pack("<HbbbB6H", int(4000 + 90 * math.cos(number * math.tau / 288)), int(-117 + 3 * busy + 3 * wobble),
+                           int(-96 + 22 * wobble), int(-12 + 50 * wobble), 0, int(4 + 40 * wobble) * steps, received * 9, received,
+                           int(1 + 4 * wobble) * steps, int(3 * wobble) * steps, int(118 - 6 * wobble))
 
     def local_cli(self, data):
         data = data.lstrip(b" ")
@@ -753,6 +782,10 @@ class Radio:
             if arg[0] == 2:
                 return [struct.pack("<BB7I", 24, 2, 64, 17, 9, 8, 52, 12, 1)]
             return [INVALID]
+        if code == 56 and len(arg) == 5 and arg[0] == 208 and self.keeps_samples:
+            return [self.kept_samples(struct.unpack("<I", arg[1:])[0])]
+        if code == 56:
+            return [INVALID]
         if code == 43:
             return [bytes([23]) + self.tuning]
         if code == 40:
@@ -1023,7 +1056,9 @@ class Mock:
                 if writer is not self.starter and order.get("notice", True):
                     self.line(writer, "OTA: started by another client")
                 if by == "tcp":
-                    writer.close()
+                    # A question that is under way would reset a closed connection, and the line with it.
+                    writer.write_eof()
+                    asyncio.get_running_loop().call_later(1, writer.close)
                     self.leave(writer)
         for line in order["update"]:
             self.line(self.starter, line)
@@ -1078,6 +1113,11 @@ class Mock:
             self.radio.temp_radio(order["tempradio"])  # from another app
         if "air" in order:
             self.radio.air = order["air"]
+        if "samples" in order:
+            # false: firmware that keeps none. A number: started so many samples ago.
+            self.radio.keeps_samples = order["samples"] is not False
+            self.radio.start = time.monotonic() - int(order["samples"]) * 300 - 100
+            self.radio.sample_gap = range(*order.get("gap", (0, 0)))  # the first number without one, and the next with one
         if "contacts" in order:
             # That many more people, for the next time the page connects.
             for n in range(order["contacts"]):

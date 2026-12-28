@@ -724,7 +724,6 @@
       this.loadDmc = await setupSettings({...ui, device, self, firmware, clearHistory, isCurrent:() => link === this});
       if (link !== this) return;
       if (sampler?.key !== self.key) sampler = new Sampler(self.key);
-      sampler.samples.sync();
       this.loadOverview = setupOverview({...ui, sampler, device, self, firmware, isCurrent:() => link === this});
       $("discover").hidden = device.version < 8;
       renderLists();

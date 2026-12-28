@@ -3,9 +3,10 @@
 // The history behind the graphs of the Status page: storing, thinning out, reading, counters, gaps and restarts.
 const assert = require("node:assert/strict");
 globalThis.Companion = require("../webui/companion/protocol.js");
-const {Samples, Sampler, Heard, mergeSamples, packSamples, unpackSamples} = require("../webui/companion/samples.js");
+const {Samples, Sampler, Heard, mergeSamples, packSamples, unpackSamples, followRadio} = require("../webui/companion/samples.js");
 globalThis.mergeSamples = mergeSamples;
 const {graphSteps, graphScale} = require("../webui/companion/graphs.js");
+const {cmd, parse} = Companion;
 
 class Storage {
   #room;
@@ -187,7 +188,191 @@ const answers = (sampler, minute, {uptime, tx, rx, received, sent, errors = 0}) 
   }
 }
 
+// The samples that the radio keeps itself, as bytes.
+const sampleBytes = ({mv = 4000, noise = -110, rssi = -90, snr = 5, tx = 30, rx = 270, received = 25, sent = 5, errors = 0, free = 100} = {}) => {
+  const view = new DataView(new ArrayBuffer(18));
+  view.setUint16(0, mv, true); view.setInt8(2, noise); view.setInt8(3, rssi); view.setInt8(4, snr * 4);
+  [tx, rx, received, sent, errors, free].forEach((value, i) => view.setUint16(6 + 2 * i, value, true));
+  return [...new Uint8Array(view.buffer)];
+};
+const answer = ({count, since, first, rows, step = 300, version = 1}) => {
+  const word = value => [value & 255, value >> 8 & 255, value >> 16 & 255, value >>> 24];
+  return Uint8Array.from([24, 208, version, step & 255, step >> 8, ...word(count), ...word(since), ...word(first), rows.length, ...rows.flatMap(sampleBytes)]).buffer;
+};
+assert.deepEqual([...cmd.samples(0x01020304)], [56, 208, 4, 3, 2, 1]);
 {
+  const frame = parse(answer({count:300, since:100, first:12, rows:[{}, {mv:0, noise:0, rssi:0, snr:0, received:0, free:0}]}));
+  assert.deepEqual({...frame, samples:undefined}, {code:24, type:208, step:300, count:300, since:100, first:12, samples:undefined});
+  assert.deepEqual(frame.samples, [
+    {mv:4000, noise:-110, rssi:-90, snr:5, own:1, used:10, received:25, sent:5, errors:0, free:100},
+    {mv:undefined, noise:undefined, rssi:undefined, snr:undefined, own:1, used:10, received:0, sent:5, errors:0, free:undefined}]);
+  // A layout of later: no samples that this page can read.
+  assert.equal(parse(answer({count:1, since:0, first:0, rows:[{}], version:2})).samples, undefined);
+  assert.throws(() => parse(answer({count:1, since:0, first:0, rows:[{}]}).slice(0, 30)));
+}
+
+// A radio that keeps samples. born: when it started, in seconds.
+class FakeRadio {
+  constructor(born, keeps = true) { Object.assign(this, {born, keeps, asked:[], extra:0}); }
+  get version() { return 14; }
+  async request(data) {
+    const now = Date.now() / 1000 + this.extra;
+    this.asked.push([...data]);
+    if (data[0] === 66) return {body:"> web=on browsers=1 free=122880 block=1 lowest=1"};
+    let frame;
+    const count = Math.floor((now - this.born) / 300), up = Math.floor(now - this.born);
+    if (data[1] === 0) frame = {code:24, type:0, mv:4000, uptime:up};
+    if (data[1] === 1) frame = {code:24, type:1, noise:-110, rssi:-90, snr:5, txAir:Math.floor(up / 100), rxAir:Math.floor(up * .09)};
+    if (data[1] === 2) frame = {code:24, type:2, received:Math.floor(up / 12), sent:Math.floor(up / 60), errors:0};
+    if (data[1] === 208) {
+      if (!this.keeps) throw Object.assign(Error("Invalid setting"), {radio:6});
+      // As CompanionSamples.h: no sample in a gap, and an answer stops before one.
+      const [from, to] = this.gap || [-1, -1], inGap = n => n >= from && n < to;
+      let first = Math.max(data[2] | data[3] << 8, count - 288, 0);
+      while (first < count && inGap(first)) first++;
+      const rows = [];
+      while (rows.length < 8 && first + rows.length < count && !inGap(first + rows.length)) {
+        const steps = first + rows.length === to ? to - from + 1 : 1;
+        rows.push({tx:30 * steps, rx:270 * steps, received:25 * steps, sent:5 * steps});
+      }
+      frame = parse(answer({count, since:Math.floor(now - this.born - count * 300), first, rows}));
+    }
+    this.sampler?.see(frame, Date.now());
+    return frame;
+  }
+  questions() { return this.asked.splice(0).filter(data => data[1] === 208).map(data => data[2] | data[3] << 8); }
+}
+
+(async () => {
+  const realNow = Date.now, realInterval = globalThis.setInterval;
+  let now = at(M), tick;
+  Date.now = () => now;
+  globalThis.setInterval = fn => { tick = fn; return 1; };
+  const connect = async (radio, storage, sampler = new Sampler(KEY, () => storage)) => {
+    radio.sampler = sampler;
+    sampler.samples.sync();
+    await followRadio({link:radio, device:{version:14}, sampler, isCurrent:() => true});
+    return sampler;
+  };
+  const minutes = async count => { for (let i = 0; i < count; i++) { now += 60000; await tick(); } };
+  const noDoubles = rows => {
+    const taken = rows.flatMap(row => Array.from({length:row.n}, (_, i) => row.t + i));
+    assert.equal(new Set(taken).size, taken.length, "no minute twice");
+    return taken;
+  };
+  // The first rows of the last day are already per 15 minutes.
+  const noHoles = rows => {
+    const taken = noDoubles(rows).filter((t, i, all) => t > all.at(-1) - 1400);
+    assert.equal(taken.length, 1400);
+  };
+  const noPeaks = rows => {
+    for (const row of mergeSamples(rows, 1)) assert(row.received >= 4 && row.received <= 6 && row.used > 7 && row.used < 13, JSON.stringify(row));
+  };
+
+  // A day at once on the first connection, in 36 questions, although this browser had nothing.
+  const storage = new Storage(), radio = new FakeRadio(now / 1000 - 3 * 86400 - 100);
+  let sampler = await connect(radio, storage);
+  assert.equal(sampler.alone, false);
+  let asked = radio.questions();
+  assert.equal(asked.length, 36);
+  // The number after the last one that is kept, as the radio starts at its oldest.
+  assert.deepEqual(asked.slice(0, 3), [0, 864 - 288 + 8, 864 - 288 + 16]);
+  let rows = sampler.samples.rows;
+  assert.equal(noDoubles(rows).length, 1440);
+  assert(noDoubles(rows).at(-1) >= M - 6);
+  assert.equal(Math.round(total(rows, "received")), 288 * 25);
+  noPeaks(rows);
+
+  // While the page is open: its own minutes stay, one question for each 5 minutes, and no double data.
+  await minutes(16);
+  assert.equal(radio.questions().length, 3);
+  rows = sampler.samples.rows;
+  assert(rows.filter(row => row.n === 1).length >= 14);
+  assert(noDoubles(rows).at(-1) === M + 16);
+  // Also between the last sample before and the first minute of the page.
+  noHoles(rows);
+  noPeaks(rows);
+  assert.equal(rows.some(row => row.reset), false);
+
+  // Closed for 50 minutes. The next page asks only what is new, and fills exactly the gap.
+  now += 50 * 60000;
+  sampler = await connect(radio, storage);
+  asked = radio.questions();
+  assert.equal(asked.length, 2);
+  assert(asked[0] > 864);
+  await minutes(12);
+  rows = sampler.samples.rows;
+  noHoles(rows);
+  noPeaks(rows);
+  radio.questions();
+
+  // The radio restarted 23 minutes ago while no page was open: 4 samples, fewer than before.
+  now += 40 * 60000;
+  const again = new FakeRadio(now / 1000 - 23 * 60);
+  sampler = await connect(again, storage);
+  asked = again.questions();
+  assert.equal(asked.length, 2);
+  assert.equal(asked[1], 0, "from the start of the new list");
+  await minutes(12);
+  rows = sampler.samples.rows;
+  const gap = noDoubles(rows).filter((t, i, all) => t > all.at(-1) - 1300), hole = gap.findIndex((t, i) => i && t !== gap[i - 1] + 1);
+  assert(gap[hole] - gap[hole - 1] >= 15, "what the radio lost stays a gap");
+  assert.equal(gap.slice(hole).at(-1) - gap[hole] + 1, gap.length - hole);
+  assert.equal(rows.filter(row => row.reset).length, 1);
+
+  // Restarted long ago, so that it has more samples than this browser knew: seen by the time of the samples.
+  const before = sampler.samples.next;
+  now += 20 * 3600000;
+  const third = new FakeRadio(now / 1000 - 19 * 3600 - 77);
+  sampler = await connect(third, storage);
+  asked = third.questions();
+  assert(asked[0] === before && asked[1] === 0, String(asked.slice(0, 3)));
+  noDoubles(sampler.samples.rows);
+  assert.equal(sampler.samples.next, Math.floor((19 * 3600 + 77) / 300));
+
+  // Cleared is cleared: the radio still has its day, but this browser does not ask for it again.
+  sampler.samples.clear();
+  sampler = await connect(third, storage);
+  assert.equal(sampler.samples.rows.length, 0);
+
+  // The radio was too busy to measure for six steps: what it counted then is spread, and an answer that stops
+  // before the gap is not the last one.
+  for (const [kept, questions] of [[undefined, 5], [40, 1]]) {
+    const gone = new FakeRadio(now / 1000 - 40 * 300 - 20), store = new Storage();
+    gone.gap = [20, 26];
+    if (kept) {
+      gone.gap = [36, 39];
+      const early = new Samples(KEY, () => store);
+      Object.assign(early, {rows:[], next:36, zero:gone.born + 300});
+      early.save(Math.floor(now / 60000));
+    }
+    sampler = await connect(gone, store);
+    asked = gone.questions();
+    assert(asked.length <= questions + 1, String(asked));
+    assert.equal(sampler.samples.next, 40);
+    const taken = noDoubles(sampler.samples.rows);
+    assert.equal(taken.length, taken.at(-1) - taken[0] + 1, "no hole");
+    assert.equal(taken.length, kept ? 20 : 200);
+    noPeaks(sampler.samples.rows);
+    assert.equal(Math.round(total(sampler.samples.rows, "received")), taken.length * 5);
+  }
+
+  // Another tab at the same time.
+  const shared = new Storage(), one = await connect(new FakeRadio(now / 1000 - 90000), shared), two = await connect(new FakeRadio(now / 1000 - 90000), shared);
+  assert.equal(one.samples.rows.length, two.samples.rows.length);
+  noDoubles(two.samples.rows);
+
+  // A radio without this: asked once.
+  const old = new FakeRadio(now / 1000 - 90000, false);
+  sampler = await connect(old, new Storage());
+  assert.equal(sampler.alone, true);
+  await minutes(12);
+  assert.equal(old.questions().length, 1);
+  assert(sampler.samples.rows.length >= 10);
+  noPeaks(sampler.samples.rows);
+  Date.now = realNow;
+  globalThis.setInterval = realInterval;
+
   // Who is on the air. Flood packets end their path with the repeater that was heard.
   const heard = new Heard("ff".repeat(32)), start = 1_000_000;
   const packet = (header, path, payload, code = []) => Uint8Array.from([0x88, 20, 200, header, ...code, path.length, ...path, ...payload]);
@@ -217,6 +402,6 @@ const answers = (sampler, minute, {uptime, tx, rx, received, sent, errors = 0}) 
   hear(Uint8Array.from([0x88, 0, 0]));
   hear(Uint8Array.from([0x88, 0, 0, 0x11, 0xff, 1]));
   assert.equal(heard.repeaters(start + 3700000), 1);
-}
 
-console.log("History samples passed.");
+  console.log("History samples passed.");
+})().catch(error => { console.error(error); process.exit(1); });

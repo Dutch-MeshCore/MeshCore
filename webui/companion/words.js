@@ -744,6 +744,7 @@ const WORDS = [
   ["The radio did not take: {}. The page shows what the radio has.","De radio nam dit niet over: {}. De pagina toont wat de radio heeft.","Das Funkgerät hat nicht übernommen: {}. Die Seite zeigt, was es hat."],
   ["The radio downloads the firmware itself, so it needs internet. Settings and contacts stay.","De radio haalt de firmware zelf op en heeft dus internet nodig. Instellingen en contacten blijven.","Das Funkgerät lädt die Firmware selbst und braucht dafür Internet. Einstellungen und Kontakte bleiben."],
   ["The radio is restarting","De radio start opnieuw op","Das Funkgerät startet neu"],
+  ["The radio keeps the last 24 hours. This browser keeps up to 30 days, while the page is open.","De radio bewaart de laatste 24 uur. Deze browser bewaart tot 30 dagen, zolang de pagina open is.","Das Funkgerät speichert die letzten 24 Stunden. Dieser Browser speichert bis zu 30 Tage, solange die Seite offen ist."],
   ["The radio looks for a LoRa signal first and waits while another radio is sending.","De radio zoekt eerst naar een LoRa-signaal en wacht zolang een andere radio zendt.","Das Funkgerät sucht zuerst nach einem LoRa-Signal und wartet, solange ein anderes sendet."],
   ["The radio omits the packet hash from the direct message.","De radio geeft bij een direct bericht geen pakkethash.","Das Funkgerät liefert bei Direktnachrichten keinen Paket-Hash."],
   ["The radio restarted","De radio is herstart","Das Funkgerät wurde neu gestartet"],
