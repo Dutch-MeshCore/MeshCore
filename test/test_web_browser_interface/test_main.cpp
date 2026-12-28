@@ -105,13 +105,20 @@ TEST_F(BrowserTest, TheNextBrowserInAPlaceIsANewConnection) {
   EXPECT_NE(before, router.client(0).conn);
 }
 
-TEST_F(BrowserTest, APageCannotReadThePrivateKey) {
-  Socket s = dial();
+// For "Save and Restore" on the page. Only the browser that asked gets the key.
+TEST_F(BrowserTest, APageCanAskForThePrivateKey) {
+  Socket other = dial(), s = dial();
   poll();
   s->in = client(2, "\x17");
-  EXPECT_EQ(-1, poll());
+  ASSERT_EQ(1, poll());
+  EXPECT_EQ("\x17", string((char*)frame, len));
+  router.begin(1, len);
+  const uint8_t key[] = {14, 'k'};
+  EXPECT_EQ(2u, router.writeFrame(key, 2));
+  router.end();
   ws.tick();
-  EXPECT_EQ(server("\x0f"), s->out);
+  EXPECT_EQ(server("\x0ek"), s->out);
+  EXPECT_EQ("", other->out);
 }
 
 TEST_F(BrowserTest, ALongListWaitsForASlowBrowser) {

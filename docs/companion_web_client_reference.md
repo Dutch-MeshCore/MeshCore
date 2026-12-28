@@ -53,6 +53,9 @@ password: the one on the radio's screen, which is the web password.
 
 The connection is not encrypted. Use the page on a network that you trust.
 
+The page can save the private key of the radio, when you choose that. Without a password on the page,
+everyone on the network can ask for it, as an app on port 5000 always could.
+
 ## What the page adds
 
 | Part | What it does |
