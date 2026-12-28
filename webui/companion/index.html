@@ -444,7 +444,6 @@ try {
       <form class="panel" id="bluetooth" autocomplete="off">
         <h3>Bluetooth</h3>
         <label>BLE PIN<input id="pin" type="password" inputmode="numeric" autocomplete="new-password" pattern="0|[1-9][0-9]{5}" maxlength="6" required></label>
-        <label class="check"><input id="showPin" type="checkbox">Show PIN</label>
         <small>Enter 100000 to 999999, or 0 for the board default. Applies after reboot on radios with Bluetooth.</small>
         <button class="primary">Save PIN</button>
         <output></output>
@@ -496,7 +495,6 @@ try {
         <h3>Web Password</h3>
         <p id="webPasswordState"></p>
         <label>New web password<input id="newPassword" type="password" maxlength="64" required autocomplete="new-password"></label>
-        <label class="check"><input id="showPassword" type="checkbox">Show password</label>
         <small>Every open page then has to log in with it. Apps on port 5000 never need it.</small>
         <button class="primary">Set password</button>
         <div class="actions"><button id="webPasswordOff" type="button">Open this page without a password</button></div>
@@ -779,6 +777,7 @@ try {
 <script src="templates.js"></script>
 <script src="overview.js"></script>
 <script src="rail.js"></script>
+<script src="secrets.js"></script>
 <script src="quick.js"></script>
 <script src="search.js"></script>
 <script src="chatlist.js"></script>

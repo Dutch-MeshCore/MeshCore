@@ -407,13 +407,8 @@ async function setupSettings({link, device, self, firmware, $, element, readings
 
   $("bluetooth").hidden = device.pin === undefined;
   $("pin").value = device.pin ?? "";
-  $("showPin").checked = false;
-  $("showPin").onchange = () => $("pin").type = check("showPin") ? "text" : "password";
-  $("showPin").onchange();
   bind("bluetooth", async () => {
     await request(cmd.pin(Number($("pin").value)));
-    $("showPin").checked = false;
-    $("showPin").onchange();
     return T`PIN saved. Reboot to apply.`;
   });
   $("custom").hidden = !custom?.variables.size;

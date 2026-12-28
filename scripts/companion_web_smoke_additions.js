@@ -186,15 +186,15 @@ const cases = {
     await page.locator("#wifiState").getByText("127.0.0.1").waitFor();
     assert.equal(await page.inputValue("#wifiName"), "Trail Wi-Fi");
     await page.fill("#wifiPassword", "short");
-    await page.click("#wifi button");
+    await page.click("#wifi button.primary");
     await says(page, "wifi", "A Wi-Fi password has 8 to 63 characters.");
     await page.fill("#wifiPassword", "long enough");
-    await page.click("#wifi button");
+    await page.click("#wifi button.primary");
     await says(page, "wifi", "Wi-Fi saved. Reboot to apply.");
     assert.equal(await page.inputValue("#wifiPassword"), "");
     // Another network asks first.
     await page.fill("#wifiName", "Camp");
-    await page.click("#wifi button");
+    await page.click("#wifi button.primary");
     await page.locator("#question").filter({hasText:"Camp"}).waitFor();
     await page.keyboard.press("Escape");
     assert(!(await localLines(page)).includes("set wifi.ssid Camp"));
@@ -209,7 +209,7 @@ const cases = {
 
     await page.check("#snmpOn");
     await page.fill("#snmpCommunity", "ridge");
-    await page.click("#snmp button");
+    await page.click("#snmp button.primary");
     await says(page, "snmp", "SNMP saved.");
     const lines = await localLines(page);
     assert(lines.includes("set snmp on") && lines.includes("set snmp.community ridge"));

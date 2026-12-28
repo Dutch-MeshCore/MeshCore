@@ -644,3 +644,10 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   .plain, #logout { min-width:44px }
   button.inline { min-height:2rem }
 }
+
+/* The eye beside a password or key. */
+.secret { display:block; position:relative }
+.secret input { padding-right:3rem }
+.secret input::-ms-reveal { display:none }
+.eye { position:absolute; right:0; bottom:0; width:44px; padding:0; border:0; background:none; color:var(--muted) }
+.eye:hover, .eye.on { color:var(--blue) }

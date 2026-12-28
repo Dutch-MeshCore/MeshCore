@@ -82,13 +82,26 @@ const cases = {
     await connected(page);
     await settings(page);
     await page.locator("#webPasswordState").getByText(/^Off/).waitFor();
+    // Every password and key has an eye. Leaving the settings hides what was shown.
+    const eyes = await page.evaluate(() => [...document.querySelectorAll(".secret")].map(box => {
+      const input = box.querySelector("input"), eye = box.querySelector(".eye"), types = [input.type];
+      for (let i = 0; i < 2; i++) { eye.click(); types.push(input.type, eye.title); }
+      eye.click();
+      return input.id + " " + types.join(" ");
+    }));
+    assert.deepEqual(eyes, ["password", "remotePassword", "pin", "wifiPassword", "snmpCommunity", "newPassword", "secret"]
+      .map(id => id + " password text Hide password Show"));
+    assert.equal(await page.getAttribute("#pin", "type"), "text");
+    await page.click("[data-view=chats]");
+    assert.equal(await page.locator(".secret input[type=text]").count(), 0);
+    await settings(page);
     for (const wrong of ["short", " blank first", "blank last "]) {
       await page.fill("#newPassword", wrong);
       await page.click("#webPassword button.primary");
       await saved(page, "#webPassword", "A web password has 8 to 64 characters, and no space at the start or end.");
     }
     await page.fill("#newPassword", "campfire 42");
-    await page.check("#showPassword");
+    await page.click(".secret:has(#newPassword) .eye");
     assert.equal(await page.getAttribute("#newPassword", "type"), "text");
     await page.click("#webPassword button.primary");
     await page.locator("#loginError").getByText("The web password is set. Log in with it.", {exact:true}).waitFor();

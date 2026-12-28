@@ -50,6 +50,7 @@
     moon:"M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z",
     search:"M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6",
     back:"M20 12H4l7-7m-7 7 7 7", send:"M3 3l18 9-18 9 3-9-3-9Zm3 9h15",
+    eye:"M2 12q4.5-7 10-7t10 7q-4.5 7-10 7T2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
     pin:"M12 21q-7-7-7-12a7 7 0 0 1 14 0q0 5-7 12Zm2-12a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z",
     plus:"M4 12h16M12 4v16", minus:"M4 12h16", close:"M6 6l12 12M18 6 6 18", clock:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2",
     mute:"M9 5a6 5 0 0 1 9 4v5m0 4H4q2-2 2-5V9m4 12h4M3 3l18 18",
@@ -73,6 +74,7 @@
     return svg;
   }
   for (const el of document.querySelectorAll("[data-icon]")) el.prepend(icon(el.dataset.icon));
+  setupSecrets(icon);
   // Name the tab after the radio so several companions are easy to tell apart.
   new MutationObserver(() => {
     const name = $("node").textContent.trim();

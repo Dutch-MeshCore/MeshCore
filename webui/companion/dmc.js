@@ -371,9 +371,6 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
     };
     show(asks === "1");
     $("newPassword").value = "";
-    $("showPassword").checked = false;
-    $("newPassword").type = "password";
-    $("showPassword").onchange = () => $("newPassword").type = $("showPassword").checked ? "text" : "password";
     bind("webPassword", async () => {
       const password = $("newPassword").value, bytes = Companion.byteLength(password);
       if (bytes < 8 || bytes > 64 || password !== password.trim()) {

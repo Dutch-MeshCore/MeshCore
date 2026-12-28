@@ -34,6 +34,7 @@ ASSETS = {
     '<script src="templates.js"></script>': ("templates.js", "script"),
     '<script src="overview.js"></script>': ("overview.js", "script"),
     '<script src="rail.js"></script>': ("rail.js", "script"),
+    '<script src="secrets.js"></script>': ("secrets.js", "script"),
     '<script src="quick.js"></script>': ("quick.js", "script"),
     '<script src="search.js"></script>': ("search.js", "script"),
     '<script src="chatlist.js"></script>': ("chatlist.js", "script"),
