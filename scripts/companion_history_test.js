@@ -44,7 +44,18 @@ async function removing() {
   assert.equal(history.chat(peer).draft, "later");
 }
 
+async function reading() {
+  const history = await load("read");
+  for (const body of ["one", "two", "three"]) await history.append({id:0, time:50, body, sender:null});
+  await history.markRead(history.chat(0), message => message.body === "two");
+  assert.deepEqual(history.chat(0).messages.map(m => m.unread), [true, false, true]);
+  assert.equal(history.chat(0).unread, 2);
+  await history.markRead(history.chat(0));
+  assert.equal((await load("read")).chat(0).unread, 0);
+}
+
 async function test() {
+  await reading();
   await removing();
   let history = await load();
   const direct = {id:peer, time:45, body:"hello", sender:null};

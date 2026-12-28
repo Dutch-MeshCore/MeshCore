@@ -1012,7 +1012,7 @@
   function append(message) {
     if (typeof message.id === "number") message.channel = slots[message.id]?.tag;
     const opened = active === message.id && !$("chats").hidden && $("admin").hidden;
-    const saved = archive.append(message, opened && !document.hidden);
+    const saved = archive.append(message, opened && !document.hidden || isBlocked(message));
     if (opened) renderChat(true);
     else renderThreads();
     return saved;
@@ -1055,7 +1055,11 @@
   }
   for (const {value} of $("regions").options) regions.add(value);
   for (const name of options.regions()) regions.add(name);
-  const openChatSettings = setupChatSettings({$, options, notice, saved() {
+  const openBlocked = setupBlocked({$, options, changed() {
+    renderChat(true);
+    if (typeof selection.channels === "string") renderChannels();
+  }});
+  const openChatSettings = setupChatSettings({$, options, notice, blocked:openBlocked, saved() {
     for (const name of options.regions()) regions.add(name);
     renderChat(true);
   }});
@@ -1092,7 +1096,7 @@
       const group = typeof id === "number", contact = byId.get(id), thread = archive.chats.get(id);
       return {id, name, group, contact, thread, known:!!contact, type:contact?.type || 0,
         favorite:group ? channelFavorite(id) : !!contact && favorite(contact),
-        latest:thread?.messages.at(-1)?.seq || 0, unread:!muted(id) && thread?.unread || 0};
+        latest:lastShown(thread)?.seq || 0, unread:!muted(id) && thread?.unread || 0};
     });
     const nodes = [];
     for (const {id, title, count, unread, open, rows:shown} of chatList.sections(rows,{search, unreadOnly, active})) {
@@ -1123,7 +1127,7 @@
 
   // What the search finds in the messages of all chats, also in archived threads.
   function foundRows(text, today) {
-    const {found, more} = findMessages(archive.order,text);
+    const {found, more} = findMessages(archive.order,text,isBlocked);
     if (!found.length) return [];
     const names = targets();
     const heading = element("h3", ""), label = element("span", "", "fold");
@@ -1157,7 +1161,7 @@
   // The rows of the chat list. One that looks the same is used again, so that a long list stays quick.
   const threadRows = new Map();
   function threadRow({id, name, group, contact, thread, type, favorite:first, unread}, today, muted) {
-    const last = thread?.messages.at(-1), slot = group && slots[id];
+    const last = lastShown(thread), slot = group && slots[id];
     const duplicate = slot && sameName(slot.name,id);
     const title = duplicate ? T`${name} · Slot ${id}` : name;
     const preview = last ? (last.mine ? T`You · ` : "") + last.body :
@@ -1226,14 +1230,20 @@
   }
 
   // Channel messages start with the name of their sender.
-  const senderEnd = message => typeof message.id === "number" && !message.mine ? message.body.indexOf(": ") : -1;
+  const senderEnd = message => (typeof message.id === "number" || message.archived) && !message.mine ? message.body.indexOf(": ") : -1;
+  const isBlocked = message => {
+    const end = options.blocked.size ? senderEnd(message) : -1;
+    return end > 0 && options.blocked.has(message.body.slice(0,end));
+  };
+  const shownIn = thread => options.blocked.size ? thread.messages.filter(m => !isBlocked(m)) : thread.messages;
+  const lastShown = thread => thread && shownIn(thread).at(-1);
   // Names for the @ before the cursor: who wrote here last, then the contacts.
   function suggestNames() {
     const input = $("body"), box = $("names");
     box.replaceChildren();
     const typed = typeof active === "number" && input.value.slice(0,input.selectionEnd).match(/(?:^|\s)(@\[?([^\]@]*))$/);
     if (!typed) return;
-    const writers = archive.chat(active).messages.filter(m => senderEnd(m) > 0).map(m => m.body.slice(0,senderEnd(m))).reverse();
+    const writers = archive.chat(active).messages.filter(m => senderEnd(m) > 0 && !isBlocked(m)).map(m => m.body.slice(0,senderEnd(m))).reverse();
     const people = [...contacts.values()].filter(c => c.type === 1).sort(byName).map(contactNameOf);
     const found = [...new Set([...writers,...people])].filter(name => name !== self.name && !/[\]\r\n]/.test(name) &&
       name.toLowerCase().startsWith(typed[2].toLowerCase())).slice(0,6);
@@ -1491,6 +1501,17 @@
       $("log").focus({preventScroll:true});
       await saved;
     });
+    const end = senderEnd(message), name = message.body.slice(0,end);
+    $("blockSender").hidden = end <= 0;
+    $("blockSender").textContent = T`Block ${name}`;
+    $("blockSender").onclick = () => {
+      $("messageView").close();
+      const kept = options.block(name);
+      for (const thread of archive.chats.values()) archive.markRead(thread,isBlocked);
+      renderChat(true);
+      notice(kept ? T`${name} is blocked in this browser.` : T`Browser storage unavailable.`,!kept);
+      $("log").focus({preventScroll:true});
+    };
     $("messageView").showModal();
   }
 
@@ -1549,7 +1570,7 @@
       if (target) actions.append(control("chatInfo", group ? T`Channel info` : T`Contact info`, target,
         () => group ? viewRecord("channels",active) : viewRecord("contacts",contact.key)));
       if (target && !admin) {
-        const settings = control("chatOptions","",target,() => openChatSettings({key:optionsKey(active),title:T`Chat settings · ${target}`},{
+        const settings = control("chatOptions","",target,() => openChatSettings({key:optionsKey(active),group,title:T`Chat settings · ${target}`},{
           region:regions.name(usualScope()), size:device.pathMode,
           scopes:device.version >= 8, unscoped:device.version >= 12, sizes:!!link.sizes}));
         settings.append(icon("settings"));
@@ -1566,7 +1587,15 @@
       if (looking) archive.markRead(thread);
       const today = day(now());
       let date;
-      for (const message of thread.messages) {
+      const shown = shownIn(thread);
+      const hidden = thread.messages.length - shown.length;
+      if (hidden) {
+        const button = action(T`${hidden} hidden`,openBlocked,"inline hiddenCount");
+        button.setAttribute("aria-label",button.textContent + " · " + T`Blocked senders`);
+        $("route").append(" · ",button);
+        if (focused.classList.contains("hiddenCount")) button.focus({preventScroll:true});
+      }
+      for (const message of shown) {
         const sent = day(message.time);
         if (sent !== date) {
           log.append(element("div", sent === today ? T`Today` : sent, "date"));
@@ -1598,7 +1627,7 @@
         const kind = ["sender","reply","more"].find(name => focused.classList.contains(name));
         if (row.dataset.seq === messageFocus) row.querySelector(kind ? "." + kind : ".path, .resend")?.focus({preventScroll:true});
       }
-      if (!thread.messages.length) log.append(element("p", T`No messages yet.`));
+      if (!shown.length) log.append(element("p", T`No messages yet.`));
     } else {
       log.append(container("empty", icon("chats"), element("h2", T`Choose a chat`), element("p", T`Select a channel or contact to read and send messages.`)));
     }
@@ -2538,6 +2567,7 @@
     box.append(element("h3",T`Messages`));
     const entries = element("ol","","transcript");
     for (const m of thread.messages) {
+      if (isBlocked(m)) continue;
       const item = element("li","");
       item.dataset.seq = m.seq;
       const small = m.mine ? T`You · ${stamp(m.time)} · ${T(m.status)}` : stamp(m.time);

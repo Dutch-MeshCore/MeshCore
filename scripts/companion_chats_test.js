@@ -80,6 +80,22 @@ assert.equal(regions.name(Companion.cmd.sessionScope(Companion.regionKey("nl-ut"
 assert.equal(regions.name(Companion.cmd.sessionScope(null)), "no region");
 assert.equal(regions.name(Companion.cmd.sessionScope("ab".repeat(16))), "another region");
 
+// Blocked senders are kept, and what is damaged is left out.
+{
+  const kept = new Map(), storage = () => ({getItem:name => kept.get(name) ?? null, setItem:(name, value) => kept.set(name, value)});
+  const options = new ChatOptions(storage);
+  assert(options.block("Rob"));
+  options.block("Bo");
+  options.block("Rob", false);
+  assert.deepEqual([...new ChatOptions(storage).blocked], ["Bo"]);
+  for (const value of ['{"a":1}', "null", "x"]) {
+    kept.set("blockedSenders", value);
+    assert.equal(new ChatOptions(storage).blocked.size, 0);
+  }
+  kept.set("blockedSenders", '["Al",3,null,""]');
+  assert.deepEqual([...new ChatOptions(storage).blocked], ["Al"]);
+}
+
 // The search in messages: newest first, from two letters, not the hidden ones.
 const said = ["Good morning", "good evening", "Hello", "GOOD night"].map((body, seq) => ({seq, body}));
 assert.deepEqual(findMessages(said, " good ").found.map(m => m.seq), [3, 1, 0]);

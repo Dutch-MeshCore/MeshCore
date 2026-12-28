@@ -8,6 +8,8 @@ class ChatOptions {
     const kept = this.read("chatSettings");
     this.chats = new Map(Object.entries(kept && typeof kept === "object" ? kept : {}).map(([key, value]) => [key, this.valid(value ?? {})]));
     this.mark = this.read("regionUnfinished") === true;
+    const blocked = this.read("blockedSenders");
+    this.blocked = new Set(Array.isArray(blocked) ? blocked.filter(name => name && typeof name === "string") : []);
   }
 
   read(name) {
@@ -41,6 +43,13 @@ class ChatOptions {
     return this.write("chatSettings", Object.fromEntries(this.chats));
   }
 
+  // By name, for that is all that a channel message has.
+  block(name, on = true) {
+    if (on) this.blocked.add(name);
+    else this.blocked.delete(name);
+    return this.write("blockedSenders", [...this.blocked]);
+  }
+
   regions() {
     return [...new Set([...this.chats.values()].map(chat => chat.region).filter(Boolean))];
   }
@@ -55,10 +64,40 @@ class ChatOptions {
   }
 }
 
-// The dialog with the settings of one chat. saved() hears that something changed.
-function setupChatSettings({$, options, notice, saved}) {
+// The list of blocked senders. changed(name) hears that one can be seen again.
+function setupBlocked({$, options, changed}) {
+  function fill() {
+    const rows = [...options.blocked].sort((a, b) => a.localeCompare(b)).map(name => {
+      const row = document.createElement("li"), label = document.createElement("span"), button = document.createElement("button");
+      label.textContent = name;
+      button.textContent = T`Unblock`;
+      button.setAttribute("aria-label", button.textContent + " · " + name);
+      button.onclick = () => {
+        options.block(name, false);
+        fill();
+        ($("blockedList").querySelector("button") || $("blockedView").querySelector(".close")).focus();
+        changed(name);
+      };
+      row.append(label, button);
+      return row;
+    });
+    $("blockedList").replaceChildren(...rows);
+    $("blockedNone").hidden = !!rows.length;
+  }
+  return () => {
+    fill();
+    $("blockedView").showModal();
+  };
+}
+
+// The dialog with the settings of one chat. saved() hears that something changed, blocked() opens the list above.
+function setupChatSettings({$, options, notice, saved, blocked}) {
   const region = $("chatRegion"), name = $("chatRegionName"), size = $("chatSize"), error = $("chatError");
   let key;
+  $("chatBlocked").onclick = () => {
+    $("chatSettings").close();
+    blocked();
+  };
   region.onchange = () => {
     name.parentElement.hidden = region.value !== "custom";
     error.textContent = "";
@@ -97,6 +136,8 @@ function setupChatSettings({$, options, notice, saved}) {
     size.parentElement.hidden = !radio.sizes;
     $("chatRouting").hidden = !radio.scopes;
     $("chatMuted").checked = !!settings.muted;
+    $("chatBlocked").hidden = !chat.group;
+    $("chatBlocked").textContent = T`Blocked senders · ${options.blocked.size}`;
     region.onchange();
     $("chatSettings").showModal();
   };

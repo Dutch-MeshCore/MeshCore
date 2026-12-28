@@ -103,11 +103,12 @@ class MessageHistory {
     });
   }
 
-  markRead(thread) {
+  // which(message) leaves the others unread.
+  markRead(thread, which = () => true) {
     if (!thread.unread) return;
-    const changed = thread.messages.filter(m => m.unread);
+    const changed = thread.messages.filter(m => m.unread && which(m));
     for (const m of changed) m.unread = false;
-    thread.unread = 0;
+    thread.unread -= changed.length;
     return this.write(s => changed.forEach(m => s.put(m)));
   }
 

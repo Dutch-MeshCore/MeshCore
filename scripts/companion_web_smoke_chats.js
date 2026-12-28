@@ -472,6 +472,47 @@ const cases = {
     await page.locator("#channelInfo .transcript .found").getByText("River: line 12").waitFor();
   },
 
+  async "block a sender"(page) {
+    await enter(page);
+    await radio({messages:[{from:0, text:"Pest: buy now", time:time()}, {from:0, text:"Rob: hello all", time:time()}, {from:2, text:"Pest: buy here", time:time()}]});
+    await until(async () => await page.textContent("#unread") === "7", "all messages");
+    await chat(page, "#ridge");
+    await bubble(page, "buy here").locator(".more").click();
+    assert.equal(await page.textContent("#blockSender"), "Block Pest");
+    await page.click("#blockSender");
+    await bubble(page, "buy here").waitFor({state:"detached"});
+    await page.locator("#notice").getByText("Pest is blocked in this browser.", {exact:true}).waitFor();
+    // Not in the list, not counted and not found.
+    const row = name => page.locator("#threads > button").filter({hasText:name});
+    assert.match(await row("#ridge").textContent(), /Clear above the pass/);
+    assert.equal(await row("Public").locator(".count").textContent(), "2");
+    await page.fill("#filter", "buy");
+    await page.locator("#threads").getByText("Nothing found. Try a shorter text.", {exact:true}).waitFor();
+    await page.fill("#filter", "");
+    await radio({messages:[{from:0, text:"Pest: buy again", time:time()}, {from:0, text:"Rob: anybody?", time:time()}]});
+    await until(async () => await row("Public").locator(".count").textContent() === "3", "only the message of Rob counts");
+    await page.reload();
+    await connected(page);
+    await chat(page, "Public");
+    await bubble(page, "anybody?").waitFor();
+    assert.equal(await bubble(page, "buy").count(), 0);
+    // How many, and back. Direct messages and people with a similar name stay.
+    await page.locator("#route").getByText("2 hidden", {exact:true}).click();
+    await page.locator("#blockedList").getByText("Pest", {exact:true}).waitFor();
+    await page.locator("#blockedList button").click();
+    await page.locator("#blockedNone").waitFor();
+    await page.click("#blockedView .close");
+    await bubble(page, "buy again").waitFor();
+    assert.equal(await page.locator("#route").getByText(/hidden/).count(), 0);
+    // The list is also under the settings of a channel, and a direct message has no sender to block.
+    await page.click("#chatOptions");
+    await page.locator("#chatBlocked").getByText("Blocked senders · 0", {exact:true}).click();
+    await page.click("#blockedView .close");
+    await chat(page, "River");
+    await page.locator("#log .more").first().click();
+    assert(await page.isHidden("#blockSender"));
+  },
+
   async "a temporary radio, and back"(page) {
     await enter(page);
     assert(await page.isHidden("#tempNotice"));

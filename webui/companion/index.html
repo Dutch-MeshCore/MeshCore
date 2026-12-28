@@ -565,6 +565,13 @@ try {
     </fieldset>
   </form>
 </dialog>
+<dialog id="blockedView" aria-labelledby="blockedTitle">
+  <h2 id="blockedTitle">Blocked senders</h2>
+  <p>Their messages are hidden in all channels, in this browser only. Somebody with another name is not blocked.</p>
+  <ul id="blockedList"></ul>
+  <p id="blockedNone">Nobody is blocked.</p>
+  <div class="actions"><button class="close" autofocus>Close</button></div>
+</dialog>
 <dialog id="removeChatView" aria-labelledby="removeChatTitle">
   <h2 id="removeChatTitle">Remove this chat?</h2>
   <p id="removeChatName"></p>
@@ -577,7 +584,7 @@ try {
 <dialog id="messageView" aria-labelledby="messageTitle">
   <h2 id="messageTitle">Message</h2>
   <p id="messageText"></p>
-  <div class="actions"><button id="deleteMessage" class="danger">Delete message</button><button class="close" autofocus>Close</button></div>
+  <div class="actions"><button id="blockSender" hidden></button><button id="deleteMessage" class="danger">Delete message</button><button class="close" autofocus>Close</button></div>
   <small>Deletes it from this browser and stops sending it. Others keep what they received.</small>
 </dialog>
 <dialog id="chatSettings" aria-labelledby="chatSettingsTitle">
@@ -590,6 +597,7 @@ try {
       <small>For what you send in this chat. A message over a known route uses neither.</small>
     </div>
     <label class="check"><input id="chatMuted" type="checkbox">Mute: do not count new messages</label>
+    <button id="chatBlocked" type="button" class="link"></button>
     <small>This browser keeps these settings. The radio does not store them.</small>
     <output id="chatError" class="error" role="alert"></output>
     <div class="actions"><button class="primary">Save</button><button type="button" class="close">Cancel</button></div>
