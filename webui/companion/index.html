@@ -559,6 +559,12 @@ try {
     </fieldset>
   </form>
 </dialog>
+<dialog id="messageView" aria-labelledby="messageTitle">
+  <h2 id="messageTitle">Message</h2>
+  <p id="messageText"></p>
+  <div class="actions"><button id="deleteMessage" class="danger">Delete message</button><button class="close" autofocus>Close</button></div>
+  <small>Deletes it from this browser and stops sending it. Others keep what they received.</small>
+</dialog>
 <dialog id="chatSettings" aria-labelledby="chatSettingsTitle">
   <form id="chatForm" autocomplete="off" novalidate>
     <h2 id="chatSettingsTitle"></h2>

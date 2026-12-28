@@ -149,6 +149,15 @@ class MessageHistory {
     return this.labelThread(id, label);
   }
 
+  remove(message) {
+    if (!this.order.delete(message)) return;
+    const thread = this.chat(message.id);
+    thread.messages.splice(thread.messages.indexOf(message), 1);
+    if (message.unread) thread.unread--;
+    if (!thread.messages.length && !thread.draft && !thread.sending) this.chats.delete(message.id);
+    return this.write(s => s.delete(message.seq));
+  }
+
   forget(id) {
     const thread = this.chats.get(id);
     if (!thread) return;

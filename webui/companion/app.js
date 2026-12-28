@@ -440,6 +440,12 @@
       for (const [ack, waiting] of pending) if (waiting === message) pending.delete(ack);
     }
 
+    // No next try. An answer to one that went out still counts.
+    stop(message) {
+      this.tries.delete(message);
+      refreshDelivery(message);
+    }
+
     // The next try: the same time and text with the next number, so that the other side shows the message once.
     async again(message) {
       const step = this.tries.get(message).shift();
@@ -452,10 +458,16 @@
           await this.refreshContact(contact.key);
           contact = messageContact(message);
         }
-        if (message.status !== "Sent" || !archive.order.has(message)) return this.settle(message);
         if (!contact) throw Error(T`Contact no longer available.`);
         const path = storedPath(contact);
-        const response = await this.transmit(message,cmd.direct(message.id,message.time,message.body,attempt),6);
+        const response = await this.transmit(message,cmd.direct(message.id,message.time,message.body,attempt),6,
+          () => message.status === "Sent" && archive.order.has(message) && this.tries.has(message));
+        // Confirmed, stopped or deleted meanwhile.
+        if (!response) {
+          this.settle(message);
+          if (message.status === "Sent") await archive.status(message,"Sent · no confirmation");
+          return refreshDelivery(message);
+        }
         message.attempt = attempt;
         message.outPath = path;
         // Each try is a packet of its own.
@@ -465,7 +477,7 @@
       } catch (error) {
         if (link !== this) return;
         this.settle(message);
-        await archive.status(message,"Sent · no confirmation");
+        if (message.status === "Sent") await archive.status(message,"Sent · no confirmation");
       }
       refreshDelivery(message);
     }
@@ -1364,9 +1376,38 @@
       retry = status !== "Confirmed" && !link?.watching.has(message) &&
         (typeof id === "number" || status === "Sent · no confirmation");
     }
+    if (status === "Sent" && link?.tries.get(message)?.length) {
+      meta.append(" · ",action(T`Stop trying`,() => link?.stop(message),"inline stop"));
+    }
     if (retry && !$("compose").hidden) {
       meta.append(" · ",action(T`Resend`,() => send(id,message.body,true),"inline resend"));
     }
+    meta.append(" · ",moreButton(message));
+  }
+
+  function moreButton(message) {
+    const button = element("button","⋯","inline more");
+    button.title = T`More about this message`;
+    button.setAttribute("aria-label",button.title);
+    button.setAttribute("aria-haspopup","dialog");
+    button.onclick = () => openMessage(message);
+    return button;
+  }
+
+  function openMessage(message) {
+    $("messageText").textContent = message.body;
+    $("deleteMessage").onclick = () => run($("deleteMessage"),async () => {
+      $("messageView").close();
+      // One that waits for its turn does not go out any more.
+      message.deleted = true;
+      link?.settle(message);
+      link?.watching.delete(message);
+      const saved = archive.remove(message);
+      renderChat(true);
+      $("log").focus({preventScroll:true});
+      await saved;
+    });
+    $("messageView").showModal();
   }
 
   // Update just the affected bubble so new repeats don't rebuild the chat log.
@@ -1464,9 +1505,10 @@
         if (!message.status) meta.append(...regionMark(message));
         if (message.snr != null) meta.append(" · SNR " + message.snr + " dB");
         if (split > 0 && target) meta.append(" · ",mention(sender,"reply",T`Reply`));
+        if (!message.status) meta.append(" · ",moreButton(message));
         row.append(meta);
         log.append(row);
-        const kind = ["sender","reply"].find(name => focused.classList.contains(name));
+        const kind = ["sender","reply","more"].find(name => focused.classList.contains(name));
         if (row.dataset.seq === messageFocus) row.querySelector(kind ? "." + kind : ".path, .resend")?.focus({preventScroll:true});
       }
       if (!thread.messages.length) log.append(element("p", T`No messages yet.`));
@@ -1565,7 +1607,7 @@
     } else delete thread.sending;
     try {
       if (!current) throw Error(T`Wait for the radio to reconnect.`);
-      const response = await current.transmit(message,data,group ? 0 : 6);
+      const response = await current.transmit(message,data,group ? 0 : 6,() => !message.deleted);
       if (!archive.order.has(message)) return;
       // Over a known path: twice, then forget it and flood twice. Without one: three floods.
       if (!group) current.tries.set(message,message.outPath && !response.flood ? ["same","reset","same"] : ["same","same"]);
@@ -1582,7 +1624,7 @@
       // There is no Resend under Archived threads, so say where the message is.
       if (message.archived) error.message += T` Your message is with the old channel, under Archived threads.`;
       // The history was cleared meanwhile, so no bubble keeps the text.
-      else if (!archive.order.has(message)) {
+      else if (!archive.order.has(message) && !message.deleted) {
         const current = archive.chat(id);
         current.draft = current.draft ? body + " " + current.draft : body;
         if (active === id) $("body").value = current.draft;

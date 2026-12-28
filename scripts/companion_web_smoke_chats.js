@@ -238,6 +238,52 @@ const cases = {
     await bubble(page, "from Utrecht").getByText("nl-ut", {exact:true}).waitFor();
   },
 
+  async "stop the tries of a direct message"(page) {
+    await enter(page);
+    await radio({confirms:Array(8).fill(false), estimate:300});
+    await chat(page, "River");
+    await page.fill("#body", "Hello?");
+    await page.press("#body", "Enter");
+    await bubble(page, "Hello?").getByText(/try 2/).waitFor();
+    await bubble(page, "Hello?").getByText("Stop trying", {exact:true}).click();
+    const tries = () => page.evaluate(() => window.sent.filter(data => data[0] === 2).length);
+    const before = await tries();
+    assert.equal(await bubble(page, "Hello?").getByText("Stop trying").count(), 0);
+    await bubble(page, "Hello?").getByText(/no confirmation/).waitFor();
+    await page.waitForTimeout(2500);
+    assert.equal(await tries(), before);
+    await radio({confirms:[]});
+  },
+
+  async "delete a message from this browser"(page) {
+    await enter(page);
+    await radio({confirms:Array(8).fill(false), estimate:300});
+    await chat(page, "River");
+    const remove = async text => {
+      await bubble(page, text).locator(".more").click();
+      await page.locator("#messageText").getByText(text).waitFor();
+      await page.click("#deleteMessage");
+      await bubble(page, text).waitFor({state:"detached"});
+    };
+    await page.fill("#body", "A mistake");
+    await page.press("#body", "Enter");
+    await bubble(page, "A mistake").getByText(/· Sent/).waitFor();
+    await remove("A mistake");
+    // Nothing of it goes out any more.
+    const tries = () => page.evaluate(() => window.sent.filter(data => data[0] === 2).length);
+    const before = await tries();
+    await page.waitForTimeout(2500);
+    assert.equal(await tries(), before);
+    await remove("Are you at the trailhead?");
+    await radio({confirms:[]});
+
+    await page.reload();
+    await connected(page);
+    await chat(page, "River");
+    assert.equal(await bubble(page, "A mistake").count(), 0);
+    assert.equal(await bubble(page, "trailhead").count(), 0);
+  },
+
   async "a temporary radio, and back"(page) {
     await enter(page);
     assert(await page.isHidden("#tempNotice"));

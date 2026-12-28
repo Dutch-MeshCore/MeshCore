@@ -167,6 +167,9 @@ aside, #settingsIndex, .listing { background:var(--card); border-right:1px solid
 button.inline { display:inline; min-height:1.5rem; padding:0; border:0; font:inherit; color:var(--blue); text-underline-offset:.2em }
 .inline:hover, button.path, button.resend { text-decoration:underline }
 button.resend { font-weight:650 }
+button.more { padding:0 .375rem; font-weight:700 }
+#messageView > * + * { margin-top:1rem }
+#messageText { white-space:pre-wrap; max-height:30dvh; overflow:auto; color:var(--muted) }
 button.sender { font-size:.875rem; font-weight:650; text-align:left }
 #node, #title, .line strong, .line small, button.contactName { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 button.contactName { color:inherit }

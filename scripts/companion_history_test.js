@@ -26,7 +26,26 @@ async function load(key = first) {
   return history;
 }
 
+async function removing() {
+  const history = await load("remove");
+  const rows = ["one", "two", "three"].map((body, i) => ({id:i < 2 ? peer : 0, time:50 + i, body, sender:null}));
+  for (const row of rows) await history.append(row);
+  await history.remove(rows[0]);
+  await history.remove(rows[0]);
+  assert.equal(history.chat(peer).unread, 1);
+  assert.deepEqual(history.chat(peer).messages, [rows[1]]);
+  await history.save(rows[0]);
+  await history.remove(rows[2]);
+  assert(!history.chats.has(0));
+  assert.deepEqual((await load("remove")).chat(peer).messages.map(m => m.body), ["two"]);
+  // A chat with a draft stays.
+  history.chat(peer).draft = "later";
+  await history.remove(rows[1]);
+  assert.equal(history.chat(peer).draft, "later");
+}
+
 async function test() {
+  await removing();
   let history = await load();
   const direct = {id:peer, time:45, body:"hello", sender:null};
   const pathInfo = {path:66, snr:-2.75, rx:{hashes:["1122","0304"],rssi:-91}, outPath:["7f"]};
