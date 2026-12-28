@@ -226,7 +226,9 @@ void setup() {
 #endif
 
 // add bluetooth interface
-#if defined(BLE_PIN_CODE)
+#if defined(BLE_PIN_CODE) && defined(DMC_COMPANION_WEB)
+  companionBluetoothAdd(interface_manager, the_mesh.dmcBluetoothOn());
+#elif defined(BLE_PIN_CODE)
   char *prefix = BLE_NAME_PREFIX;
   char *ble_name = the_mesh.getNodePrefs()->node_name;
   if (the_mesh.getNodePrefs()->ble_name[0]) {

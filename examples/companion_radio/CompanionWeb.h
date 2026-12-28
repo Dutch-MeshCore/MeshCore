@@ -13,4 +13,7 @@ void companionWebBegin(CompanionInterfaces& interfaces, const char* version, boo
 // From the main loop. `wifi_on`: Wi-Fi was started in this session.
 void companionWebLoop(const char* node_name, bool wifi_on);
 
+// Bluetooth, which starts when it is switched on. Before MyMesh::startInterface().
+void companionBluetoothAdd(CompanionInterfaces& interfaces, bool on);
+
 #endif

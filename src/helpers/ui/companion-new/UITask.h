@@ -119,7 +119,7 @@ public:
 #endif
 
   BaseChatMesh* getMesh() const { return the_mesh; }
-  uint32_t getBLEPin() const  { return _ble_pin; }
+  uint32_t getBLEPin() const  { return isBluetoothEnabled() ? _ble_pin : 0; }   // DMC: no pin when it is off
 
   bool isBuzzerQuiet() { 
 #ifdef PIN_BUZZER

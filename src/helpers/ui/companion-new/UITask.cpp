@@ -37,6 +37,7 @@
 
 #include "icons.h"
 #include "../DmcBootLogo.h"
+#include "../ScreenSwitches.h"
 
 class SplashScreen : public UIScreen {
   UITask* _task;
@@ -119,6 +120,7 @@ class HomeScreen : public UIScreen {
 #ifdef BLE_PIN_CODE
     BLUETOOTH,
 #endif
+    SWITCHES, LAST_SWITCH = SWITCHES + SCREEN_SWITCHES - 1,   // DMC
     ADVERT,
 #if ENV_INCLUDE_GPS == 1
     GPS,
@@ -489,6 +491,8 @@ public:
       display.setTextSize(1);
       display.drawTextCentered(display.width() / 2, 64 - 11, "toggle: " PRESS_LABEL);
 #endif
+    } else if (_page >= HomePage::SWITCHES && _page <= HomePage::LAST_SWITCH) {   // DMC
+      drawScreenSwitch(display, _page - HomePage::SWITCHES, "toggle: " PRESS_LABEL);
     } else if (_page == HomePage::ADVERT) {
       display.setColor(UIColor::corp_blue);
       display.drawXbm((display.width() - 32) / 2, 18, advert_icon, 32, 32);
@@ -705,6 +709,10 @@ public:
     }
 #ifdef BLE_PIN_CODE
     if (c == KEY_ENTER && _page == HomePage::BLUETOOTH) {
+#ifdef DMC_COMPANION_WEB
+      _task->showAlert(toggleScreenBluetooth(), 800);
+      return true;
+#endif
       if (_task->isBluetoothEnabled()) {  // toggle Bluetooth on/off
         _task->disableBluetooth();
       } else {
@@ -713,6 +721,10 @@ public:
       return true;
     }
 #endif
+    if (c == KEY_ENTER && _page >= HomePage::SWITCHES && _page <= HomePage::LAST_SWITCH) {   // DMC
+      _task->showAlert(toggleScreenSwitch(_page - HomePage::SWITCHES), 800);
+      return true;
+    }
     if (c == KEY_ENTER && _page == HomePage::ADVERT) {
       _task->notify(UIEventType::ack);
 

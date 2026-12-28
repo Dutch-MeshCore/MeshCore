@@ -44,6 +44,7 @@ public:
   bool web_login = false;    // does the page ask for the web password?
   bool had_wifi = false;     // a network was set before, see MeshcomodPrefs.h
 #ifdef DMC_COMPANION_WEB
+  bool ble_on = false;       // CompanionBluetooth.h
   // CompanionClock.h. The numbers are those of a repeater.
   bool ntp_on = false;
   char ntp_server[CCLOCK_SERVER_MAX] = "";   // empty: the default
@@ -68,6 +69,7 @@ protected:
 #ifdef DMC_COMPANION_WEB
     def("web", web_on);
     def("web_login", web_login);
+    def("ble", ble_on);
     def("ntp", ntp_on);
     def("ntp_srv", ntp_server, sizeof(ntp_server));
     def("clk_mesh", clock_mesh);

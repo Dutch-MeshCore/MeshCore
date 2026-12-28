@@ -133,6 +133,9 @@ bool MyMesh::dmcWebCommand(const char* command, uint32_t sender_timestamp, char*
     }
   }
 
+#ifdef BLE_PIN_CODE
+  if (dmcBluetoothCommand(command, reply)) return true;
+#endif
   const WebCommandParsed c = parseWebCommand(command);
   if (c.cmd == WebCommand::None) return false;
   if (!webCommandAllowed(c.cmd, origin)) {

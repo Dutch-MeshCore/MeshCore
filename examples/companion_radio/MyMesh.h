@@ -158,6 +158,7 @@ protected:
   CompanionSamples _samples;
   bool dmcWebCommand(const char* command, uint32_t sender_timestamp, char* reply);
   bool dmcSetWebLogin(bool on);
+  bool dmcBluetoothCommand(const char* command, char* reply);   // CompanionBluetoothHook.cpp
   void dmcWebHold(bool on);
 
   // DMC clock (CompanionClockHook.cpp)
@@ -262,6 +263,11 @@ public:
   bool dmcWebEnabled() const { return _cnet.web_on; }
   bool dmcWebLogin() const { return _cnet.web_login; }
   bool dmcFilterEnabled() const { return _cfilter.isEnabled(); }
+  bool dmcSwitchOn(uint8_t which) const;   // the switch pages of the screen (CompanionScreen.cpp)
+  void dmcRunLocal(const char* command);
+#ifdef DMC_COMPANION_WEB
+  bool dmcBluetoothOn() const { return _cnet.ble_on; }
+#endif
 
 private:
   void writeOKFrame();

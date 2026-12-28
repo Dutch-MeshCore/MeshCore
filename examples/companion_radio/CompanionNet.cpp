@@ -23,6 +23,7 @@ void CompanionNetPrefs::reset() {
   web_login = false;
   had_wifi = false;
 #ifdef DMC_COMPANION_WEB
+  ble_on = false;
   ntp_on = clock_mesh = false;
   ntp_server[0] = '\0';
   clock_quorum = MeshClock::QUORUM_DEFAULT;
