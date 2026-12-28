@@ -34,9 +34,11 @@ WAITING = bytes([0x83])
 OK = bytes([0])
 UNSUPPORTED = bytes([1, 1])
 MISSING = bytes([1, 2])
+STORAGE = bytes([1, 5])
+DISABLED = bytes([15])
 INVALID = bytes([1, 6])
 # Command codes this mock knows. Any other code gets "unsupported command", as on the radio.
-COMMANDS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 26, 27, 29, 30, 31, 32,
+COMMANDS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 26, 27, 29, 30, 31, 32,
             36, 37, 38, 39, 40, 41, 42, 43, 50, 51, 52, 54, 55, 56, 57, 58, 59, 60, 61, 63, 64, 66}
 ONLY_LOCAL = "ERR: only over USB or Bluetooth"
 # CompanionWebServer.cpp and CompanionWebRequestLimit.h.
@@ -180,10 +182,12 @@ class Radio:
         self.clients = {} if clients is None else clients
         self.settings = {"buzzer": "on", "ui.auto_off_delay": "15", "ui.auto_off_keep_msgs": "0",
                          "ui.auto_off_blank": "0", "ui.show_clock": "0", "ui.backlight_delay": "15", "ui.backlight_on_keys": "0",
-                         "ui.backlight_on_msgs": "0", "ui.gps_action": "toggle",
+                         "ui.backlight_on_msgs": "0", "ui.gps_action": "toggle", "ui.nd_name": "1", "ui.max_partial": "0",
                          "af": "1", "dutycycle": "50.0% (manual)", "int.thresh": "0", "rxdelay": "0", "multi.acks": "0", "cad": "on",
                          "radio.rxgain": "on", "radio.fem.rxgain": "on", "wifi.ssid": "Trail Wi-Fi",
                          "wifi.enabled": "1", "tz.offset": "1.0", "snmp": "off"}
+        self.gps = {"on": True, "period": 60, "firstfix": 0}  # None: a board without
+        self.multiplier, self.battery = 1.5, 3910  # 0: a board without. The voltage goes with it.
         self.web = True  # web.enabled, see Mock.set_web
         self.login = True  # web.login, see Mock.set_login
         self.on_web = self.on_login = None
@@ -223,6 +227,11 @@ class Radio:
                   contact(3, "Camp", 3, 1, 1, place=(47.47, -122.32)),
                   contact(5, "Weather Station", 4, 0, prefix=b"\x03\x03", place=(0, 0))]
         self.people = {row[:32]: row for row in people}
+        # The radio stores its contacts some seconds after the last change, and loads them again with another key.
+        self.stored_people, self.unstored = self.people.copy(), None
+        self.store_delay = 5
+        # A made-up key. The public one does not really follow from it. keys: what the firmware does with 23 and 24.
+        self.private, self.key, self.keys = bytes([0x5e]) * 64, bytes([99]) * 32, "on"
         # Last advert routes remain available independently of outbound resets.
         self.adverts = self.people.copy()
         self.anon_slots = set()
@@ -250,6 +259,23 @@ class Radio:
     def store(self, row):
         self.stored += 1
         self.history.append((self.stored, row))
+
+    def changed_people(self):
+        """Call before a change: what was due is stored by now."""
+        if self.unstored and time.monotonic() >= self.unstored:
+            self.stored_people, self.unstored = self.people.copy(), None
+
+    def import_key(self, key):
+        """CMD_IMPORT_PRIVATE_KEY."""
+        public = hashlib.sha256(key).digest()
+        if not any(key) or public[0] in (0, 255) or self.keys == "invalid":
+            return INVALID
+        if self.keys == "full":
+            return STORAGE
+        self.private, self.key = key, public
+        self.changed_people()
+        self.people, self.unstored = self.stored_people.copy(), None
+        return OK
 
     def next_message(self, client):
         # MyMesh::getNextFromHistoryForClient. A new id starts at the oldest message.
@@ -633,6 +659,41 @@ class Radio:
             return f"> web={where} browsers={len(self.clients)} free=91816 block=40960 lowest=30000"
         return None
 
+    def gps_command(self, words):
+        """CommonGpsPrefs::handleCommand, with a position that was found a while ago."""
+        gps = self.gps
+        if not gps:
+            return "Error, gps provider not found"
+        mode = f"periodic ({gps['period']}s)" if gps["period"] else "continuous"
+        if not words:
+            return f"> on, waiting, 7 sats 3m ago, {mode}" if gps["on"] else f"> off, {mode}"
+        key, value = (words + [""])[:2]
+        if key in ("on", "off"):
+            gps["on"] = key == "on"
+        elif key == "fix":
+            return "> Fix 3m ago (7 sat): 47.500000, -122.250000"
+        elif key == "once":
+            return "OK - waking gps"
+        elif key in ("period", "firstfix"):
+            if not value:
+                return f"> {gps[key]}" if gps[key] else "> 0 (" + ("continuous" if key == "period" else "no limit") + ")"
+            gps[key] = int(value)
+            gps["on"] = gps["on"] or key == "period"
+        else:
+            return "Unknown command"
+        return "OK"
+
+    def adc_command(self, value):
+        if not self.multiplier:
+            return "Error: unsupported"
+        if not value:
+            return f"> {self.multiplier:.3f}"
+        if not 0 <= float(value) <= 10:
+            return "Error, must be from 0 to 10"
+        before, self.multiplier = self.multiplier, float(value) or 1.5
+        self.battery = round(self.battery * self.multiplier / before)
+        return f"OK - multiplier set to {self.multiplier:.3f}" if float(value) else "OK - using default board multiplier"
+
     def cli(self, line, data):
         """The replies of MyMesh::handleCommand and the V4 board for what the page sends."""
         verb, key, value = (line.split(" ", 2) + ["", ""])[:3]
@@ -643,6 +704,10 @@ class Radio:
             return self.temp_radio(line[10:])
         if line == "get tempradio":
             return self.temp_state()
+        if verb == "gps":
+            return self.gps_command(line.split()[1:])
+        if key == "adc.multiplier" and verb in ("get", "set"):
+            return self.adc_command(value)
         if verb in ("get", "set") and key in UNSUPPORTED_KEYS:
             return "Error: unsupported"
         if line.split(" ")[0] == "filter":
@@ -679,6 +744,9 @@ class Radio:
         }
         if line in replies:
             return replies[line]
+        if line in ("get ui.auto_off_delay", "get ui.backlight_delay") and key in self.settings:
+            seconds = int(self.settings[key])
+            return f"> {seconds} seconds" if seconds >= 0 else "> always on (-1)" if seconds == -1 else "> disabled (<-1)"
         if verb == "get" and key in self.settings and not value:
             return "> " + self.settings[key]
         if line.startswith("set name ") and 0 < len(data[9:]) <= 31:
@@ -734,7 +802,7 @@ class Radio:
                                 b"3 Dec 2026", b"ESP32 Mock", b"1.0 mock", self.repeat, self.path_mode)]
         if code == 1 and len(arg) >= 7:
             self.start_app(arg, writer)
-            return [struct.pack("<BBbB32s", 5, 1, self.power, 22, bytes([99])*32) + self.location +
+            return [struct.pack("<BBbB32s", 5, 1, self.power, 22, self.key) + self.location +
                     bytes([self.multi, self.policy, self.telemetry, self.manual]) + self.params + self.name]
         if code == 4:
             rows = [row for key, row in self.people.items() if key not in self.anon_slots]
@@ -810,10 +878,10 @@ class Radio:
         if code == 5:
             return [struct.pack("<BI", 9, now() + self.clock_offset)]
         if code == 39 and arg == bytes(3):
-            return [bytes([139, 0]) + bytes([99])*6 + bytes.fromhex("00 74 0187 00 67 00d2 01 68 69")]
+            return [bytes([139, 0]) + self.key[:6] + bytes.fromhex("00 74 0187 00 67 00d2 01 68 69")]
         if code == 56 and len(arg) == 1:
             if arg[0] == 0:
-                return [struct.pack("<BBHIHB", 24, 0, 3910, int(time.monotonic() - self.start), 0, 0)]
+                return [struct.pack("<BBHIHB", 24, 0, self.battery, int(time.monotonic() - self.start), 0, 0)]
             if arg[0] == 1:
                 return [struct.pack("<BBhbbII", 24, 1, -117, -92, -11, *self.air)]
             if arg[0] == 2:
@@ -836,7 +904,7 @@ class Radio:
         if code == 64:
             return [bytes([28]) + self.scope]
         if code == 20:
-            return [struct.pack("<BHII", 12, 3910, 112, 1024)]
+            return [struct.pack("<BHII", 12, self.battery, 112, 1024)]
         if code == 31 and len(arg) == 1:
             return [bytes([18]) + arg + self.slots[arg[0]] if arg[0] < len(self.slots) else MISSING]
         if code == 32 and len(arg) == 49 and arg[0] < len(self.slots):
@@ -844,10 +912,17 @@ class Radio:
             if any(arg[1:]) and (not any(secret) or name[-1] or not name[0]):
                 return [INVALID]
             self.slots[arg[0]] = arg[1:]
+        elif code in (23, 24) and self.keys == "off":
+            return [DISABLED]
+        elif code == 23:
+            return [bytes([14]) + self.private]
+        elif code == 24 and len(arg) == 64:
+            return [self.import_key(arg)]
         elif code in (13, 15, 16, 30):
             if arg not in self.people:
                 return [MISSING]
             row = self.people[arg]
+            self.changed_people()
             if code == 30:
                 return [bytes([3]) + row]
             if code == 13:
@@ -855,8 +930,12 @@ class Radio:
             if code == 15:
                 del self.people[arg]
                 self.anon_slots.discard(arg)
+            if code in (13, 15):
+                self.unstored = time.monotonic() + self.store_delay
         elif code == 9 and len(arg) in (143, 147):
+            self.changed_people()
             self.people[arg[:32]] = arg if len(arg) == 147 else arg + struct.pack("<I", now())
+            self.unstored = time.monotonic() + self.store_delay
         elif code == 8 and 1 <= len(arg) <= 31:
             self.name = arg
         elif code == 14 and len(arg) == 8:
@@ -1158,6 +1237,17 @@ class Mock:
             for n in range(order["contacts"]):
                 row = contact(9, f"Person {n:03}", 1, 255, prefix=b"\x40" + struct.pack(">H", n))
                 self.radio.people[row[:32]] = row
+        if "private" in order:
+            self.radio.private = bytes.fromhex(order["private"])
+        if "keys" in order:
+            self.radio.keys = order["keys"]  # off, invalid or full
+        if order.get("bare"):
+            # A board without screen, buzzer, GPS and battery meter.
+            radio = self.radio
+            radio.settings = {key: value for key, value in radio.settings.items() if key != "buzzer" and not key.startswith("ui.")}
+            radio.gps, radio.multiplier = None, 0
+        if "store_delay" in order:
+            self.radio.store_delay = order["store_delay"]  # adverts keep coming in
         if "store" in order:
             # Messages of the first contact, all at once.
             for body in order["store"]:

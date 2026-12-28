@@ -76,14 +76,14 @@ const page = read("index.html").replace(/<!--[\s\S]*?-->|<(script|style)[\s\S]*?
 const plain = text => text.replace(/\s+/g, " ").replace(/&amp;/g, "&").trim();
 const inPage = new Set([...page.matchAll(/>([^<]+)</g), ...page.matchAll(/(?:placeholder|title|aria-label)="([^"]*)"/g)].map(m => plain(m[1])));
 // The same in each language, or an example of what to type.
-const same = /^$|^[^A-Za-z]*$|DutchMeshCore|MeshCore Companion|^dmc$|^\/ companion$|MHz ·|^get web\.password$|^(stable|dev|help|copy|clear|run|Bluetooth|SNMP|&gt;)$|^(Quick action|Console output|Command suggestions|Run command)$|^A1B2(C3D4)?$|^011E,|^Bot\*$|^\^!ping$|^#|OpenStreetMap contributors/;
+const same = /^$|^[^A-Za-z]*$|DutchMeshCore|MeshCore Companion|^dmc$|^\/ companion$|MHz ·|^get web\.password$|^(stable|dev|help|copy|clear|run|Bluetooth|GPS|SNMP|&gt;)$|^(Quick action|Console output|Command suggestions|Run command)$|^A1B2(C3D4)?$|^011E,|^Bot\*$|^\^!ping$|^#|OpenStreetMap contributors|^meshcore:\/\/$/;
 assert.deepEqual([...inPage].filter(text => !keys.has(text) && !same.test(text)), []);
 
 // Made of parts, so not found above: T("..."), T.count and the words that are kept with a message.
-const built = /^\{\} (minute|message|node|result|hop|repeat|path|saved contact|contact)s?$|^(Switch to|Back to|Choose a) |^(Sent|Confirmed|Failed|Send uncertain|Sending…|Sent · no confirmation|connected|disconnected|Hashtag|Public|Shared key)$/;
+const built = /^\{\} (minute|rule|message|node|result|hop|repeat|path|saved contact|contact)s?$|^(Switch to|Back to|Choose a) |^(Sent|Confirmed|Failed|Send uncertain|Sending…|Sent · no confirmation|connected|disconnected|Hashtag|Public|Shared key)$/;
 const all = new Set([...inScripts, ...inPage]);
 assert.deepEqual([...keys].filter(key => !all.has(key) && !built.test(key)), []);
-for (const [, noun] of source.matchAll(/countLabel\([^"()]*(?:\([^)]*\))?[^"()]*"([a-z ]+)"\)/g)) {
+for (const [, noun] of source.matchAll(/(?:countLabel|T\.count)\([^"()]*(?:\([^)]*\))?[^"()]*"([a-z ]+)"\)/g)) {
   assert(keys.has("{} " + noun) && keys.has("{} " + noun + "s"), noun);
 }
 

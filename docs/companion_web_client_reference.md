@@ -67,6 +67,7 @@ everyone on the network can ask for it, as an app on port 5000 always could.
 | Remove chat | Above the chat of an unknown sender: deletes its messages from this browser. |
 | Chat settings | A region, a path hash size and mute for one chat, see below. |
 | Region of a message | Under a message, when the page knows it: the region of the radio, those of your chats, and `nl` with the provinces. A message that came in while the page was closed does not show it. |
+| Share and add | A contact, a channel or this radio as a `meshcore://` link with a QR code, and "Paste a link" to add one. See below. |
 | Block a sender | "⋯" under a channel message, then "Block". Messages with that name are hidden in all channels and not counted, in this browser only. The line under the name of the channel shows how many, and opens the list to unblock. |
 | Quick messages | "+" beside the message field. Write your own short texts, one on each line. A tap puts one in your message; you send it yourself. This browser keeps them. |
 | Positions | `52.0908,5.1222` in a message, with three decimals or more, opens the map there. "Position of this radio" under "+" puts your own in the message. |
@@ -81,6 +82,8 @@ everyone on the network can ask for it, as an app on port 5000 always could.
 | Default Region | The region that your messages carry, such as `nl-nh`. The name is enough: the key follows from it, as on a repeater. Names that start with `$` (private regions) are refused: repeaters cannot store a key for them yet. |
 | Message Filter | The [receive filter](companion_filter_reference.md) as a form, with counters. |
 | Filter Templates | Ready-made filter settings, see below. |
+| Screen and Buzzer, GPS, Battery | Forms for the board itself, under Settings. The page asks for them when you open Settings and shows only what the radio answers. See below. |
+| Save and Restore | The settings of the radio as a file, see below. |
 | Firmware Update | The radio looks for a new version and installs it by itself. |
 | Language | English, Dutch or German. Starts with the language of the browser. |
 
@@ -161,6 +164,17 @@ of its own in between. The later tries of a direct message keep the region and s
 the radio does not confirm that they are back, the page makes a new connection, which starts with the
 region of the radio. The line under the name of the chat shows what differs from the radio.
 
+### Links and QR codes
+
+"Share link" at a contact or channel, and "Share this radio" above the contacts, show a link and its QR code in the
+[form that the MeshCore app reads](qr_codes.md). The page makes the code itself, without another server. Anyone with
+the link of a channel can read that channel. When the chat has a region of its own, the link has its name too.
+
+"Paste a link" is above the contacts and the channels. The page first shows what the link holds, and adds it after your
+"Add". The region in a link goes into the settings of that chat, in this browser. The older links with a whole advert in
+hex work too. A browser cannot use the camera on a page over HTTP: scan with the camera app of the phone and copy the
+link.
+
 ### Filter templates
 
 In Settings, Filter Templates, "Get templates" loads the templates for companions from the
@@ -178,8 +192,47 @@ A template holds values and no commands. The page checks each value and makes th
 
 ---
 
-Passwords can be changed on the page, not read. Messages are kept by the browser, until you clear
-them there.
+### Screen, GPS and battery
+
+- **Screen and Buzzer**: the buzzer, how long the screen stays on, the clock, the names in the list of nearby nodes,
+  what the GPS button does, the backlight and e-paper. The radio does not say which kind of screen it has, so the last
+  two are also there on a screen without them, where they do nothing. The commands are in
+  [companion_cli.md](companion_cli.md).
+- **GPS**: on or off, how often it looks for the position, when it gives up the first search, and what it found last.
+  These replace `gps` and `gps_interval` under Custom Variables. A radio that does not answer `gps` keeps those.
+- **Battery**: type the voltage that a meter shows. The page takes the multiplier of the radio (`adc.multiplier`), times
+  that voltage, divided by what the radio measures at that moment. More than twice or less than half of what the radio
+  measures is refused as a typing error. "Back to the value of the board" undoes it.
+
+### Save and Restore
+
+In Settings, "Save to file" makes one file with what you tick: name, default region, message filter, contacts,
+channels, tuning and radio settings. The file holds the keys of your channels, so whoever has it can read them. The web
+password, the Wi-Fi password, the Bluetooth PIN, the SNMP community and passwords of repeaters are never in it. A file
+that has them anyway is used without them, and the page says so.
+
+"Load from file" shows for each part what is on the radio now and what is in the file. Nothing changes until "Restore".
+Contacts and channels are only added, never removed. The filter of the file replaces the one on the radio. Radio
+settings go last. When the radio refuses something, the page goes on with the rest and says at the end what did not
+work. Then it connects again to show what the radio has. A file can be 1 MB at most.
+
+The private key is a choice of its own, never ticked by itself:
+
+- **With this key someone can pose as your radio and read its direct messages.** The page asks once more before it
+  saves the key, and the name of the file then ends in `-with-private-key`. The page has no encryption, so do this only
+  on a network you trust. The page asks the radio for the key at that moment and keeps no copy.
+- Restoring it makes the radio the node in the file. Its present identity is lost, unless you saved it first. Do not use
+  two radios with the same key at the same time.
+- The radio loads its contacts from storage again when it gets another key. The page first waits six seconds, so that
+  the radio can store them, and puts back what is missing after that.
+- The browser keeps messages per identity, so those of the old one do not show up under the new one.
+
+A region is saved by its name. One that has a key of its own is left out, and the page says so.
+
+---
+
+Passwords can be changed on the page, not read. The private key only leaves the radio in a file that you save.
+Messages are kept by the browser, until you clear them there.
 
 ---
 

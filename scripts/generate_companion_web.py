@@ -41,6 +41,10 @@ ASSETS = {
     '<script src="tempradio.js"></script>': ("tempradio.js", "script"),
     '<script src="regions.js"></script>': ("regions.js", "script"),
     '<script src="chatoptions.js"></script>': ("chatoptions.js", "script"),
+    '<script src="backup.js"></script>': ("backup.js", "script"),
+    '<script src="hardware.js"></script>': ("hardware.js", "script"),
+    '<script src="qr.js"></script>': ("qr.js", "script"),
+    '<script src="share.js"></script>': ("share.js", "script"),
     '<script src="console.js"></script>': ("console.js", "script"),
     '<script src="admin.js"></script>': ("admin.js", "script"),
     '<script src="map.js"></script>': ("map.js", "script"),
@@ -164,7 +168,7 @@ def header(digest, gz, page, symbol="COMPANION_WEB_UI"):
 
 
 # Flash budget for the gzipped page; served from flash, so it costs no RAM.
-BUDGET = 144 * 1024
+BUDGET = 160 * 1024
 
 
 def generate_asset(output, digest, source, symbol, label, budget, check, emit):

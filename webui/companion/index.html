@@ -138,6 +138,8 @@ try {
         <div class="actions">
           <button id="newContact" class="primary" data-icon="plus" aria-haspopup="dialog">Add by public key</button>
           <button id="discover" data-icon="tower" aria-haspopup="dialog" hidden>Discover nearby</button>
+          <button id="pasteContact" aria-haspopup="dialog">Paste a link</button>
+          <button id="shareSelf" data-icon="qr" aria-haspopup="dialog">Share this radio</button>
         </div>
       </div>
       <div class="bar" id="sorting">
@@ -163,6 +165,7 @@ try {
           <h2 class="grow" data-icon="hash">Channels</h2>
           <button id="newChannel" class="primary" data-icon="plus" aria-haspopup="dialog">Join a channel</button>
         </div>
+        <div class="actions"><button id="pasteChannel" aria-haspopup="dialog">Paste a link</button></div>
         <small id="capacity" role="status"></small>
       </div>
       <ul id="groups" aria-label="Channels"></ul>
@@ -473,6 +476,45 @@ try {
         <button class="primary">Save SNMP</button>
         <output></output>
       </form>
+      <form class="panel" id="screen" hidden>
+        <h3>Screen and Buzzer</h3>
+        <label class="check"><input id="buzzerOn" type="checkbox">Buzzer</label>
+        <label>Screen off after (seconds)<input id="screenOff" type="number" min="0" max="3600" required><small>0 keeps it on.</small></label>
+        <label class="check"><input id="screenClock" type="checkbox">Show the clock</label>
+        <label class="check"><input id="screenNames" type="checkbox">Names in the list of nodes nearby</label>
+        <label>GPS button<select id="screenGps"><option value="toggle">Turns the GPS on or off</option><option value="once">Finds the position once</option></select></label>
+        <div id="screenMore">
+          <h4>Backlight and e-paper</h4>
+          <small>Only for screens that have them.</small>
+          <label>Backlight<select id="lightTime"></select></label>
+          <label class="check"><input id="lightKeys" type="checkbox">Light when a key is pressed</label>
+          <label class="check"><input id="lightMessages" type="checkbox">Light for a new message</label>
+          <label class="check"><input id="paperBlank" type="checkbox">Clear the e-paper when the screen goes off</label>
+          <label class="check"><input id="paperKeep" type="checkbox">But leave a message on it</label>
+          <label>Quick e-paper updates before a full one<input id="paperPartial" type="number" min="0" max="255" required></label>
+        </div>
+        <button class="primary">Save</button>
+        <output></output>
+      </form>
+      <form class="panel" id="gps" hidden>
+        <h3>GPS</h3>
+        <dl id="gpsState"></dl>
+        <label class="check"><input id="gpsOn" type="checkbox">GPS on</label>
+        <label>Find the position every (seconds)<input id="gpsPeriod" type="number" min="0" max="86400" required><small>0 keeps the GPS on all the time, which takes more battery.</small></label>
+        <label>Give up the first search after (seconds)<input id="gpsLimit" type="number" min="0" max="86400" required><small>0 never gives up.</small></label>
+        <button class="primary">Save GPS</button>
+        <div class="actions"><button id="gpsOnce" type="button">Find position now</button><button id="gpsRefresh" type="button" data-icon="refresh">Refresh</button></div>
+        <output></output>
+      </form>
+      <form class="panel" id="battery" autocomplete="off" hidden>
+        <h3>Battery</h3>
+        <dl id="batteryState"></dl>
+        <p>Does the radio show another voltage than a meter on the battery? Then type what the meter shows.</p>
+        <label>Measured voltage (V)<input id="batteryVolts" type="number" min="1" max="30" step="0.001" required></label>
+        <button class="primary">Calibrate</button>
+        <div class="actions"><button id="batteryReset" type="button">Back to the value of the board</button></div>
+        <output></output>
+      </form>
       <form class="panel" id="custom">
         <h3>Custom Variables</h3>
         <div id="variables"></div>
@@ -500,6 +542,31 @@ try {
         <div class="actions"><button id="webPasswordOff" type="button">Open this page without a password</button></div>
         <output></output>
       </form>
+      <div class="panel" id="backup">
+        <h3>Save and Restore</h3>
+        <p>The settings of this radio as a file, to put back later or on another radio. Passwords and PINs are never in it.</p>
+        <div id="saveParts"></div>
+        <small>The file holds the keys of your channels. Whoever has it can read them.</small>
+        <label class="check"><input id="savePrivate" type="checkbox" aria-describedby="savePrivateNote"><span>Private key</span></label>
+        <small id="savePrivateNote">With this key someone can pose as this radio and read its direct messages. Keep the file safe and do not share it. This page has no encryption, so only save the key on a network you trust.</small>
+        <small id="savePrivateNo" class="error" hidden>This firmware does not give its private key.</small>
+        <div class="actions"><button id="backupSave" type="button" class="primary">Save to file</button><button id="restoreOpen" type="button">Load from file</button></div>
+        <input id="restoreFile" type="file" accept=".json,application/json" hidden>
+        <button id="restoreRead" type="button" hidden></button>
+        <form id="restore" hidden>
+          <h4>In this file</h4>
+          <p id="restoreNotes"></p>
+          <div id="restoreParts"></div>
+          <small>Contacts and channels are only added, never removed.</small>
+          <div id="restoreIdentity">
+            <label class="check"><input id="restorePrivate" type="checkbox" aria-describedby="restorePrivateNote"><span>Private key</span></label>
+            <dl id="restoreKeys"></dl>
+            <small id="restorePrivateNote">With this, the radio becomes the node in the file. Its present identity is lost unless you save it first. Do not use two radios with the same key at the same time.</small>
+          </div>
+          <button class="primary">Restore</button>
+        </form>
+        <output></output>
+      </div>
       <div class="panel" id="browser">
         <h3>Web Client</h3>
         <label>Language<select id="language"></select></label>
@@ -650,6 +717,25 @@ try {
   <input id="shareValue" class="mono" readonly hidden>
   <div class="actions"><button id="closeSharing" class="close" autofocus>Cancel</button><button id="copyValue" class="primary">Copy key</button></div>
 </dialog>
+<dialog id="shareView" aria-labelledby="shareTitle">
+  <div class="bar"><h2 id="shareTitle" class="grow"></h2><button class="close" autofocus>Close</button></div>
+  <div id="shareCode"></div>
+  <p id="shareNote"></p>
+  <label>Link<input id="shareLink" class="mono" readonly></label>
+  <div class="actions"><button id="copyLink" class="primary">Copy link</button></div>
+  <output id="shareCopied" role="status"></output>
+</dialog>
+<dialog id="linkAdd" aria-labelledby="linkTitle">
+  <form id="linkForm" autocomplete="off" novalidate>
+    <h2 id="linkTitle">Add from a link</h2>
+    <label>Link<textarea id="linkText" rows="3" class="mono" placeholder="meshcore://" autocapitalize="none" spellcheck="false"></textarea></label>
+    <small>A link to a contact or channel, from the MeshCore app or from a page like this one. Nothing changes until you add it.</small>
+    <dl id="linkRows"></dl>
+    <p id="linkNote" role="status"></p>
+    <output id="linkError" class="error" role="alert"></output>
+    <div class="actions"><button id="linkSave" class="primary"></button><button type="button" class="close">Cancel</button></div>
+  </form>
+</dialog>
 <dialog id="contactEditor" aria-labelledby="contactHeading">
   <form id="contactForm" autocomplete="off">
     <h2 id="contactHeading"></h2>
@@ -775,6 +861,8 @@ try {
 <script src="settings.js"></script>
 <script src="dmc.js"></script>
 <script src="templates.js"></script>
+<script src="backup.js"></script>
+<script src="hardware.js"></script>
 <script src="overview.js"></script>
 <script src="rail.js"></script>
 <script src="secrets.js"></script>
@@ -784,6 +872,8 @@ try {
 <script src="tempradio.js"></script>
 <script src="regions.js"></script>
 <script src="chatoptions.js"></script>
+<script src="qr.js"></script>
+<script src="share.js"></script>
 <script src="history.js"></script>
 <script src="session.js"></script>
 <script src="map.js"></script>

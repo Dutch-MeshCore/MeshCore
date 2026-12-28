@@ -346,8 +346,9 @@ async function localConsole(page, shot, viewport) {
   await page.click("[data-view=device]");
   await page.click("#sections button:text-is('Local Console')");
   const initial = await page.evaluate(() => window.localFrames);
-  // The other panels read their own, see companion_web_smoke_additions.js and companion_web_smoke_radio.js.
-  assert.deepEqual([...new Set(initial.filter(line => !/^(filter|ota branch$|get (wifi|snmp|mac|cad|web|dutycycle|int|radio.rxgain))/.test(line)))],
+  // The other panels read their own, see companion_web_smoke_additions.js, companion_web_smoke_radio.js and
+  // companion_web_smoke_share.js.
+  assert.deepEqual([...new Set(initial.filter(line => !/^(filter|ota branch$|gps|get (wifi|snmp|mac|cad|web|dutycycle|int|radio.rxgain|adc|ui\.(?!show_clock)))/.test(line)))],
     ["get radio.fem.rxgain","get buzzer","get ui.show_clock"]);
   // Every command, and what to fill in behind one that needs a value.
   await input.fill("?");
@@ -1278,9 +1279,9 @@ async function test(browser) {
   await page.fill("#pin", "321654");
   await button("Save PIN");
   await see("PIN saved.");
-  await page.locator("#variables input").first().fill("0");
-  await button("Save variables");
-  await see("Variables saved.");
+  await click("#gpsOn");
+  await button("Save GPS");
+  await see("GPS saved.");
   await page.fill("#scopeName", "Coast");
   await button("Save region");
   await see("Region saved.");
@@ -1329,7 +1330,7 @@ async function test(browser) {
       scopeName:"Coast", scopeMode:"default", confirmReset:""})) {
     assert.equal(await page.inputValue("#"+id), value, id);
   }
-  assert.equal(await page.locator("#variables input").first().inputValue(), "0");
+  assert.equal(await page.isChecked("#gpsOn"), false);
   for (const id of ["multi","policy","auto2","auto4"]) assert(await page.isChecked("#"+id));
   assert.equal(await page.inputValue("#lat"), "42");
   assert.equal(await page.isChecked("#manual"), false);

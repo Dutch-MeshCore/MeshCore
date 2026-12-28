@@ -32,15 +32,16 @@ function statusRows({remote, core = remote, radio = remote, packets = remote}) {
 
 const radioPreset = freq => freq && {freq, bw:62.5, sf:freq === "910.525" ? 7 : 8, cr:5};
 
-async function setupSettings({link, device, self, firmware, $, element, readings, now, clearHistory, confirmAction, notice, isCurrent}) {
+async function setupSettings({link, device, self, firmware, $, element, readings, now, clearHistory, confirmAction, notice, isCurrent, app}) {
   const {cmd} = Companion;
   const request = link.request.bind(link);
   const version = device.version;
   const check = id => $(id).checked;
   const panels = $("panels");
   for (const panel of panels.children) {
-    if (["localConsole","messageFilter","filterTemplates","wifi","firmwareUpdate","snmp","tempRadio"].includes(panel.id)) {
-      panel.hidden = version < 14;
+    if (["localConsole","messageFilter","filterTemplates","wifi","firmwareUpdate","snmp","tempRadio","screen","gps","battery"].includes(panel.id)) {
+      // The last three show up when the radio answers.
+      panel.hidden = version < 14 || ["screen","gps","battery"].includes(panel.id);
       continue;
     }
     panel.hidden = false;
@@ -416,6 +417,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   const inputs = new Map();
   for (const [key,value] of custom?.variables || []) {
     const label = element("label", key);
+    label.dataset.name = key;
     const input = element("input", "");
     input.required = true;
     if (key === "gps") {
@@ -452,6 +454,9 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   if (version >= 14) await setupTempRadio({link, read, bind, $, self, notice, isCurrent});
   if (!isCurrent()) return;
 
+  const loadHardware = version >= 14 && setupHardware({link, read, bind, $, readings, isCurrent});
+  setupBackup({link, read, bind, $, element, readings, confirmAction, notice, isCurrent, self, device, tuning, readAgain, app});
+
   $("language").replaceChildren(...Object.entries(T.languages).map(([id, name]) => new Option(name, id, false, id === T.language)));
   $("language").onchange = () => {
     // Without storage the choice would be gone after the reload.
@@ -464,18 +469,21 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     panel.scrollIntoView({block:"start"});
     panel.querySelector("h3").focus({preventScroll:true});
   }
-  $("sections").replaceChildren();
-  $("jump").replaceChildren(new Option(T`Jump to…`, ""));
-  for (const panel of panels.children) {
-    if (panel.hidden) continue;
-    const title = panel.querySelector("h3");
-    const shortcut = element("button", title.textContent);
-    title.tabIndex = -1;
-    shortcut.panel = panel;
-    shortcut.onclick = () => jump(panel);
-    $("sections").append(shortcut);
-    $("jump").add(new Option(title.textContent, panel.id));
+  function listPanels() {
+    $("sections").replaceChildren();
+    $("jump").replaceChildren(new Option(T`Jump to…`, ""));
+    for (const panel of panels.children) {
+      if (panel.hidden) continue;
+      const title = panel.querySelector("h3");
+      const shortcut = element("button", title.textContent);
+      title.tabIndex = -1;
+      shortcut.panel = panel;
+      shortcut.onclick = () => jump(panel);
+      $("sections").append(shortcut);
+      $("jump").add(new Option(title.textContent, panel.id));
+    }
   }
+  listPanels();
   $("jump").onchange = () => {
     if ($("jump").value) jump($($("jump").value));
     $("jump").value = "";
@@ -494,7 +502,22 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   panels.onscroll = highlight;
   panels.scrollTop = 0;
   $("sections").firstChild?.setAttribute("aria-current", "location");
-  return loadDmc;
+  let known = !loadHardware;
+  return async () => {
+    if (!known) {
+      known = true;
+      try {
+        await loadHardware();
+      } catch (error) {
+        known = false;
+        if (isCurrent()) throw error;
+      }
+      if (!isCurrent()) return;
+      listPanels();
+      highlight();
+    }
+    await loadDmc?.();
+  };
 }
 
 // Only what MyMesh::handleCommand and the board answer. The USB rescue console has commands of its own.
