@@ -7,6 +7,7 @@ const {tempState} = require("../webui/companion/tempradio.js");
 const {KnownRegions} = require("../webui/companion/regions.js");
 const {findMessages, excerpt} = require("../webui/companion/search.js");
 const {QuickMessages} = require("../webui/companion/quick.js");
+const {placesIn} = require("../webui/companion/map.js");
 const {ChatOptions} = require("../webui/companion/chatoptions.js");
 
 // What the browser keeps, per chat.
@@ -108,6 +109,13 @@ assert.equal(regions.name(Companion.cmd.sessionScope("ab".repeat(16))), "another
     assert.deepEqual(new QuickMessages(options).texts, []);
   }
 }
+
+// Positions in a text.
+const places = text => placesIn(text).map(({lat, lon, start, end}) => [lat, lon, text.slice(start, end)]);
+assert.deepEqual(places("I am at 52.0908, 5.1222."), [[52.0908, 5.1222, "52.0908, 5.1222"]]);
+assert.deepEqual(places("(-33.857,151.215) or 47.5000,-122.2500!"), [[-33.857, 151.215, "-33.857,151.215"], [47.5, -122.25, "47.5000,-122.2500"]]);
+for (const text of ["52.09,5.12", "91.0001,5.1222", "52.0908,181.0001", "0.0000,0.0000", "v1.2.345,6.7890", "869.6180,62.5000",
+  "152.0908,5.1222", "52.0908,5.1222.7", "52.0908,5.1222,9.0001", "52.0908 5.1222"]) assert.deepEqual(places(text), [], text);
 
 // The search in messages: newest first, from two letters, not the hidden ones.
 const said = ["Good morning", "good evening", "Hello", "GOOD night"].map((body, seq) => ({seq, body}));

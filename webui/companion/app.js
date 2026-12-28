@@ -1253,15 +1253,29 @@
     for (const name of found) box.append(action(name,() => tag(name,input.selectionEnd - typed[1].length)));
   }
 
+  // A position in a message opens the map there.
+  function withPlaces(text) {
+    const parts = [];
+    let offset = 0;
+    for (const {lat, lon, start, end} of placesIn(text)) {
+      const button = action(text.slice(start,end),() => openMap("place",{key:"place", name:text.slice(start,end), type:0, lat, lon}),"inline place");
+      button.title = T`Show on map`;
+      button.setAttribute("aria-haspopup","dialog");
+      parts.push(text.slice(offset,start),button);
+      offset = end;
+    }
+    return [...parts,text.slice(offset)];
+  }
+
   function messageText(text) {
     const body = element("div","");
     let offset = 0;
     for (const match of text.matchAll(/@\[([^\]\r\n]+)\]/g)) {
       const mine = match[1].toLowerCase() === self.name.toLowerCase();
-      body.append(text.slice(offset,match.index),element("span","@" + match[1],mine ? "mention own" : "mention"));
+      body.append(...withPlaces(text.slice(offset,match.index)),element("span","@" + match[1],mine ? "mention own" : "mention"));
       offset = match.index + match[0].length;
     }
-    body.append(text.slice(offset));
+    body.append(...withPlaces(text.slice(offset)));
     return body;
   }
 
@@ -1659,6 +1673,11 @@
     $("threads").scrollTop = 0;
     renderThreads();
   });
+  $("myPosition").onclick = () => {
+    if (!hasPosition(self)) return notice(T`This radio has no position. Set it in Settings.`,true);
+    closeQuick();
+    insert(self.lat.toFixed(5) + "," + self.lon.toFixed(5));
+  };
   $("back").onclick = () => chatOrigin ? returnToDirectory(chatOrigin) : openChat(undefined);
   $("body").oninput = () => {
     archive.chat(active).draft = $("body").value;
@@ -2307,15 +2326,20 @@
     return link;
   }
   const located = () => [...contacts.values(),...discovered.values()];
+  // The position from a message, while the map shows it.
+  let mapPlace;
   const map = createMap($("mapView"), $("mapTiles"), () => {
     const points = located().filter(hasPosition).map(c => ({key:c.key, name:contactNameOf(c), type:c.type,
       lat:c.lat, lon:c.lon, saved:contacts.has(c.key), first:favorite(c)}));
     if (hasPosition(self)) points.push({key:self.key, name:self.name, lat:self.lat, lon:self.lon, own:true});
+    if (mapPlace) points.push(mapPlace);
     return points;
   }, key => {
     const contact = contacts.get(key) || discovered.get(key), box = $("mapInfo");
     box.replaceChildren();
     if (key === self.key) box.append(container("grow",element("strong",self.name),element("small",T`This radio`)),mapAnchor(self));
+    if (mapPlace && key === mapPlace.key) box.append(container("grow",element("strong",mapPlace.name),
+      element("small",T`From a message` + fromHere(mapPlace))),mapAnchor(mapPlace));
     if (contact) box.append(container("grow",element("strong",contactNameOf(contact)),
       element("small",(types[contact.type] || types[0]) + fromHere(contact) + " · " + age(contact.advert))),
       control("mapContact",T`Contact info`,contactNameOf(contact),() => {
@@ -2338,7 +2362,8 @@
     $("mapCount").textContent = T`${countLabel(shown,"contact")} on the map · ${all.length - shown} without a position${hasPosition(self) ? "" : T`. Set the position of this radio in Settings to see distances.`}`;
     map.redraw();
   }
-  function openMap(key) {
+  function openMap(key, place) {
+    mapPlace = place;
     $("map").showModal();
     map.fit();
     map.select(key,true);

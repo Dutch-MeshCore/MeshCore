@@ -546,6 +546,43 @@ const cases = {
     assert(await page.isHidden("#quick"));
   },
 
+  async "positions in messages"(page) {
+    await enter(page);
+    await chat(page, "#ridge");
+    await radio({messages:[{from:2, text:"River: @[Camp] meet at 47.6001, -122.3002 at 9.30, not 1.2,3.4", time:time()}]});
+    const place = bubble(page, "meet at").locator(".place");
+    assert.equal(await place.textContent(), "47.6001, -122.3002");
+    await place.click();
+    await page.locator("#mapInfo strong").getByText("47.6001, -122.3002", {exact:true}).waitFor();
+    assert.match(await page.locator("#mapInfo small").textContent(), /^From a message · \d+ km /);
+    await page.locator("#mapView text").getByText("47.6001, -122.3002").waitFor();
+    await page.locator("#map .close").click();
+    // Not on the map after that.
+    await page.click("[data-view=contacts]");
+    await page.click("#openMap");
+    await page.locator("#mapView circle").first().waitFor();
+    assert(!(await page.locator("#mapView text").allTextContents()).join().includes("47.6001"));
+    await page.locator("#map .close").click();
+    // Your own.
+    await page.click("[data-view=chats]");
+    await page.fill("#body", "Here:");
+    await page.click("#quickOpen");
+    await page.click("#myPosition");
+    assert.equal(await page.inputValue("#body"), "Here: 47.50000,-122.25000 ");
+    await page.press("#body", "Enter");
+    await bubble(page, "Here:").locator(".place").waitFor();
+    await page.click("[data-view=device]");
+    await page.fill("#lat", "0");
+    await page.fill("#lon", "0");
+    await page.click("#identity .primary");
+    await page.locator("#identity output").getByText(/saved/).waitFor();
+    await page.click("[data-view=chats]");
+    await page.click("#quickOpen");
+    await page.click("#myPosition");
+    await page.locator("#notice").getByText("This radio has no position. Set it in Settings.", {exact:true}).waitFor();
+    assert.equal(await page.inputValue("#body"), "");
+  },
+
   async "clearing the history keeps the choices of this browser"(page) {
     await enter(page);
     await chat(page, "#ridge");
