@@ -501,6 +501,7 @@
 
     push(frame) {
       if (frame.code === 0x88) {
+        packetLog.add(frame.raw);
         if (!frame.rx) return;
         const at = Date.now();
         frame.rx.region = regions.find(frame.rx);
@@ -639,6 +640,7 @@
         }
       } else {
         discovered.clear();
+        packetLog.clear();
         resetDirectories();
         active = undefined;
         slots = [];
@@ -979,6 +981,7 @@
     if (id === "chats") renderChat();
     if (id === "contacts") renderContacts();
     if (id === "channels") renderChannels();
+    if (id === "overview") packetLog.draw();
     const load = {device:link?.loadDmc, overview:link?.loadOverview}[id];
     load?.().catch(error => {
       // A connection that ended says so itself, and may have more to say.
@@ -2031,6 +2034,8 @@
 
   const tracer = setupTrace(routeTools);
   $("overviewTrace").onclick = () => tracer.open(undefined,undefined,1 + (device.pathMode || 0));
+  const packetLog = setupPacketLog({$, element, readings, nameOf:hashNames, regions, pathList,
+    channelOf:hash => slots.filter(slot => channelUsed(slot) && slot.tag.startsWith(hash)).map(slotName).join(" / ")});
   // Its path has no repeaters, or it answered the last scan.
   const hearsUs = contact => storedPath(contact)?.length === 0 || lastScan?.results.has(contact.key);
 

@@ -45,6 +45,7 @@ ASSETS = {
     '<script src="map.js"></script>': ("map.js", "script"),
     '<script src="path.js"></script>': ("path.js", "script"),
     '<script src="trace.js"></script>': ("trace.js", "script"),
+    '<script src="packetlog.js"></script>': ("packetlog.js", "script"),
     '<script src="app.js"></script>': ("app.js", "script"),
 }
 

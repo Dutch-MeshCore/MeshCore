@@ -92,7 +92,7 @@ function setupOverview({link, device, self, firmware, contacts, $, element, read
     clearInterval(timer);
     timer = setInterval(() => {
       if (!isCurrent() || $("overview").hidden) return clearInterval(timer);
-      if (!document.hidden && !link.updating) load().catch(() => clearInterval(timer));
+      if (!document.hidden && !link.updating && !$("overviewNow").hidden) load().catch(() => clearInterval(timer));
     }, 10000);
     await load(true);
   };

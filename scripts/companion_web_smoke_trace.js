@@ -46,6 +46,16 @@ const fits = async (page, dialog) => {
 const traceProblem = (page, text) => page.locator("#traceError").getByText(text, {exact:true}).waitFor();
 const links = page => page.locator("#traceRows tbody tr").evaluateAll(rows => rows.map(row => [...row.cells].map(cell => cell.textContent).join("|")));
 
+// Frames of MyMesh::logRxRaw: a channel message with a region over three repeaters, and an advert heard directly.
+const GROUP = "88f5a1" + "14" + "3412" + "0000" + "43" + "a57102026ba1" + "d9" + "beef" + "00".repeat(16);
+const ADVERT = "88f5a1" + "11" + "00" + "6ba1".padEnd(64, "0") + "78563412" + "00".repeat(64) + "82" + Buffer.from("Harbour").toString("hex");
+const openLog = async page => {
+  await page.click("[data-view=overview]");
+  await page.locator("#overviewParts").getByText("Packet log", {exact:true}).click();
+  await page.locator("#packetLog").waitFor();
+};
+const packetRow = (page, i) => page.locator("#packetRows button").nth(i);
+
 const cases = {
   async "a path by hand"(page) {
     await enter(page);
@@ -343,6 +353,134 @@ const cases = {
     await radio({traced:false, estimate:200});
     await page.getByRole("button", {name:"Ping again"}).click();
     await traceProblem(page, "No answer after 2 s. Summit did not hear it, or its answer did not reach this radio. Repeaters older than version 1.11 only know 1 byte per hop.");
+  },
+
+  async "the packet log"(page) {
+    await enter(page);
+    await hearRidge(page);
+    // Heard before anybody looks at the list, and on a page that is not in view.
+    await radio({push:GROUP});
+    await openLog(page);
+    await packetRow(page, 0).getByText("Channel message", {exact:true}).waitFor();
+    assert.match(await packetRow(page, 0).locator("time").textContent(), /^\d\d:\d\d:\d\d/);
+    assert.match(await packetRow(page, 0).innerText(), /-2\.75 dB · -95 dBm[\s\S]*Flood · another region · Ridge a571 → Summit 0202 → 6ba1 · \d+ bytes/);
+    await radio({push:ADVERT});
+    await packetRow(page, 0).getByText("Harbour", {exact:true}).waitFor();
+    assert.match(await packetRow(page, 0).innerText(), /Advert[\s\S]*Flood · no region · No repeaters · 110 bytes/);
+    // Anything can come out of the air.
+    await radio({push:"8807a6c1"});
+    await packetRow(page, 0).getByText("Not readable", {exact:true}).waitFor();
+    await fits(page);
+
+    await page.selectOption("#packetType", {label:"Advert"});
+    assert.equal(await page.locator("#packetRows button").count(), 1);
+    await page.selectOption("#packetType", {label:"Trace"});
+    await page.getByText("No packets of this type.", {exact:true}).waitFor();
+    await page.selectOption("#packetType", "");
+    assert.equal(await page.locator("#packetRows button").count(), 3);
+    await page.click("#packetClear");
+    await page.getByText("Nothing heard yet.", {exact:true}).waitFor();
+    assert.equal(await page.locator("#packetRows button").count(), 0);
+  },
+
+  async "all fields of a packet"(page) {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {origin:url});
+    await enter(page);
+    await hearRidge(page);
+    await openLog(page);
+    await radio({push:GROUP});
+    await packetRow(page, 0).click();
+    const fields = await page.locator("#packetFields").innerText();
+    for (const part of ["Channel message", "Flood", "another region", "-2.75 dB", "-95 dBm", "Message ID"]) assert(fields.includes(part), part);
+    assert.match(await page.locator("#packetHops").innerText(), /a571\s*Ridge\s*0202\s*Summit\s*6ba1\s*Unknown node/);
+    assert.equal(await page.textContent("#packetRaw"), GROUP.slice(6));
+    await page.click("#packetCopy");
+    await page.locator("#packetCopied").getByText("Copied.", {exact:true}).waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), GROUP.slice(6));
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", {value:undefined});
+      document.execCommand = () => false;
+    });
+    await page.click("#packetCopy");
+    await page.locator("#packetCopied").getByText("Copy is not possible here. Select the text to copy it.", {exact:true}).waitFor();
+    await fits(page, "#packetView");
+    await page.click("#packetView .close");
+    // The signals of a trace are not hops.
+    await page.click("#packetClear");
+    await radio({push:"880ca9260212f8" + "78563412" + "00000000" + "01" + "a5710202a571"});
+    await packetRow(page, 0).click();
+    assert.match(await page.locator("#packetFields").innerText(), /Signals so far\s*4\.5, -2 dB/);
+    assert.match(await page.locator("#packetHops").innerText(), /Remaining route\s*a571\s*Ridge\s*0202\s*Summit\s*a571\s*Ridge/);
+  },
+
+  async "a packet log that stays still while someone reads"(page) {
+    await enter(page);
+    await openLog(page);
+    const heard = async (from, to) => {
+      for (let i = from; i < to; i++) await radio({push:"8807a60d00" + i.toString(16).padStart(8, "0")});
+    };
+    const count = () => page.locator("#packetRows button").count();
+    await heard(0, 30);
+    await until(async () => await count() === 30, "30 packets");
+    // Away from the top: nothing is added.
+    await page.locator("#packetRows").evaluate(el => el.scrollTop = 200);
+    const top = () => packetRow(page, 10).evaluate(el => el.getBoundingClientRect().top);
+    const before = await top();
+    await heard(30, 33);
+    await page.getByRole("button", {name:"Show 3 new"}).waitFor();
+    assert.equal(await count(), 30);
+    assert.equal(await top(), before);
+    await page.getByRole("button", {name:"Show 3 new"}).click();
+    await until(async () => await count() === 33, "33 packets");
+    assert.equal(await page.locator("#packetRows").evaluate(el => el.scrollTop), 0);
+    assert(await page.isHidden("#packetNew"));
+
+    await page.click("#packetPause");
+    assert.equal(await page.textContent("#packetPause"), "Continue");
+    await heard(33, 35);
+    await page.getByRole("button", {name:"Show 2 new"}).waitFor();
+    assert.equal(await count(), 33);
+    await page.click("#packetPause");
+    await until(async () => await count() === 35, "35 packets");
+
+    // While a packet is open, and under the mouse.
+    await packetRow(page, 3).click();
+    await heard(35, 36);
+    await page.waitForTimeout(700);
+    assert.equal(await count(), 35);
+    await page.click("#packetView .close");
+    await page.hover("#packetClear");
+    await page.locator("#packetType").focus();
+    await until(async () => await count() === 36, "36 packets");
+
+    // 200 at most, the newest first.
+    await heard(36, 210);
+    await until(async () => await page.evaluate(() => document.querySelector("#packetRows button")) && await count() === 200 &&
+      await page.isHidden("#packetNew"), "200 packets");
+    await packetRow(page, 0).click();
+    assert.equal(await page.textContent("#packetRaw"), "0d00" + (209).toString(16).padStart(8, "0"));
+  },
+
+  async "a packet log out of view"(page) {
+    await enter(page);
+    await openLog(page);
+    await page.click("[data-view=contacts]");
+    const changes = await page.evaluate(() => {
+      window.changed = 0;
+      new MutationObserver(all => window.changed += all.length).observe(document.querySelector("#packetLog"), {childList:true, subtree:true, attributes:true});
+    });
+    assert.equal(changes, undefined);
+    await radio({push:GROUP});
+    await page.waitForTimeout(800);
+    assert.equal(await page.evaluate(() => window.changed), 0);
+    await page.click("[data-view=overview]");
+    await packetRow(page, 0).getByText("Channel message", {exact:true}).waitFor();
+    // The numbers of the overview do not follow while the log is in view.
+    await page.locator("#overviewParts").getByText("Overview", {exact:true}).click();
+    await page.locator("#tiles").waitFor();
+    assert(await page.isHidden("#packetLog"));
+    // In memory only.
+    assert(!await page.evaluate(() => JSON.stringify(localStorage)).then(text => text.includes(GROUP.slice(6))));
   }
 };
 

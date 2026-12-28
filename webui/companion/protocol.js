@@ -442,7 +442,7 @@ const Companion = (() => {
         need(8);
         return {code, prefix:hex(b.slice(2,8)), data:b.slice(8)};
       case 0x88:
-        return {code, rx:rxPath(b)};
+        return {code, rx:rxPath(b), raw:b};
       case 0x89: {
         need(12);
         const width = 1 << (b[3] & 3), end = 12 + b[2], count = b[2] / width;
@@ -717,7 +717,7 @@ const Companion = (() => {
     }
     return rows;
   }
-  return {cmd, parse, hashtag, regionKey, publicChannelKey, byteLength, channelAccess, telemetryAccess, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
+  return {cmd, parse, hex, pathHashes, hashtag, regionKey, publicChannelKey, byteLength, channelAccess, telemetryAccess, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
     aesDecrypt, hmac, transportCode, cipherLength, repeatWindow, recordRepeat};
 })();
 if (typeof module !== "undefined") module.exports = Companion;

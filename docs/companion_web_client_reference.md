@@ -115,6 +115,23 @@ One trace runs at a time, with a pause of two seconds after it, because each one
 A trace has no hashes of 3 bytes: the page uses the first 2. It has at most 63 hops of 1 byte or 54 of 2 bytes,
 there and back together. Repeaters older than version 1.11 only know 1 byte per hop.
 
+### Packet log
+
+Status has a second part, "Packet log": the last 200 packets that the radio heard, newest first. Each one has its time,
+type, signal (SNR) and strength (RSSI), route, region, hops and size. Tap one for all fields and the raw data, which you
+can copy.
+
+| Control | What it does |
+| --- | --- |
+| Type of packet | Shows one type only. |
+| Pause | Keeps the list as it is until you choose Continue. |
+| Clear | Empties the list. |
+| Show 3 new | Appears when packets came in while you read. The list does not move when you scrolled down, when the mouse is on it or when a packet is open. |
+
+The list is only in the memory of this page. Nothing is drawn while it is not in view, but the page keeps the packets.
+A region has a name when the page knows it, else it says "another region". The radio only reports packets that it
+received, not the ones that it sent, and none over 173 bytes.
+
 ### Chat settings
 
 The gear above a chat opens its settings. The browser keeps them, per channel key or contact, and the

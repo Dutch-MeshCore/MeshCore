@@ -83,7 +83,7 @@ try {
             <strong id="access" class="grow"></strong>
             <button id="remoteLogout" title="Forget this login and stop the radio connection">Log out of node</button>
           </div>
-          <div id="remotePanels" role="group" aria-label="Remote tools">
+          <div id="remotePanels" class="parts" role="group" aria-label="Remote tools">
             <button data-panel="status">Status</button>
             <button data-panel="telemetry">Telemetry</button>
             <button data-panel="neighbors">Neighbors</button>
@@ -177,6 +177,11 @@ try {
       <button id="overviewTrace" aria-haspopup="dialog">Trace</button>
       <button id="overviewRefresh" data-icon="refresh">Refresh</button>
     </div>
+    <div id="overviewParts" class="parts" role="group" aria-label="Parts of the Status page">
+      <button data-part="overviewNow" aria-pressed="true">Overview</button>
+      <button data-part="packetLog" aria-pressed="false">Packet log</button>
+    </div>
+    <div id="overviewNow">
     <div id="tiles"></div>
     <div id="groups">
       <div class="panel"><h3>Signal</h3><small id="overviewRadio"></small><dl id="signalNow"></dl></div>
@@ -184,6 +189,18 @@ try {
       <div class="panel"><h3>Network</h3><dl id="networkNow"></dl></div>
       <div class="panel"><h3>Device</h3><dl id="deviceNow"></dl></div>
       <div class="panel"><h3>Filter</h3><dl id="filterNow"></dl></div>
+    </div>
+    </div>
+    <div id="packetLog" hidden>
+      <div class="actions">
+        <select id="packetType" aria-label="Type of packet"><option value="">All types</option></select>
+        <button id="packetPause" aria-pressed="false">Pause</button>
+        <button id="packetClear">Clear</button>
+        <button id="packetNew" hidden></button>
+      </div>
+      <small>The last 200 packets that this radio heard. They are gone when you close this page.</small>
+      <p id="packetNone" class="none"></p>
+      <div id="packetRows"></div>
     </div>
   </section>
   <section id="device" hidden>
@@ -707,6 +724,15 @@ try {
     <div class="actions"><button id="traceStart" class="primary"></button><button type="button" class="close">Close</button></div>
   </form>
 </dialog>
+<dialog id="packetView" aria-labelledby="packetTitle">
+  <h2 id="packetTitle">Packet</h2>
+  <dl id="packetFields"></dl>
+  <div id="packetHops"></div>
+  <h3>Raw data</h3>
+  <code id="packetRaw"></code>
+  <output id="packetCopied" role="status"></output>
+  <div class="actions"><button id="packetCopy">Copy raw data</button><button type="button" class="close">Close</button></div>
+</dialog>
 <dialog id="nearby" aria-labelledby="nearbyTitle">
   <div class="bar">
     <h2 id="nearbyTitle" class="grow">Discover nearby</h2>
@@ -763,6 +789,7 @@ try {
 <script src="map.js"></script>
 <script src="path.js"></script>
 <script src="trace.js"></script>
+<script src="packetlog.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
