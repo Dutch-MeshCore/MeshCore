@@ -541,6 +541,7 @@ const WORDS = [
   ["Refresh stats","Statistieken vernieuwen","Statistik aktualisieren"],
   ["Region","Regio","Region"],
   ["Region applied until this connection ends.","Regio geldt tot deze verbinding stopt.","Region gilt, bis diese Verbindung endet."],
+  ["Region of this message","Regio van dit bericht","Region dieser Nachricht"],
   ["Region saved.","Regio opgeslagen.","Region gespeichert."],
   ["Region, or its key (32 hex characters)","Regio, of de sleutel ervan (32 hextekens)","Region oder ihr Schlüssel (32 Hex-Zeichen)"],
   ["Remaining route · ","Resterende route · ","Restliche Route · "],

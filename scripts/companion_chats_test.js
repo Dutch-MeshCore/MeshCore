@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 globalThis.T = require("../webui/companion/text.js");
 globalThis.Companion = require("../webui/companion/protocol.js");
 const {tempState} = require("../webui/companion/tempradio.js");
+const {KnownRegions} = require("../webui/companion/regions.js");
 const {ChatOptions} = require("../webui/companion/chatoptions.js");
 
 // What the browser keeps, per chat.
@@ -45,5 +46,37 @@ assert.equal(options.unfinished, true);
 assert.equal(tempState("off"), null);
 assert.deepEqual(tempState("869.618,62.5,8,8 42"), {freq:869.618, bw:62.5, sf:8, cr:8, minutes:42});
 for (const text of [undefined, null, "", "Unknown command", "??: tempradio", "869.618,62.5,8,8"]) assert.equal(tempState(text), undefined);
+
+// The region of a packet, from the first two bytes of the HMAC over its type and payload.
+const {createHmac} = require("node:crypto");
+const regions = new KnownRegions();
+for (const name of ["nl", "nl-ut", "nl-ut", "$club", ""]) regions.add(name);
+assert.deepEqual([...regions.keys.keys()], ["nl", "nl-ut"]);
+const packet = (name, body, type = 5) => {
+  const code = name === undefined ? [0, 0] : [...createHmac("sha256", Buffer.from(Companion.regionKey(name), "hex")).update(Buffer.from([type, ...body])).digest().subarray(0, 2)];
+  // signal, header with transport codes, both codes, no hops, payload
+  return Companion.parse(Uint8Array.from([0x88, 4, 0xa2, type << 2, ...code, 0, 0, 0, ...body])).rx;
+};
+const body = [0x11, 1, 2, ...Array(16).fill(7)];
+assert.equal(regions.find(packet("nl", body)), "nl");
+assert.equal(regions.find(packet("nl-ut", body)), "nl-ut");
+assert.equal(regions.find(packet("nl-ut", [0x63, ...body], 2)), "nl-ut");
+assert.equal(regions.find(packet("be", body)), undefined);
+assert.equal(regions.find(packet(undefined, body)), undefined);
+// Without transport codes.
+assert.equal(regions.find(Companion.parse(Uint8Array.from([0x88, 4, 0xa2, 5 << 2 | 1, 0, ...body])).rx), undefined);
+// The radio never sends 0000 or FFFF: it makes them 0001 and FFFE.
+for (const [end, sent] of [[0, 1], [0xffff, 0xfffe]]) {
+  const key = Companion.regionKey("nl");
+  let n = 0, found;
+  while (!found) {
+    const payload = Uint8Array.of(n, n >> 8, n++ >> 16);
+    if (createHmac("sha256", Buffer.from(key, "hex")).update(Buffer.from([5, ...payload])).digest().readUInt16LE(0) === end) found = payload;
+  }
+  assert.equal(Companion.transportCode(key, 5, found), sent);
+}
+assert.equal(regions.name(Companion.cmd.sessionScope(Companion.regionKey("nl-ut"))), "nl-ut");
+assert.equal(regions.name(Companion.cmd.sessionScope(null)), "no region");
+assert.equal(regions.name(Companion.cmd.sessionScope("ab".repeat(16))), "another region");
 
 console.log("Chat options passed.");

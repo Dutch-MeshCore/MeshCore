@@ -12,6 +12,11 @@ class KnownRegions {
     try { this.keys.set(name, Companion.regionKey(name)); } catch {}
   }
 
+  // The region of a packet from the radio log. undefined: none, or not one of these.
+  find({code, type, body}) {
+    if (code) for (const [name, key] of this.keys) if (Companion.transportCode(key, type, body) === code) return name;
+  }
+
   // The name for a frame of cmd.sessionScope.
   name(frame) {
     if (frame.length <= 2) return T`no region`;

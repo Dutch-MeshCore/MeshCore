@@ -54,6 +54,20 @@ const states = page => page.evaluate(() => {
   return {rows, region, size};
 });
 
+// A channel message as the radio reports it: the packet, and then the text.
+const {createCipheriv, createHash, createHmac} = require("node:crypto");
+const hear = async (region, text) => {
+  const secret = createHash("sha256").update("#ridge").digest().subarray(0, 16), at = Buffer.alloc(5);
+  at.writeUInt32LE(time());
+  const plain = Buffer.concat([at, Buffer.from(text)]), aes = createCipheriv("aes-128-ecb", secret, null).setAutoPadding(false);
+  const data = aes.update(Buffer.concat([plain, Buffer.alloc(-plain.length & 15)]));
+  const mac = createHmac("sha256", Buffer.concat([secret, Buffer.alloc(16)])).update(data).digest().subarray(0, 2);
+  const payload = Buffer.concat([createHash("sha256").update(secret).digest().subarray(0, 1), mac, data]);
+  const code = region && createHmac("sha256", Buffer.from(regionKey(region), "hex")).update(Buffer.concat([Buffer.of(5), payload])).digest().subarray(0, 2);
+  const frame = Buffer.concat([Buffer.of(0x88, 20, 0xa6, region ? 0x14 : 0x15), ...(code ? [code, Buffer.alloc(2)] : []), Buffer.of(1, 2), payload]);
+  await radio({push:frame.toString("hex"), messages:[{from:2, text, time:at.readUInt32LE(0)}]});
+};
+
 const cases = {
   async "a chat with a region and path hash size of its own"(page) {
     await enter(page);
@@ -201,6 +215,27 @@ const cases = {
     await row.getByText("Muted", {exact:true}).waitFor({state:"attached"});
     await chat(page, "Public");
     await page.locator("#log .new").waitFor();
+  },
+
+  async "the region of a message"(page) {
+    await enter(page);
+    await chat(page, "#ridge");
+    await hear("nl-ut", "Rob: from Utrecht");
+    await hear("be", "Rob: from Belgium");
+    await hear("", "Rob: from anywhere");
+    await bubble(page, "from Utrecht").getByText("nl-ut", {exact:true}).waitFor();
+    await bubble(page, "from anywhere").waitFor();
+    assert.equal(await page.locator("#log .region").count(), 1);
+    // The page knows this region once a chat has it.
+    await choose(page, {region:"custom", name:"be"});
+    await hear("be", "Rob: Belgium again");
+    await bubble(page, "Belgium again").getByText("be", {exact:true}).waitFor();
+    await say(page, "Hello Belgium");
+    await bubble(page, "Hello Belgium").getByText("be", {exact:true}).waitFor();
+    await page.reload();
+    await connected(page);
+    await chat(page, "#ridge");
+    await bubble(page, "from Utrecht").getByText("nl-ut", {exact:true}).waitFor();
   },
 
   async "a temporary radio, and back"(page) {

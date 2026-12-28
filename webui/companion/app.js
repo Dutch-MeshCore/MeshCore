@@ -487,6 +487,7 @@
       if (frame.code === 0x88) {
         if (!frame.rx) return;
         const at = Date.now();
+        frame.rx.region = regions.find(frame.rx);
         const message = Companion.recordRepeat(this.watching,frame.rx,self,slots,at) ||
           this.rx.log(frame.rx,slots,at);
         if (message && archive.order.has(message)) {
@@ -1324,7 +1325,17 @@
     if (message.mine) return refreshDelivery(message);
     if (message.id !== active) return;
     const button = $("log").querySelector('[data-seq="' + message.seq + '"] .path');
-    if (button) button.textContent = pathLabel(message);
+    if (!button) return;
+    button.textContent = pathLabel(message);
+    if (!button.parentElement.querySelector(".region")) button.after(...regionMark(message));
+  }
+
+  // The region that a message came or went with, as far as it is known.
+  function regionMark({region}) {
+    if (region === undefined) return [];
+    const mark = element("span",region || T`no region`,"region");
+    mark.title = T`Region of this message`;
+    return [" · ",mark];
   }
 
   function delivery(meta, message) {
@@ -1332,6 +1343,7 @@
     meta.replaceChildren(timeOnly(message.time) + " · " + T(status));
     let retry = status === "Failed" || status === "Send uncertain";
     if (message.attempt) meta.append(T` · try ${message.attempt + 1}`);
+    meta.append(...regionMark(message));
     if (repeats?.length) {
       const label = T`heard ${countLabel(repeats.length, "repeat")}`;
       const button = element("button",label + (typeof id === "string" ? T` (inferred)` : ""),"inline path");
@@ -1449,6 +1461,7 @@
           path.onclick = () => viewPath(message,group ? sender : contact?.name);
           meta.append(" · ",path);
         }
+        if (!message.status) meta.append(...regionMark(message));
         if (message.snr != null) meta.append(" · SNR " + message.snr + " dB");
         if (split > 0 && target) meta.append(" · ",mention(sender,"reply",T`Reply`));
         row.append(meta);
