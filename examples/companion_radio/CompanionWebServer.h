@@ -37,11 +37,12 @@ struct CompanionWebEnv {
   void unlock() { mutex.unlock(); }
   uint32_t now() { return millis(); }
   void ip(char (&buf)[16]) {
-    const IPAddress a = WiFi.localIP();
+    const IPAddress a = setup ? WiFi.softAPIP() : WiFi.localIP();
     snprintf(buf, sizeof(buf), "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
   }
   const char* hostname() { return WiFi.getHostname(); }
   const char* localName() { return local_name; }
+  bool setup = false;   // on our own network, set once at the start
   char local_name[CompanionWebLocalName::Size] = {};   // the main loop writes it, others read it with the lock
 };
 
@@ -71,6 +72,7 @@ public:
   void suspend(WebPortHold::Reason reason);
   void resume(WebPortHold::Reason reason);
   bool listening() const { return _listener != nullptr; }
+  void getPassword(char (&password)[CompanionWebAuth::MaxPassword + 1]) { _login.getPassword(password); }
 
 private:
   struct Connection {

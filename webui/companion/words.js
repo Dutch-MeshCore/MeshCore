@@ -14,6 +14,7 @@ const WORDS = [
   ["A channel secret cannot be all zeros.","Een kanaalsleutel kan niet alleen uit nullen bestaan.","Ein Kanalschlüssel darf nicht nur aus Nullen bestehen."],
   ["A community has no spaces.","Een community heeft geen spaties.","Eine Community hat keine Leerzeichen."],
   ["A different key means a different channel. {}Replace frees slot {} for {} and archives {} here. Its draft stays in this tab.","Een andere sleutel is een ander kanaal. {}Vervangen maakt plek {} vrij voor {} en archiveert {} hier. Het concept blijft in dit tabblad.","Ein anderer Schlüssel ist ein anderer Kanal. {}Ersetzen macht Platz {} frei für {} und archiviert {} hier. Der Entwurf bleibt in diesem Tab."],
+  ["A new radio shows it on its screen.","Een nieuwe radio toont het op zijn scherm.","Ein neues Funkgerät zeigt es auf seinem Bildschirm."],
   ["A public key cannot be all zeros.","Een publieke sleutel kan niet alleen uit nullen bestaan.","Ein öffentlicher Schlüssel darf nicht nur aus Nullen bestehen."],
   ["A repeat shows forwarding. It doesn’t confirm delivery.","Een herhaling toont dat het is doorgestuurd. Het bevestigt de aankomst niet.","Eine Wiederholung zeigt die Weiterleitung. Sie bestätigt die Zustellung nicht."],
   ["A scope key cannot be all zeros.","Een scopesleutel kan niet alleen uit nullen bestaan.","Ein Scope-Schlüssel darf nicht nur aus Nullen bestehen."],

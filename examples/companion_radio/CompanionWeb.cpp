@@ -4,6 +4,9 @@
 #include "CompanionWeb.h"
 #include "CompanionWebGate.h"
 #include "CompanionWebServer.h"
+#include "CompanionSetupNet.h"
+#include <helpers/ui/DisplayDriver.h>
+#include "target.h"
 #include <helpers/esp32/WebBrowserInterface.h>
 
 #ifndef ESP32
@@ -21,16 +24,57 @@ CompanionWebServer companion_web(s_auth, s_env);
 static WebSocketCompanionServer s_sockets;
 static WebBrowserInterface s_browser0(s_sockets, 0), s_browser1(s_sockets, 1);
 
-void companionWebBegin(CompanionInterfaces& interfaces, const char* version, bool enabled) {
+// The setup network, empty when there is none. It keeps its password until the restart.
+static char s_setup_name[CompanionSetupNet::NameSize];
+static char s_setup_password[CompanionWebAuth::MaxPassword + 1];
+
+static void startSetupNet() {
+  companion_web.getPassword(s_setup_password);
+  uint8_t mac[6];
+  WiFi.macAddress(mac);
+  CompanionSetupNet::name(mac, s_setup_name);
+  s_env.setup = CompanionSetupNet::passwordFits(s_setup_password) && WiFi.softAP(s_setup_name, s_setup_password, 1, 0, 2);
+  if (!s_env.setup) {
+    s_setup_name[0] = 0;
+    WiFi.mode(WIFI_OFF);
+    Serial.println("Setup network could not start. Use set wifi.ssid and set wifi.pwd.");
+    return;
+  }
+  WiFi.mode(WIFI_AP);
+  board.setInhibitSleep(true);
+  Serial.printf("Setup network: %s, with the web password. Page: http://%s\n", s_setup_name, WiFi.softAPIP().toString().c_str());
+}
+
+// On the first page of the screen, see companion-new/UITask.cpp. False: no setup network, so the normal page.
+bool companionSetupDraw(DisplayDriver& display) {
+  if (!s_setup_name[0]) return false;
+  char line[22];
+  const int x = display.width() / 2;
+  display.setColor(UIColor::primary_txt);
+  display.setTextSize(1);
+  snprintf(line, sizeof(line), "Wi-Fi: %s", s_setup_name);
+  display.drawTextCentered(x, 20, line);
+  CompanionSetupNet::passwordLine(s_setup_password, line);
+  display.drawTextCentered(x, 32, line);
+  snprintf(line, sizeof(line), "http://%s", WiFi.softAPIP().toString().c_str());
+  display.drawTextCentered(x, 44, line);
+  return true;
+}
+
+void companionWebBegin(CompanionInterfaces& interfaces, const char* version, bool enabled, bool wifi_enabled, const char* ssid) {
+  const bool setup = CompanionSetupNet::wanted(wifi_enabled, enabled, ssid);
+  if (setup) WiFi.mode(WIFI_STA);   // the first password needs a radio that is on
   s_sockets.setBrowserGate(&s_gate);
   interfaces.addInterface(InterfaceType::Browser, &s_browser0);
   interfaces.addInterface(InterfaceType::Browser, &s_browser1);
   companion_web.begin(version, enabled);
+  if (setup) startSetupNet();
 }
 
 void companionWebLoop(const char* node_name, bool wifi_on) {
   // Nothing of the network may run before Wi-Fi was started.
-  const uint32_t address = wifi_on && WiFi.status() == WL_CONNECTED ? (uint32_t)WiFi.localIP() : 0;
+  const uint32_t address = s_env.setup ? (uint32_t)WiFi.softAPIP()
+                         : wifi_on && WiFi.status() == WL_CONNECTED ? (uint32_t)WiFi.localIP() : 0;
   if (address != 0 && !s_sockets.listening()) s_sockets.begin(WS_PORT);
   if (s_sockets.listening()) s_sockets.tick();
 #ifdef ENABLE_USB_INTERFACE

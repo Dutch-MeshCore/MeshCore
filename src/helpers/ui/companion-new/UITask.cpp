@@ -329,6 +329,12 @@ public:
       }
     }
 
+#ifdef DMC_COMPANION_WEB
+    extern bool companionSetupDraw(DisplayDriver& display);
+    if (_page == HomePage::FIRST && companionSetupDraw(display)) {
+      // DMC: how to reach the setup network
+    } else
+#endif
     if (_page == HomePage::FIRST) {
       static constexpr uint32_t MIN_VALID_RTC_EPOCH = 1735689600UL; // 2025-01-01 00:00:00 UTC
       uint32_t raw_now = _rtc->getCurrentTime();

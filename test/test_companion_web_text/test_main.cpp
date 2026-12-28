@@ -2,6 +2,7 @@
 #include <string>
 #include "../../examples/companion_radio/CompanionWebMemory.h"
 #include "../../examples/companion_radio/CompanionWebText.h"
+#include "../../examples/companion_radio/CompanionSetupNet.h"
 
 static std::string json(const char* text) {
   std::string out;
@@ -44,6 +45,42 @@ TEST(WebMemory, LeavesRoomForTheRadio) {
   EXPECT_FALSE(nameFits(NAME + SERVER + LEFT - 1, NAME + TASK));
   EXPECT_FALSE(nameFits(200000, NAME + TASK - 1));
   EXPECT_FALSE(nameFits(100, 100));
+}
+
+TEST(SetupNet, OnlyWithoutANetwork) {
+  using namespace CompanionSetupNet;
+  EXPECT_TRUE(wanted(true, true, ""));
+  EXPECT_FALSE(wanted(true, true, "Home"));
+  EXPECT_FALSE(wanted(false, true, ""));   // Wi-Fi switched off
+  EXPECT_FALSE(wanted(true, false, ""));   // no page to set it with
+}
+
+TEST(SetupNet, Name) {
+  const uint8_t mac[6] = {0x8C, 0xFD, 0x49, 0xB7, 0x0C, 0x80};
+  char name[CompanionSetupNet::NameSize];
+  CompanionSetupNet::name(mac, name);
+  EXPECT_STREQ("DMC-0C80", name);
+}
+
+// Never an open network: without a password that WPA2 takes there is none.
+TEST(SetupNet, Password) {
+  using CompanionSetupNet::passwordFits;
+  EXPECT_TRUE(passwordFits("12345678"));
+  EXPECT_TRUE(passwordFits(std::string(63, 'a').c_str()));
+  EXPECT_FALSE(passwordFits(""));
+  EXPECT_FALSE(passwordFits("1234567"));
+  EXPECT_FALSE(passwordFits(std::string(64, 'a').c_str()));
+  EXPECT_FALSE(passwordFits("wachtwo\xC3\xB6rd"));
+}
+
+TEST(SetupNet, PasswordOnTheScreen) {
+  char line[22];
+  CompanionSetupNet::passwordLine("abcdefghijkl", line);
+  EXPECT_STREQ("Pwd: abcdefghijkl", line);
+  CompanionSetupNet::passwordLine("abcdefghijklmnop", line);
+  EXPECT_STREQ("Pwd: abcdefghijklmnop", line);
+  CompanionSetupNet::passwordLine("abcdefghijklmnopq", line);   // half a password is no password
+  EXPECT_STREQ("Pwd: web password", line);
 }
 
 int main(int argc, char** argv) {
