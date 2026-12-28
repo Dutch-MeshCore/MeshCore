@@ -92,6 +92,7 @@ const blockStorage = page => page.addInitScript(() => {
   for (const name of ["localStorage", "indexedDB"]) Object.defineProperty(window, name, {
     get() { throw new DOMException("Blocked", "SecurityError"); }
   });
+  sessionStorage.setItem("aboutData", "read");   // else its window comes back at every visit
 });
 
 // Raw frames to the mock, without the page's link. Takes a browser place while it runs.

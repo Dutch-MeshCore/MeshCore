@@ -405,6 +405,15 @@ const cases = {
     await page.evaluate(() => sessionStorage.clear());
     await page.reload();
     await about.waitFor();
+
+    // A page without a password connects at once. The window stays until somebody closes it.
+    await radio({login:false});
+    const other = await open({firstVisit:true});
+    await other.goto(url);
+    await other.locator("#status").getByText("Connected", {exact:true}).waitFor();
+    assert(await other.locator("#aboutData").isVisible());
+    await other.locator("#aboutData").getByRole("button", {name:"Close"}).click();
+    await radio({login:true});
   },
 
   async "how busy the air is"(page) {

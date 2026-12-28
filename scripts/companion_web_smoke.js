@@ -348,7 +348,7 @@ async function localConsole(page, shot, viewport) {
   const initial = await page.evaluate(() => window.localFrames);
   // The other panels read their own, see companion_web_smoke_additions.js, companion_web_smoke_radio.js and
   // companion_web_smoke_share.js.
-  assert.deepEqual([...new Set(initial.filter(line => !/^(filter|ota branch$|gps|clock mesh$|get (wifi|snmp|ntp|mac|cad|web|dutycycle|int|radio.rxgain|adc|ui\.(?!show_clock)))/.test(line)))],
+  assert.deepEqual([...new Set(initial.filter(line => !/^(filter|ota branch$|gps|clock mesh$|get (ble|wifi|snmp|ntp|mac|cad|web|dutycycle|int|radio.rxgain|adc|ui\.(?!show_clock)))/.test(line)))],
     ["get radio.fem.rxgain","get buzzer","get ui.show_clock"]);
   // Every command, and what to fill in behind one that needs a value.
   await input.fill("?");

@@ -802,7 +802,7 @@
   }
 
   function offline() {
-    for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+    for (const dialog of document.querySelectorAll("dialog[open]:not(#aboutData)")) dialog.close();
     tracer.stop();
     link?.admin?.close();
     $("localConsoleForm").replaceChildren();
