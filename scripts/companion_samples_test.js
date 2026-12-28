@@ -19,7 +19,7 @@ class Storage {
   removeItem(name) { delete this[name]; }
 }
 const KEY = "ab".repeat(32), M = 29_000_000;
-const full = (t, more) => ({t, n:1, used:12.5, own:.75, noise:-117, rssi:-92, snr:-2.75, mv:4100, free:120, received:7, sent:2, errors:1, ...more});
+const full = (t, more) => ({t, n:1, used:12.5, own:.75, noise:-117, rssi:-92, snr:-2.75, mv:4100, free:120, received:7, sent:2, errors:1, channels:3, directs:1, adverts:2, acks:0, requests:1, others:0, ...more});
 const store = (storage = new Storage()) => new Samples(KEY, () => storage);
 const total = (rows, name) => rows.reduce((sum, row) => sum + (row[name] || 0), 0);
 
@@ -34,7 +34,7 @@ const total = (rows, name) => rows.reduce((sum, row) => sum + (row[name] || 0), 
 {
   const good = packSamples({rows:[full(M), full(M + 1)], next:0});
   const twice = packSamples({rows:[full(M), full(M)], next:0});
-  for (const text of ["", "1", "{}", "2" + good.slice(1), good.slice(0, -1), good + good, twice, good.slice(0, 5) + "~".repeat(28)]) {
+  for (const text of ["", "1", "{}", "2" + good.slice(1), good.slice(0, -1), good + good, twice, good.slice(0, 5) + "~".repeat(40)]) {
     assert.equal(unpackSamples(text), undefined, text.slice(0, 20));
     const storage = new Storage(), samples = store(storage);
     storage.setItem(samples.name, text);
@@ -131,8 +131,11 @@ const answers = (sampler, minute, {uptime, tx, rx, received, sent, errors = 0}) 
   answers(sampler, M, {uptime:7200, tx:10, rx:100, received:50, sent:5});
   // One reading has no rate yet.
   assert.equal(samples.rows.length, 0);
+  // A channel message twice, as each copy takes air, and an answer.
+  for (const header of [0x15, 0x15, 0x06]) sampler.heard.hear(Uint8Array.of(0x88, 0, 0, header), at(M), []);
   answers(sampler, M + 1, {uptime:7260, tx:13, rx:109, received:62, sent:6, errors:2});
-  assert.deepEqual(samples.rows, [{t:M + 1, n:1, used:20, own:5, noise:-117, rssi:-92, snr:-2.75, mv:4100, free:120, received:12, sent:1, errors:2}]);
+  assert.deepEqual(samples.rows, [{t:M + 1, n:1, used:20, own:5, noise:-117, rssi:-92, snr:-2.75, mv:4100, free:120, received:12, sent:1, errors:2,
+    channels:2, directs:0, adverts:0, acks:0, requests:1, others:0}]);
   // A minute was missed: the next one counts for two.
   answers(sampler, M + 3, {uptime:7380, tx:13, rx:121, received:82, sent:6, errors:2});
   assert.deepEqual([samples.rows[1].t, samples.rows[1].n, samples.rows[1].used, samples.rows[1].received], [M + 2, 2, 10, 20]);
@@ -189,10 +192,10 @@ const answers = (sampler, minute, {uptime, tx, rx, received, sent, errors = 0}) 
 }
 
 // The samples that the radio keeps itself, as bytes.
-const sampleBytes = ({mv = 4000, noise = -110, rssi = -90, snr = 5, tx = 30, rx = 270, received = 25, sent = 5, errors = 0, free = 100} = {}) => {
-  const view = new DataView(new ArrayBuffer(18));
+const sampleBytes = ({mv = 4000, noise = -110, rssi = -90, snr = 5, tx = 30, rx = 270, received = 25, sent = 5, errors = 0, free = 100, kinds = [8, 2, 6, 4, 4, 1]} = {}) => {
+  const view = new DataView(new ArrayBuffer(30));
   view.setUint16(0, mv, true); view.setInt8(2, noise); view.setInt8(3, rssi); view.setInt8(4, snr * 4);
-  [tx, rx, received, sent, errors, free].forEach((value, i) => view.setUint16(6 + 2 * i, value, true));
+  [tx, rx, received, sent, errors, free, ...kinds].forEach((value, i) => view.setUint16(6 + 2 * i, value, true));
   return [...new Uint8Array(view.buffer)];
 };
 const answer = ({count, since, first, rows, step = 300, version = 1}) => {
@@ -201,11 +204,11 @@ const answer = ({count, since, first, rows, step = 300, version = 1}) => {
 };
 assert.deepEqual([...cmd.samples(0x01020304)], [56, 208, 4, 3, 2, 1]);
 {
-  const frame = parse(answer({count:300, since:100, first:12, rows:[{}, {mv:0, noise:0, rssi:0, snr:0, received:0, free:0}]}));
+  const frame = parse(answer({count:300, since:100, first:12, rows:[{}, {mv:0, noise:0, rssi:0, snr:0, received:0, free:0, kinds:[]}]}));
   assert.deepEqual({...frame, samples:undefined}, {code:24, type:208, step:300, count:300, since:100, first:12, samples:undefined});
   assert.deepEqual(frame.samples, [
-    {mv:4000, noise:-110, rssi:-90, snr:5, own:1, used:10, received:25, sent:5, errors:0, free:100},
-    {mv:undefined, noise:undefined, rssi:undefined, snr:undefined, own:1, used:10, received:0, sent:5, errors:0, free:undefined}]);
+    {mv:4000, noise:-110, rssi:-90, snr:5, own:1, used:10, received:25, sent:5, errors:0, free:100, channels:8, directs:2, adverts:6, acks:4, requests:4, others:1},
+    {mv:undefined, noise:undefined, rssi:undefined, snr:undefined, own:1, used:10, received:0, sent:5, errors:0, free:undefined, channels:0, directs:0, adverts:0, acks:0, requests:0, others:0}]);
   // A layout of later: no samples that this page can read.
   assert.equal(parse(answer({count:1, since:0, first:0, rows:[{}], version:2})).samples, undefined);
   assert.throws(() => parse(answer({count:1, since:0, first:0, rows:[{}]}).slice(0, 30)));
@@ -231,7 +234,7 @@ class FakeRadio {
       let first = Math.max(data[2] | data[3] << 8, count - 288, 0);
       while (first < count && inGap(first)) first++;
       const rows = [];
-      while (rows.length < 8 && first + rows.length < count && !inGap(first + rows.length)) {
+      while (rows.length < 5 && first + rows.length < count && !inGap(first + rows.length)) {
         const steps = first + rows.length === to ? to - from + 1 : 1;
         rows.push({tx:30 * steps, rx:270 * steps, received:25 * steps, sent:5 * steps});
       }
@@ -269,14 +272,14 @@ class FakeRadio {
     for (const row of mergeSamples(rows, 1)) assert(row.received >= 4 && row.received <= 6 && row.used > 7 && row.used < 13, JSON.stringify(row));
   };
 
-  // A day at once on the first connection, in 36 questions, although this browser had nothing.
+  // A day at once on the first connection, in 58 questions, although this browser had nothing.
   const storage = new Storage(), radio = new FakeRadio(now / 1000 - 3 * 86400 - 100);
   let sampler = await connect(radio, storage);
   assert.equal(sampler.alone, false);
   let asked = radio.questions();
-  assert.equal(asked.length, 36);
+  assert.equal(asked.length, 58);
   // The number after the last one that is kept, as the radio starts at its oldest.
-  assert.deepEqual(asked.slice(0, 3), [0, 864 - 288 + 8, 864 - 288 + 16]);
+  assert.deepEqual(asked.slice(0, 3), [0, 864 - 288 + 5, 864 - 288 + 10]);
   let rows = sampler.samples.rows;
   assert.equal(noDoubles(rows).length, 1440);
   assert(noDoubles(rows).at(-1) >= M - 6);
@@ -337,7 +340,7 @@ class FakeRadio {
 
   // The radio was too busy to measure for six steps: what it counted then is spread, and an answer that stops
   // before the gap is not the last one.
-  for (const [kept, questions] of [[undefined, 5], [40, 1]]) {
+  for (const [kept, questions] of [[undefined, 6], [40, 1]]) {
     const gone = new FakeRadio(now / 1000 - 40 * 300 - 20), store = new Storage();
     gone.gap = [20, 26];
     if (kept) {

@@ -27,9 +27,17 @@ class CompanionSamples {
 public:
   static const uint32_t PERIOD = 300000;   // millis
   static const uint32_t KEPT = 288;        // 24 hours
-  static const size_t SAMPLE = 18, HEADER = 18, QUESTION = 6;
-  static const uint8_t PER_ANSWER = 8;     // 162 bytes, a frame has room for 176
+  static const uint8_t KINDS = 6;          // channels, direct messages, adverts, confirmations and paths, requests, others
+  static const size_t SAMPLE = 18 + 2 * KINDS, HEADER = 18, QUESTION = 6;
+  static const uint8_t PER_ANSWER = 5;     // 168 bytes, a frame has room for 176
   static const uint8_t COMMAND = 56, REPLY = 24, TYPE = 208, LAYOUT = 1;
+
+  // A packet that the radio heard, by its first byte. The page counts in the same way, see packetKind in samples.js.
+  void heard(uint8_t header) {
+    static const uint8_t KIND[16] = { 4, 4, 1, 3, 2, 0, 0, 4, 3, 5, 3, 5, 5, 5, 5, 5 };
+    uint16_t& n = _kinds[KIND[(header >> 2) & 15]];
+    if (n < 0xFFFF) n++;
+  }
 
   // Measure and call add()?
   bool due(uint32_t now) const { return now - _last >= PERIOD; }
@@ -52,7 +60,11 @@ public:
     p = put16(p, since(r.received, _before.received));
     p = put16(p, since(r.sent, _before.sent));
     p = put16(p, since(r.errors, _before.errors));
-    put16(p, atMost16(r.free_bytes / 1024));
+    p = put16(p, atMost16(r.free_bytes / 1024));
+    for (uint16_t& n : _kinds) {
+      p = put16(p, n);
+      n = 0;
+    }
     _before = r;
   }
 
@@ -92,6 +104,7 @@ private:
   uint32_t _count = 0;               // the number of the next sample
   uint32_t _last = 0;                // when the newest one was due. millis() starts at 0 too
   CompanionReading _before = {};
+  uint16_t _kinds[KINDS] = {};       // since the newest sample
 
   uint8_t* at(uint32_t n) { return _ring[n % KEPT]; }
   const uint8_t* at(uint32_t n) const { return _ring[n % KEPT]; }

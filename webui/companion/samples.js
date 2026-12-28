@@ -5,10 +5,13 @@
 
 // Name, steps for each unit in storage, and what is added first because it can be below 0.
 const SAMPLE_FIELDS = [["used",100,0], ["own",100,0], ["noise",4,200], ["rssi",4,200], ["snr",4,200], ["mv",1,0], ["free",1,0],
-  ["received",1,0], ["sent",1,0], ["errors",1,0]];
+  ["received",1,0], ["sent",1,0], ["errors",1,0], ["channels",1,0], ["directs",1,0], ["adverts",1,0], ["acks",1,0], ["requests",1,0], ["others",1,0]];
+// What was heard, in kinds: acks are paths too, and requests also the answers. The radio counts the same in CompanionSamples.h.
+const PACKET_KINDS = ["channels", "directs", "adverts", "acks", "requests", "others"];
+const packetKind = type => PACKET_KINDS[[4, 4, 1, 3, 2, 0, 0, 4, 3, 5, 3][type] ?? 5];
 // These add up. Of the others the average counts.
-const SAMPLE_COUNTS = ["received", "sent", "errors"];
-const SAMPLE_DAY = 1440, SAMPLE_ROW = 14;
+const SAMPLE_COUNTS = ["received", "sent", "errors", ...PACKET_KINDS];
+const SAMPLE_DAY = 1440, SAMPLE_ROW = 4 + SAMPLE_FIELDS.length;
 
 // One character for each value up to 50000, a space for one that is not known. Two for a longer number.
 const sampleText = value => String.fromCharCode(33 + (value === undefined ? -1 : Math.max(0, Math.min(5e4, Math.round(value)))));
@@ -154,7 +157,7 @@ class Samples {
           taken.add(t);
         }
       }
-      for (const row of added) for (const name of SAMPLE_COUNTS) row[name] *= row.n / minutes;
+      for (const row of added) for (const name of SAMPLE_COUNTS) if (row[name] !== undefined) row[name] *= row.n / minutes;
       this.rows.push(...added);
     }
     this.rows.sort((a, b) => a.t - b.t);
@@ -188,7 +191,8 @@ class Sampler {
   take(at, free) {
     if (this.missing(at).length) return;
     const t = Math.floor(at / 60000), before = this.base, [core, radio, packets] = this.last, n = t - before?.t;
-    this.base = {t, last:[...this.last]};
+    const kinds = {...this.heard.kinds};
+    this.base = {t, last:[...this.last], kinds};
     // One reading has no rate, and after a longer time away nobody knows when it was busy.
     if (!(n > 0 && n < 4)) return;
     const [oldCore, oldRadio, oldPackets] = before.last, restarted = core.uptime < oldCore.uptime;
@@ -198,7 +202,7 @@ class Sampler {
     if (packets.received) Object.assign(row, {rssi:radio.rssi, snr:radio.snr});
     if (core.mv) row.mv = core.mv;
     if (free) row.free = Math.round(free / 1024);
-    for (const name of SAMPLE_COUNTS) row[name] = sampleRise(packets, oldPackets, name, restarted);
+    for (const name of SAMPLE_COUNTS) row[name] = name in kinds ? kinds[name] - before.kinds[name] : sampleRise(packets, oldPackets, name, restarted);
     // A start of the radio after the oldest row that has no mark yet.
     const start = Math.floor((core.at / 1000 - core.uptime) / 60), {rows} = this.samples.sync();
     if (start > (rows[0]?.t ?? before.t) && !rows.some(old => Math.abs(old.reset - start) < 5)) row.reset = start;
@@ -209,7 +213,7 @@ class Sampler {
 // Who is on the air, from the packets that the radio passes on. Only while the page is open.
 class Heard {
   constructor(self) {
-    Object.assign(this, {self, near:new Map(), counts:new Map(), known:new Set()});
+    Object.assign(this, {self, near:new Map(), counts:new Map(), known:new Set(), kinds:Object.fromEntries(PACKET_KINDS.map(name => [name, 0]))});
   }
 
   count(name) {
@@ -225,6 +229,8 @@ class Heard {
 
   // b: the pushed frame, with the packet from byte 3. Its layout is in Packet.h.
   hear(b, at, contacts) {
+    if (b.length < 4) return;
+    this.kinds[packetKind(b[3] >> 2 & 15)]++;
     const route = b[3] & 3, type = b[3] >> 2, i = route % 3 ? 4 : 8, path = b[i];
     const width = 1 + (path >> 6), size = (path & 63) * width, start = i + 1 + size;
     if (type > 15 || !(path < 192) || size > 64 || start + 2 > b.length) return;

@@ -22,6 +22,10 @@ void MyMesh::dmcSampleLoop() {
   _samples.add(now, r);
 }
 
+void MyMesh::dmcHeard(const uint8_t* raw, int len) {
+  if (len > 0) _samples.heard(raw[0]);
+}
+
 bool MyMesh::dmcSendSamples(size_t len) {
   size_t size = _samples.answer(cmd_frame, len, millis(), out_frame, MAX_FRAME_SIZE);
   if (size == 0) return false;

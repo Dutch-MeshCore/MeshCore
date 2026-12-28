@@ -438,12 +438,13 @@ const Companion = (() => {
         }
         // The samples of 5 minutes that the radio keeps. 0 is unknown. A later layout has another version.
         if (b[1] === 208 && b[2] === 1) {
-          need(18 + 18 * b[17]);
+          need(18 + 30 * b[17]);
           const step = view.getUint16(3,true), samples = Array.from({length:b[17]}, (_, i) => {
-            const at = 18 + 18 * i, u16 = n => view.getUint16(at + n,true), rssi = view.getInt8(at + 3) || undefined;
+            const at = 18 + 30 * i, u16 = n => view.getUint16(at + n,true), rssi = view.getInt8(at + 3) || undefined;
             const percent = tenths => tenths / step * 10;
             return {mv:u16(0) || undefined, noise:view.getInt8(at + 2) || undefined, rssi, snr:rssi && view.getInt8(at + 4)/4,
-              own:percent(u16(6)), used:percent(u16(6) + u16(8)), received:u16(10), sent:u16(12), errors:u16(14), free:u16(16) || undefined};
+              own:percent(u16(6)), used:percent(u16(6) + u16(8)), received:u16(10), sent:u16(12), errors:u16(14), free:u16(16) || undefined,
+              channels:u16(18), directs:u16(20), adverts:u16(22), acks:u16(24), requests:u16(26), others:u16(28)};
           });
           return {code, type:208, step, count:u32(5), since:u32(9), first:u32(13), samples};
         }

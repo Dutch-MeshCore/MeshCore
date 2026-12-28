@@ -154,12 +154,14 @@ protected:
 #ifdef DMC_COMPANION_WEB
   void dmcSampleLoop();
   bool dmcSendSamples(size_t len);   // false: not a question for samples
+  void dmcHeard(const uint8_t* raw, int len);
   CompanionSamples _samples;
   bool dmcWebCommand(const char* command, uint32_t sender_timestamp, char* reply);
   bool dmcSetWebLogin(bool on);
   void dmcWebHold(bool on);
 #else
   void dmcSampleLoop() { }
+  void dmcHeard(const uint8_t*, int) { }
   bool dmcSendSamples(size_t len) { return false; }
   bool dmcWebCommand(const char* command, uint32_t sender_timestamp, char* reply) { return false; }
   void dmcWebHold(bool on) { }

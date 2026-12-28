@@ -8,6 +8,7 @@
 
 typedef std::vector<uint8_t> Bytes;
 static const uint32_t STEP = 300000;   // 5 minutes
+static const size_t ONE = 30;          // a sample in an answer
 
 static uint16_t u16(const Bytes& b, size_t at) { return b[at] | b[at + 1] << 8; }
 static uint32_t u32(const Bytes& b, size_t at) { return u16(b, at) | (uint32_t)u16(b, at + 2) << 16; }
@@ -46,8 +47,8 @@ protected:
   // Field `at` of the newest sample.
   uint16_t newest(size_t at) {
     Bytes a = ask(u32(ask(0), 5) - 1);
-    EXPECT_EQ(36u, a.size());
-    return a.size() == 36 ? u16(a, 18 + at) : 0;
+    EXPECT_EQ(18u + ONE, a.size());
+    return a.size() == 18 + ONE ? u16(a, 18 + at) : 0;
   }
 };
 
@@ -56,13 +57,14 @@ protected:
 TEST_F(SamplesTest, AnswerIsExact) {
   r = { 4012, -117.0f, -93.0f, -7.25f, 12399, 45600, 300, 7, 2, 153 * 1024 + 1000 };
   EXPECT_TRUE(loop(STEP));
+  for (uint8_t type : { 5, 5, 6, 2, 4, 3, 8, 0, 1, 7, 9, 15 }) samples.heard(type << 2 | 1);
   r = { 3998, -118.0f, -60.0f, 11.5f, 12400, 145600, 1000, 8, 2, 150 * 1024 };
   EXPECT_TRUE(loop(STEP));
   now += 12999;
   const Bytes expected = {
     24, 208, 1, 0x2C, 0x01, 2, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 2,
-    0xAC, 0x0F, 0x8B, 0xA3, 0xE3, 0, 123, 0, 0xC8, 0x01, 0x2C, 0x01, 7, 0, 2, 0, 153, 0,
-    0x9E, 0x0F, 0x8A, 0xC4, 46, 0, 1, 0, 0xE8, 0x03, 0xBC, 0x02, 1, 0, 0, 0, 150, 0,
+    0xAC, 0x0F, 0x8B, 0xA3, 0xE3, 0, 123, 0, 0xC8, 0x01, 0x2C, 0x01, 7, 0, 2, 0, 153, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0x9E, 0x0F, 0x8A, 0xC4, 46, 0, 1, 0, 0xE8, 0x03, 0xBC, 0x02, 1, 0, 0, 0, 150, 0, 3, 0, 1, 0, 1, 0, 2, 0, 3, 0, 2, 0,
   };
   EXPECT_EQ(expected, ask(0));
 }
@@ -78,18 +80,18 @@ TEST_F(SamplesTest, EmptyInTheFirstFiveMinutes) {
   EXPECT_EQ(1u, u32(ask(0), 5));
 }
 
-TEST_F(SamplesTest, AtMostEightThatFitInAFrame) {
+TEST_F(SamplesTest, AtMostFiveThatFitInAFrame) {
   fill(20);
-  EXPECT_EQ(18u + 8 * 18, ask(0).size());
-  EXPECT_EQ(8, ask(0)[17]);
+  EXPECT_EQ(18u + 5 * ONE, ask(0).size());
+  EXPECT_EQ(5, ask(0)[17]);
   EXPECT_EQ(3, ask(17)[17]);
-  EXPECT_EQ(18u + 3 * 18, ask(17).size());
+  EXPECT_EQ(18u + 3 * ONE, ask(17).size());
 }
 
 TEST_F(SamplesTest, StaysInsideASmallBuffer) {
   fill(20);
-  EXPECT_EQ(18u + 2 * 18, ask(0, 18 + 3 * 18 - 1).size());
-  EXPECT_EQ(2, ask(0, 18 + 3 * 18 - 1)[17]);
+  EXPECT_EQ(18u + 2 * ONE, ask(0, 18 + 3 * ONE - 1).size());
+  EXPECT_EQ(2, ask(0, 18 + 3 * ONE - 1)[17]);
   EXPECT_EQ(18u, ask(0, 18).size());
   EXPECT_EQ(0u, ask(0, 17).size());
 }
@@ -98,15 +100,15 @@ TEST_F(SamplesTest, PagesThroughAFullRing) {
   fill(1000);
   uint32_t next = 0;
   int count = 0;
-  for (int round = 0; round < 36; round++) {
+  for (int round = 0; round < 58; round++) {
     const Bytes a = ask(next);
     EXPECT_EQ(1000u, u32(a, 5));
     if (round == 0) next = 1000 - 288;
     EXPECT_EQ(next, u32(a, 13));
-    ASSERT_EQ(8, a[17]);
-    for (int i = 0; i < 8; i++) EXPECT_EQ(next + i + 1, u16(a, 18 + i * 18));
-    next += 8;
-    count += 8;
+    ASSERT_EQ(round < 57 ? 5 : 3, a[17]);
+    for (int i = 0; i < a[17]; i++) EXPECT_EQ(next + i + 1, u16(a, 18 + i * ONE));
+    next += a[17];
+    count += a[17];
   }
   EXPECT_EQ(288, count);
   EXPECT_EQ(0, ask(next)[17]);
@@ -121,7 +123,7 @@ TEST_F(SamplesTest, RingGoesRound) {
   EXPECT_EQ(2u, u16(ask(0), 18));
   const Bytes a = ask(285);   // over the end of the memory
   ASSERT_EQ(4, a[17]);
-  for (int i = 0; i < 4; i++) EXPECT_EQ(286u + i, u16(a, 18 + i * 18));
+  for (int i = 0; i < 4; i++) EXPECT_EQ(286u + i, u16(a, 18 + i * ONE));
 }
 
 TEST_F(SamplesTest, FirstPastTheNewest) {
@@ -144,7 +146,7 @@ TEST_F(SamplesTest, ShortOrOtherQuestionHasNoAnswer) {
   }
   EXPECT_EQ(0u, askWith({ 56, 0, 0, 0, 0, 0 }).size());
   EXPECT_EQ(0u, askWith({ 55, 208, 0, 0, 0, 0 }).size());
-  EXPECT_EQ(18u + 3 * 18, askWith({ 56, 208, 0, 0, 0, 0, 9 }).size());
+  EXPECT_EQ(18u + 3 * ONE, askWith({ 56, 208, 0, 0, 0, 0, 9 }).size());
 }
 
 // ---- counters ------------------------------------------------------------------
@@ -172,6 +174,18 @@ TEST_F(SamplesTest, StopsAtTheHighestValue) {
   r.free_bytes = 0xFFFFFFFFu;
   loop(STEP);
   for (size_t at : { 6, 8, 10, 12, 14, 16 }) EXPECT_EQ(65535, newest(at)) << at;
+}
+
+// What was heard belongs to the sample after it, and to only one.
+TEST_F(SamplesTest, KindsStartAgainAfterEachSample) {
+  samples.heard(0x15);
+  fill(1);
+  EXPECT_EQ(1u, newest(18));
+  fill(1);
+  EXPECT_EQ(0u, newest(18));
+  for (int i = 0; i < 70000; i++) samples.heard(0x11);
+  fill(1);
+  EXPECT_EQ(65535u, newest(22));
 }
 
 TEST_F(SamplesTest, NoTimeOnAirIsLostInRounding) {
@@ -239,7 +253,7 @@ TEST_F(SamplesTest, MissedStepsLeaveAGap) {
   EXPECT_EQ(0u, u32(a, 9));
   EXPECT_EQ(0u, u32(a, 13));
   ASSERT_EQ(2, a[17]);          // stops at the gap
-  EXPECT_EQ(2u, u16(a, 18 + 18));
+  EXPECT_EQ(2u, u16(a, 18 + ONE));
 
   for (uint32_t first : { 2, 3, 4 }) {
     a = ask(first);             // goes on after it
@@ -247,7 +261,7 @@ TEST_F(SamplesTest, MissedStepsLeaveAGap) {
     ASSERT_EQ(2, a[17]);
     EXPECT_EQ(500u, u16(a, 18));
     EXPECT_EQ(40u, u16(a, 18 + 10));   // what was counted since the last sample
-    EXPECT_EQ(600u, u16(a, 36));
+    EXPECT_EQ(600u, u16(a, 18 + ONE));
   }
 }
 
@@ -274,7 +288,7 @@ TEST_F(SamplesTest, GapLongerThanTheRing) {
   EXPECT_EQ(5300u, u32(a, 5));
   EXPECT_EQ(5299u, u32(a, 13));
   EXPECT_EQ(1, a[17]);
-  EXPECT_EQ(18u + 18, a.size());
+  EXPECT_EQ(18u + ONE, a.size());
 }
 
 TEST_F(SamplesTest, MillisGoRound) {
@@ -289,7 +303,7 @@ TEST_F(SamplesTest, MillisGoRound) {
   const Bytes a = ask(steps - 1);
   EXPECT_EQ(steps + 4, u32(a, 5));
   ASSERT_EQ(5, a[17]);
-  for (int i = 0; i < 5; i++) EXPECT_EQ((uint16_t)(steps + i), u16(a, 18 + i * 18));
+  for (int i = 0; i < 5; i++) EXPECT_EQ((uint16_t)(steps + i), u16(a, 18 + i * ONE));
 }
 
 // ---- the hooks in the companion --------------------------------------------------
@@ -306,6 +320,8 @@ static std::string readSource(const char* path) {
 TEST(SamplesHook, HooksAreInTheirPlaces) {
   const std::string mesh = readSource("examples/companion_radio/MyMesh.cpp");
   EXPECT_NE(std::string::npos, mesh.find("BaseChatMesh::loop(); dmcTempRadioLoop(); dmcSampleLoop();"));
+  // Before the question whether an app listens.
+  EXPECT_NE(std::string::npos, mesh.find("const uint8_t raw[], int len) { dmcHeard(raw, len); if (_serial->isConnected()"));
   EXPECT_NE(std::string::npos, mesh.find("} else if (dmcSendSamples(len)) { } else { writeErrFrame(ERR_CODE_ILLEGAL_ARG);"));
 }
 

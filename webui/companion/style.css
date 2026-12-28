@@ -531,6 +531,10 @@ dialog:not(#pathView) :is(button, select, .check, input:not([type=checkbox])) { 
 #graphs h4 { border:0; padding:0 }
 #graphs strong { text-align:right }
 #graphs small { font-size:.75rem }
+#graphs .wide { grid-column:1/-1 }
+#graphs .wide > small { display:flex; flex-wrap:wrap; gap:.125rem 1rem }
+#graphs .wide .key { margin:0 }
+.wide .key:before { border-top-width:.625rem; border-radius:2px }
 .plot { cursor:crosshair; touch-action:pan-y }
 .plot svg { display:block; width:100%; height:auto; stroke-width:2 }
 .plot text { fill:var(--muted); stroke:none; font-size:11px }
@@ -541,6 +545,13 @@ dialog:not(#pathView) :is(button, select, .check, input:not([type=checkbox])) { 
 .plot path { stroke:var(--mark) }
 .plot .grid { stroke:var(--rule); stroke-width:1 }
 .plot .bars { fill:var(--mark); stroke:none }
+/* Told apart by everyone, also next to each other. In this order. */
+.channels { --mark:light-dark(#257de0,#338ced) }
+.directs { --mark:light-dark(#f47230,#e76624) }
+.adverts { --mark:light-dark(#00b894,#00a888) }
+.acks { --mark:light-dark(#f2a600,#d28e05) }
+.requests { --mark:light-dark(#ee7fac,#e24d8b) }
+.others { --mark:var(--muted) }
 .cursor circle { fill:var(--mark); stroke:var(--card) }
 .key:before { content:""; display:inline-block; width:1rem; margin-right:.375rem; vertical-align:middle; border-top:2px solid var(--mark) }
 .limit:before { border-top-style:dashed }

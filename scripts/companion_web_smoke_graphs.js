@@ -19,7 +19,8 @@ function prepared(days = 30, {gap = true, now = thisMinute()} = {}) {
     const old = t < now - 1440 - now % 15, n = old ? 15 : 1, busy = 1 + Math.sin(t / 1440 * 2 * Math.PI), wobble = (chance(Math.floor(t / 30)) + chance(Math.floor(t / 180)) + chance(t)) / 3;
     const received = Math.round(n * (1.5 + 3 * busy + 2 * wobble));
     if (!gap || t < now - 700 || t > now - 340) rows.push({t, n, used:4 + 9 * busy + 5 * wobble, own:.3 + 2 * wobble, noise:-116 + 2 * busy + 2 * wobble,
-      rssi:-96 + 22 * wobble, snr:-3 + 12 * wobble, mv:3980 + 90 * busy, free:118 - 5 * wobble, received, sent:Math.round(n * wobble), errors:Math.floor(n * wobble * .1 + chance(t + 1) * 1.02)});
+      rssi:-96 + 22 * wobble, snr:-3 + 12 * wobble, mv:3980 + 90 * busy, free:118 - 5 * wobble, received, sent:Math.round(n * wobble), channels:Math.round(received * .32), directs:Math.round(received * .1), adverts:Math.round(received * .25),
+      acks:Math.round(received * .15), requests:Math.round(received * .13), others:Math.round(received * .05), errors:Math.floor(n * wobble * .1 + chance(t + 1) * 1.02)});
     t += n;
   }
   const mark = rows.find(row => row.t >= now - 330);
@@ -64,8 +65,8 @@ const cases = {
     await login(page);
     await status(page);
     await page.locator("#graphs").waitFor();
-    await until(async () => await questions(page) === 36, "36 questions for a day");
-    assert.equal(await page.locator("#graphs .panel:visible").count(), 9);
+    await until(async () => await questions(page) === 58, "58 questions for a day");
+    assert.equal(await page.locator("#graphs .panel:visible").count(), 10);
     assert.equal(await page.textContent("#graphNote"), RADIO_NOTE);
     assert(await page.isHidden("#graphNone"));
     assert.equal(await page.locator("#graphRange [aria-pressed=true]").textContent(), "24 hours");
@@ -73,6 +74,20 @@ const cases = {
     assert.match(await graph(page, "Air in use").textContent(), /Air in use: lowest [\d.]+% · average [\d.]+% · highest [\d.]+%/);
     assert.match(await graph(page, "Air in use").textContent(), /Most it may send: 50%/);
     assert.match(await graph(page, "Packets: received").textContent(), /Total \d{4} · lowest \d+/);
+    // Each kind of packet has its amount and its part of all, and the arrow keys tell those of one step.
+    const kinds = graph(page, "Packets by type"), amounts = () => kinds.locator(".key").allTextContents();
+    const all = await amounts();
+    assert.equal(all.length, 6);
+    assert.match(all[0], /^Channel messages: \d+ · 3\d%$/);
+    assert.equal(await kinds.locator("path.bars").count(), 6);
+    await kinds.locator(".plot").focus();
+    await page.keyboard.press("ArrowLeft");
+    const step = (await amounts()).map(text => Number(text.match(/: (\d+)/)[1]));
+    assert(step[0] < Number(all[0].match(/: (\d+)/)[1]) / 10);
+    assert.equal(await kinds.locator(".line strong span").textContent(), String(step.reduce((sum, n) => sum + n, 0)));
+    assert.match(await kinds.locator(".plot").getAttribute("aria-valuetext"), /Channel messages: \d+ · \d+% · Direct messages: /);
+    await page.evaluate(() => document.activeElement.blur());
+    assert.deepEqual(await amounts(), all);
     // The questions for the history leave room for others: the first ones came after the contacts.
     const first = await page.evaluate(() => [window.sent.findIndex(data => data[0] === 4), window.sent.findIndex(data => data[0] === 56 && data[1] === 208)]);
     assert(first[0] >= 0 && first[0] < first[1]);
@@ -112,7 +127,7 @@ const cases = {
   async "a restart of the radio"(page) {
     await dayRadio(page);
     await login(page);
-    await until(async () => await questions(page) === 36, "all samples");
+    await until(async () => await questions(page) === 58, "all samples");
     const kept = () => page.evaluate(prefix => localStorage.getItem(Object.keys(localStorage).find(key => key.startsWith(prefix))), KEY);
     await until(async () => await kept(), "stored");
     const minutes = text => unpackSamples(text).rows.reduce((sum, row) => sum + row.n, 0);
@@ -217,6 +232,8 @@ const cases = {
     assert.match(await graph(phone, "Ruisvloer").textContent(), /Laagste -\d+ dBm · gemiddeld/);
     await phone.locator("#history").evaluate(el => el.scrollIntoView());
     await shot(phone, "graphs-1");
+    await graph(phone, "Pakketten per soort").evaluate(el => el.scrollIntoView());
+    await shot(phone, "graphs-3");
     const wide = await open({viewport:{width:1280, height:1000}, colorScheme:"light"});
     await wide.addInitScript(() => localStorage.setItem("theme", "light"));
     await keep(wide, prepared());
@@ -224,6 +241,8 @@ const cases = {
     await range(wide, "24 hours");
     await wide.locator("#history").evaluate(el => el.scrollIntoView());
     await shot(wide, "graphs-2");
+    await graph(wide, "Packets by type").scrollIntoViewIfNeeded();
+    await shot(wide, "graphs-4");
   },
 
   async "thirty days fit, and clearing"(page) {
@@ -271,7 +290,7 @@ const cases = {
       await login(other);
       await status(other);
       await other.locator("#graphs").waitFor();
-      assert.equal(await other.locator("#graphs .panel:visible").count(), 9);
+      assert.equal(await other.locator("#graphs .panel:visible").count(), 10);
       await other.close();
     }
   },

@@ -181,18 +181,20 @@ link.
 ### History and graphs
 
 Under the numbers on the Status page: air in use and own sending with the most the radio may send, noise
-floor, the last RSSI and SNR, packets received and sent, receive errors, battery and free memory. A graph
+floor, the last RSSI and SNR, packets received and sent, packets by type, receive errors, battery and free memory. A graph
 only shows when the radio gives its value.
 
 - Point at a graph, touch it, or go to it with Tab and use the arrow keys to read a value. Home and End go
   to the first and the last one.
 - Under each graph are the lowest, average and highest value of what it shows. For packets, a step that is
   not complete does not count for those; `13 / 30 min` is how much of a step is known.
+- "Packets by type" counts every packet that was heard, also the copies through other repeaters. The numbers
+  under it are for the whole graph, or for the step you point at. Requests are also the answers to them.
 - A dotted line is a restart of the radio.
 - An empty part is a time of which nothing is known. The page only collects while it is open, once a
   minute. Firmware that keeps samples itself fills in what happened in the last 24 hours, for as long as it
   did not restart. Such a sample counts for 5 minutes.
-- The browser keeps a value per minute for a day, and per 15 minutes for 30 days: about 120 KB for each
+- The browser keeps a value per minute for a day, and per 15 minutes for 30 days: about 170 KB for each
   radio, for the last three radios. "Clear graphs" removes them, and so does "Clear message history on this
   browser". What the radio still has does not come back after that.
 
@@ -296,8 +298,8 @@ endian.
 | 5 | 4 | samples since the start; the newest has this number minus 1 |
 | 9 | 4 | seconds since the newest sample (without samples: since the start) |
 | 13 | 4 | number of the first sample in this answer |
-| 17 | 1 | how many samples follow, 0 to 8 |
-| 18 | 18 each | samples, oldest first |
+| 17 | 1 | how many samples follow, 0 to 5 |
+| 18 | 30 each | samples, oldest first |
 
 | Offset in a sample | Size | Field |
 | --- | --- | --- |
@@ -312,8 +314,14 @@ endian.
 | 12 | 2 | packets sent |
 | 14 | 2 | receive errors |
 | 16 | 2 | free memory in KB |
+| 18 | 2 | heard: channel messages and channel data |
+| 20 | 2 | heard: direct messages |
+| 22 | 2 | heard: adverts |
+| 24 | 2 | heard: confirmations and paths |
+| 26 | 2 | heard: requests and answers |
+| 28 | 2 | heard: other packets |
 
-The five values from offset 6 count since the previous sample and stop at 65535.
+All values from offset 6, except the free memory, count since the previous sample and stop at 65535.
 
 - `first` older than what is kept: the answer starts at the oldest one. Past the newest: 0 samples, and
   the number at offset 13 is the one that was asked.

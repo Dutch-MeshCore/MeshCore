@@ -413,7 +413,7 @@ class Radio:
                 asyncio.get_running_loop().call_later(0.35 + i*0.55, self.broadcast, frame)
 
     def kept_samples(self, first):
-        """The answer to 56, 208: up to 8 of the last 288 samples, one per 5 minutes since the radio started.
+        """The answer to 56, 208: up to 5 of the last 288 samples, one per 5 minutes since the radio started.
 
         As CompanionSamples.h: an answer starts after a gap and stops before one.
         """
@@ -423,7 +423,7 @@ class Radio:
         while first < count and first in self.sample_gap:
             first += 1
         rows = []
-        while len(rows) < 8 and first + len(rows) < count and first + len(rows) not in self.sample_gap:
+        while len(rows) < 5 and first + len(rows) < count and first + len(rows) not in self.sample_gap:
             rows.append(self.sample(first + len(rows)))
         return struct.pack("<BBBHIIIB", 24, 208, 1, 300, count, up % 300, first, len(rows)) + b"".join(rows)
 
@@ -434,9 +434,10 @@ class Radio:
         # The first one after a gap has what was counted in it too.
         steps = len(self.sample_gap) + 1 if number - 1 in self.sample_gap else 1
         received = int(8 + 14 * busy + 9 * wobble) * steps
-        return struct.pack("<HbbbB6H", int(4000 + 90 * math.cos(number * math.tau / 288)), int(-117 + 3 * busy + 3 * wobble),
+        return struct.pack("<HbbbB12H", int(4000 + 90 * math.cos(number * math.tau / 288)), int(-117 + 3 * busy + 3 * wobble),
                            int(-96 + 22 * wobble), int(-12 + 50 * wobble), 0, int(4 + 40 * wobble) * steps, received * 9, received,
-                           int(1 + 4 * wobble) * steps, int(3 * wobble) * steps, int(118 - 6 * wobble))
+                           int(1 + 4 * wobble) * steps, int(3 * wobble) * steps, int(118 - 6 * wobble),
+                           *(int(received * part) for part in (.3, .08, .25, .15, .17, .05)))
 
     def local_cli(self, data):
         data = data.lstrip(b" ")

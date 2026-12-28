@@ -45,14 +45,16 @@ function setupGraphs({sampler, $, element, confirmAction, isCurrent}) {
     [T`Last signal` + " (SNR)", " dB", ["snr"], 1, 5],
     [T`Packets` + ": " + T.lower(T`Received`), "", ["received"], 0, 1],
     [T`Packets` + ": " + T.lower(T("Sent")), "", ["sent"], 0, 1],
+    [T`Packets by type`, "", PACKET_KINDS, 0, 1],
     [T`Receive errors`, "", ["errors"], 0, 1],
     [T`Battery`, " V", ["mv"], 2, .2],
     [T`Free memory`, " KB", ["free"], 0, 20]
   ].map(([title, unit, names, digits, least], i) => {
-    const bars = !unit, graph = {unit, names, digits, least, bars, zero:bars || !i, scale:digits > 1 ? .001 : 1};
+    const bars = !unit, graph = {unit, names, digits, least, bars, stacked:bars && names.length > 1, zero:bars || !i, scale:digits > 1 ? .001 : 1};
     const box = element("div", "", "panel"), head = element("div", "", "line"), value = element("strong", "");
     const plot = element("div", "", "plot"), about = element("small", "");
     about.id = "graphAbout" + i;
+    if (graph.stacked) box.classList.add("wide");
     head.append(element("h4", title), value);
     set(plot, {tabindex:0, role:"slider", "aria-label":title, "aria-describedby":about.id});
     box.append(head, plot, about);
@@ -78,6 +80,15 @@ function setupGraphs({sampler, $, element, confirmAction, isCurrent}) {
   const dates = more => new Intl.DateTimeFormat(T.locale, more);
   const clock = {hour:"2-digit", minute:"2-digit"}, day = {day:"numeric", month:"short"};
 
+  // The packets of each kind, as amount and part of all.
+  const kinds = {channels:T`Channel messages`, directs:T`Direct messages`, adverts:T`Adverts`, acks:T`Confirmations and paths`, requests:T`Requests and answers`, others:T`Other`};
+  const sum = list => list.reduce((all, value) => all + value, 0);
+  const amounts = (graph, rows) => {
+    const all = graph.names.map(name => sum(rows.map(row => row?.[name] || 0))), whole = sum(all);
+    return graph.names.map((name, i) => element("span", kinds[name] + ": " + show(graph, all[i]) + (whole ? " · " + Math.round(all[i] / whole * 100) + "%" : ""), "key " + name));
+  };
+  const stack = (graph, row) => row?.[graph.names[0]] === undefined ? undefined : sum(graph.names.map(name => row[name]));
+
   // The step under the pointer or the arrow keys. Without one, the newest value.
   function choose(graph, at) {
     const {plot} = graph, last = steps.length - 1;
@@ -85,13 +96,15 @@ function setupGraphs({sampler, $, element, confirmAction, isCurrent}) {
     const shown = at ?? steps.findLastIndex(row => row), row = steps[shown], step = range[1];
     const known = row && graph.names.filter(name => row[name] !== undefined);
     const values = known?.length ? known.map(name => element("span", show(graph, row[name]), graph.names[1] && "key " + name)) : [element("span", T`Unknown`)];
+    if (graph.stacked && known?.length) values.splice(0, values.length, element("span", sum(graph.names.map(name => Math.round(row[name])))));
     // A step that is not over yet, or in which the page was closed for a while.
     if (graph.bars && row?.n < step) values.push(element("small", row.n + " / " + step + " min"));
     const start = first + shown * step;
     if (resets.some(t => t >= start && t < start + step)) values.push(element("small", T`The radio restarted`));
     values.push(element("small", dates({...clock, ...(range[0] > 1440 && day)}).formatRange(start * 60000, (start + step) * 60000)));
     graph.value.replaceChildren(...values);
-    set(plot, {"aria-valuemax":last, "aria-valuenow":shown, "aria-valuetext":values.map(el => el.textContent).join(" · ")});
+    set(plot, {"aria-valuemax":last, "aria-valuenow":shown, "aria-valuetext":[...values, ...(graph.stacked && known?.length ? amounts(graph, [row]) : [])].map(el => el.textContent).join(" · ")});
+    if (graph.stacked) graph.about.replaceChildren(...amounts(graph, at === undefined ? steps : [row]));
     const cursor = plot.querySelector(".cursor");
     cursor.replaceChildren();
     if (at === undefined) return;
@@ -102,11 +115,11 @@ function setupGraphs({sampler, $, element, confirmAction, isCurrent}) {
 
   function drawOne(graph) {
     const {names, plot, scale} = graph, width = plot.clientWidth, step = range[1];
-    const values = steps.flatMap(row => names.map(name => row?.[name])).filter(value => value !== undefined);
+    const values = steps.flatMap(row => graph.stacked ? stack(graph, row) : names.map(name => row?.[name])).filter(value => value !== undefined);
     graph.box.hidden = !values.length;
     if (!values.length) return;
     slot = (width - left - 4) / steps.length;
-    const limited = names.length > 1 && limit < 100;
+    const limited = names.length > 1 && !graph.bars && limit < 100;
     const ticks = graphScale((limited ? [...values, limit] : values).map(value => value * scale), graph.least, graph.zero);
     const y = graph.y = value => bottom - (value * scale - ticks[0]) / (ticks.at(-1) - ticks[0]) * (bottom - top);
     const x = i => left + i * slot;
@@ -118,6 +131,7 @@ function setupGraphs({sampler, $, element, confirmAction, isCurrent}) {
     });
     for (const t of resets) image.append(svg("path", {class:"reset", d:"M" + x((t - first) / step) + " " + top + "V" + bottom}));
     if (limited) image.append(across(y(limit), "limit"));
+    const under = Array(steps.length).fill(0);
     for (const name of names) {
       let line = "";
       steps.forEach((row, i) => {
@@ -126,7 +140,11 @@ function setupGraphs({sampler, $, element, confirmAction, isCurrent}) {
         if (graph.bars) {
           // Also 0 is something that is known.
           const gap = Math.min(2, slot * .3);
-          line += "M" + (x(i) + gap / 2) + " " + bottom + "V" + Math.min(bottom - 1, y(value)) + "h" + (slot - gap) + "V" + bottom + "z";
+          const from = y(under[i]), to = y(under[i] += value);
+          if (graph.stacked && !value) return;
+          // Between two kinds a line of the background, where there is room for it.
+          const foot = from - (from < bottom && from - to > 3);
+          line += "M" + (x(i) + gap / 2) + " " + foot + "V" + Math.min(from - 1, to) + "h" + (slot - gap) + "V" + foot + "z";
           return;
         }
         // With a length, however small, also a value between two gaps shows.
@@ -137,7 +155,8 @@ function setupGraphs({sampler, $, element, confirmAction, isCurrent}) {
     image.append(svg("g", {class:"cursor"}));
     plot.replaceChildren(image);
 
-    const sum = list => list.reduce((all, value) => all + value, 0), about = name => {
+    if (graph.stacked) return choose(graph, graph.at);
+    const about = name => {
       const known = steps.filter(row => row?.[name] !== undefined), whole = known.filter(row => !graph.bars || row.n >= step * .8);
       // A step that is not over yet is not the lowest.
       const all = (whole[0] ? whole : known).map(row => row[name]), mean = sum(all) / all.length;
