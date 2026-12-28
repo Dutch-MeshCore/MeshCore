@@ -25,6 +25,11 @@ assert.deepEqual(all.filter, [["Message Filter", "On"], ["Hidden as broken", 3],
 
 assert.deepEqual(overviewRows({contacts:0, filter:{on:true, dry:true, counts:[]}}).filter, [["Message Filter", "Only counts"]]);
 
+// The signal of the last packet means nothing before there was one.
+const radio = {noise:-85, rssi:-127, snr:28.25};
+assert.deepEqual(overviewRows({contacts:0, radio, packets:{received:0}}).signal, []);
+assert.equal(overviewRows({contacts:0, radio, packets:{received:1}}).signal.length, 1);
+
 // An older radio answers less. No battery is no row, not 0 V.
 const little = overviewRows({core:{mv:0, uptime:0, errors:0, queue:0}, battery:{mv:0}, contacts:0});
 assert.deepEqual(little.tiles, [["On for", "0 min"]]);

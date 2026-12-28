@@ -11,7 +11,7 @@ function duration(seconds) {
 // What the radio did not answer is undefined, and its row is left out.
 function overviewRows({core, radio, packets, battery, clock, contacts, maxContacts, web, wifi, ip, duty, filter, forged, key, air}) {
   const mv = battery?.mv || core?.mv;
-  const known = rows => rows.filter(([, value]) => value !== undefined && value !== "");
+  const known = rows => rows.filter(([, value]) => value !== undefined && value !== false && value !== "");
   const free = web?.match(/ free=(\d+)/), browsers = web?.match(/ browsers=(\d+)/);
   const counts = filter && [...filter.counts.map(([name, count]) => [name, Number(count)]), ["Forged", forged], ["Key", key]];
   const labels = {Malformed:T`Hidden as broken`, Age:T`Hidden by age`, Path:T`Hidden by repeater`, Sender:T`Hidden by sender`,
@@ -20,7 +20,7 @@ function overviewRows({core, radio, packets, battery, clock, contacts, maxContac
     // 0 mV means the board reports no battery.
     tiles:known([[T`Battery`, mv ? (mv / 1000).toFixed(2) + " V" : undefined], [T`On for`, core && duration(core.uptime)],
       [T`Air in use`, air && air.used + "%"], [T`Noise floor`, radio && radio.noise + " dBm"]]),
-    signal:known([[T`Last signal`, radio && radio.rssi + " dBm · SNR " + radio.snr + " dB"],
+    signal:known([[T`Last signal`, radio && packets?.received !== 0 && radio.rssi + " dBm · SNR " + radio.snr + " dB"],
       [T`This radio sent`, air && T`${air.sent}% of the time`], [T`Most it may send`, duty && T`${duty.replace(/ .*/, "")} of the time`],
       [T`Waiting to be sent`, core?.queue]]),
     traffic:known([[T`Received`, packets?.received], [T("Sent"), packets?.sent],
