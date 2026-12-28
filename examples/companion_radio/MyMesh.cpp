@@ -1482,8 +1482,12 @@ void MyMesh::handleCmdFrame(size_t len) {
     memcpy(&af, &cmd_frame[i], 4);
     i += 4;
     _prefs.rx_delay_base = ((float)rx) / 1000.0f;
-    _prefs.airtime_factor = ((float)af) / 1000.0f;
-    _prefs.dutycycle_auto = 0;   // an explicit airtime factor takes over from the derived limit
+    // An explicit airtime factor takes over from the derived limit. The one that is in force already is none: an app
+    // that only changes the RX delay sends back what it read.
+    if (!isAirtimeFactorInForce(af, _prefs.dutycycle_auto, _prefs.airtime_factor, _prefs.freq)) {
+      _prefs.airtime_factor = ((float)af) / 1000.0f;
+      _prefs.dutycycle_auto = 0;
+    }
     savePrefs();
     writeOKFrame();
   } else if (cmd_frame[0] == CMD_GET_TUNING_PARAMS) {
