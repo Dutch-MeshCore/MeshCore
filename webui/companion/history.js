@@ -103,11 +103,12 @@ class MessageHistory {
     });
   }
 
-  markRead(thread) {
+  // which(message) leaves the others unread.
+  markRead(thread, which = () => true) {
     if (!thread.unread) return;
-    const changed = thread.messages.filter(m => m.unread);
+    const changed = thread.messages.filter(m => m.unread && which(m));
     for (const m of changed) m.unread = false;
-    thread.unread = 0;
+    thread.unread -= changed.length;
     return this.write(s => changed.forEach(m => s.put(m)));
   }
 
@@ -147,6 +148,15 @@ class MessageHistory {
       Object.assign(message, {id, archived:true, unread:false});
     }
     return this.labelThread(id, label);
+  }
+
+  remove(message) {
+    if (!this.order.delete(message)) return;
+    const thread = this.chat(message.id);
+    thread.messages.splice(thread.messages.indexOf(message), 1);
+    if (message.unread) thread.unread--;
+    if (!thread.messages.length && !thread.draft && !thread.sending) this.chats.delete(message.id);
+    return this.write(s => s.delete(message.seq));
   }
 
   forget(id) {

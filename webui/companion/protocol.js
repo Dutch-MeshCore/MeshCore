@@ -100,6 +100,12 @@ const Companion = (() => {
     return sha256(bytes(pad.map(b => b ^ 0x5c), inner));
   }
 
+  // TransportKey::calcTransportCode: how a packet shows its region. 0000 and FFFF are reserved.
+  function transportCode(key, type, payload) {
+    const code = hmac(unhex(key,16),bytes(type,payload));
+    return Math.max(1,Math.min(0xfffe,code[0] | code[1] << 8));
+  }
+
   // FIPS 197 AES-128. The firmware encrypts each block independently.
   const sbox = unhex(
     "637c777bf26b6fc53001672bfed7ab76ca82c97dfa5947f0add4a2af9ca472c0" +
@@ -236,6 +242,8 @@ const Companion = (() => {
     setAutoAdd: (flags, limit) => bytes(58, flags, optionalByte(limit)),
     repeatRanges: () => bytes(60),
     pathMode: mode => bytes(61, 0, mode),
+    // Only for this connection, and not stored. 255 follows the radio again.
+    chatPathMode: (mode = 255) => bytes(61, 1, mode),
     clock: () => bytes(5),
     stats: type => bytes(56, type),
     telemetry: () => bytes(39, 0, 0, 0),
@@ -477,7 +485,7 @@ const Companion = (() => {
     const start = i + 1 + size, length = b.length - start - (group ? 3 : 4);
     if (path >= 192 || size > 64 || length < 16 || length % 16) return;
     const signed = n => n < 128 ? n : n - 256;
-    return {packetHash:packetHash(type,b.subarray(start)), path, hashes:pathHashes(path,b.subarray(i+1)),
+    return {packetHash:packetHash(type,b.subarray(start)), type, code:i === 8 ? b[4] | b[5] << 8 : 0, body:b.subarray(start), path, hashes:pathHashes(path,b.subarray(i+1)),
       group, direct, length, payload:b.subarray(start + (group ? 1 : 2)),
       address:hex(b.slice(start,start+(group ? 1 : 2))), snr:signed(b[1])/4, rssi:signed(b[2])};
   }
@@ -520,6 +528,7 @@ const Companion = (() => {
   function addReception(message, rx, at, hop) {
     const path = rx.hashes.join(".");
     const rows = message.receptions ??= [];
+    message.region ??= rx.region;
     if (rows.length >= 8 || rows.some(r => r.direct === rx.direct && r.path === path)) return;
     message.packetHash = rx.packetHash;
     rows.push({path,direct:rx.direct,snr:rx.snr,rssi:rx.rssi,at,hop});
@@ -681,6 +690,6 @@ const Companion = (() => {
     return rows;
   }
   return {cmd, parse, hashtag, regionKey, publicChannelKey, byteLength, channelAccess, telemetryAccess, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
-    aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat};
+    aesDecrypt, hmac, transportCode, cipherLength, repeatWindow, recordRepeat};
 })();
 if (typeof module !== "undefined") module.exports = Companion;

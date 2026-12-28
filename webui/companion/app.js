@@ -14,6 +14,7 @@
   // waiting: why the radio is away. "restart", or "update" for one that another client started.
   let worked = false, waiting = "", waitingSince, goodbye = "";
   const clientId = createClientId();
+  const options = new ChatOptions(), regions = new KnownRegions();
 
   function element(tag, text, style = "") {
     const el = document.createElement(tag);
@@ -51,6 +52,10 @@
     back:"M20 12H4l7-7m-7 7 7 7", send:"M3 3l18 9-18 9 3-9-3-9Zm3 9h15",
     pin:"M12 21q-7-7-7-12a7 7 0 0 1 14 0q0 5-7 12Zm2-12a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z",
     plus:"M4 12h16M12 4v16", minus:"M4 12h16", close:"M6 6l12 12M18 6 6 18", clock:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2",
+    mute:"M9 5a6 5 0 0 1 9 4v5m0 4H4q2-2 2-5V9m4 12h4M3 3l18 18",
+    open:"m9 5 7 7-7 7", down:"m5 9 7 7 7-7",
+    sort:"M7 4v16m-4-4 4 4 4-4M13 6h8m-8 6h6m-6 6h4",
+    unread:"M3 5h18l-7 8v5l-4 2v-7Z",
     refresh:"M21 4v6h-6m6 0A9 9 0 1 0 20 16",
     star:"m12 2 3 6.5 7 1-5 5 1.2 7-6.2-3.4-6.2 3.4 1.2-7-5-5 7-1Z",
     person:"M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21a8 6 0 0 1 16 0Z",
@@ -212,6 +217,10 @@
       // What is left to try for a direct message that is not confirmed yet. Not stored: after a reconnect nothing is
       // sent again by itself.
       this.tries = new Map();
+      // The frame with the region of this page, see Temporary Region. At first that is the region of the radio.
+      this.scope = cmd.sessionScope("");
+      // The region and path hash size of each message, for its next tries. In memory: nothing is tried again after a reconnect.
+      this.routing = new WeakMap();
       socket.onmessage = event => {
         if (link !== this) return;
         // A push can hold what somebody sent over the mesh. One that makes no sense must not end the connection.
@@ -294,8 +303,27 @@
       this.drop();
     }
 
+    // One thing at a time. A task can hold several exchanges, with nothing of this page in between.
+    queue(task) {
+      const next = this.tail.then(task);
+      this.tail = next.catch(() => {});
+      return next;
+    }
+
     request(data, ...expected) {
-      const next = this.tail.then(() => new Promise((resolve, reject) => {
+      return this.queue(async () => {
+        const reply = await this.exchange(data,...expected);
+        // The region of the radio and the one of this page, as Settings reads and changes them.
+        if (reply?.code === 28) this.region = reply;
+        if (data[0] === 63) this.region = parse(Uint8Array.of(28,...data.subarray(1)).buffer);
+        if (data[0] === 54) this.scope = data;
+        if (this.region?.name) regions.add(this.region.name.replace(/^#/,""));
+        return reply;
+      });
+    }
+
+    exchange(data, ...expected) {
+      return new Promise((resolve, reject) => {
         if (link !== this || this.socket.readyState !== WebSocket.OPEN) {
           reject(Error(T`Radio disconnected.`));
           return;
@@ -335,9 +363,50 @@
           finish(null);
           return disconnect;
         };
-      }));
-      this.tail = next.catch(() => {});
-      return next;
+      });
+    }
+
+    // Sends a message with the region and path hash size of its chat. The radio has one of each for the whole
+    // connection, so they go right before the message and back right after it. wanted: false if the message is no
+    // longer to be sent when its turn comes. Then this resolves with nothing.
+    transmit(message, data, expected, wanted = () => true) {
+      return this.queue(async () => {
+        if (!wanted()) return;
+        const route = this.routing.get(message);
+        route.scope ??= this.scope;
+        const before = [], after = [];
+        if (String(route.scope) !== String(this.scope)) {
+          before.push(route.scope);
+          after.push(this.scope);
+        }
+        if (this.sizes && route.size !== undefined) {
+          before.push(cmd.chatPathMode(route.size));
+          after.push(cmd.chatPathMode());
+        }
+        if (before.length) options.unfinished = true;
+        try {
+          for (const frame of before) await this.exchange(frame).catch(error => {
+            if (error.radio !== undefined) error.message = T`The radio did not take the region or path hash size of this chat.`;
+            throw error;
+          });
+          return await this.exchange(data,expected);
+        } finally {
+          if (before.length) await this.restore(after);
+        }
+      });
+    }
+
+    // Never goes on in the region of one chat: without an OK from the radio, a new connection starts clean.
+    async restore(frames) {
+      try {
+        for (const frame of frames) await this.exchange(frame).catch(error => {
+          if (link !== this || error.radio === undefined) throw error;
+          return this.exchange(frame);
+        });
+        options.unfinished = false;
+      } catch (error) {
+        if (link === this) this.fail(error);
+      }
     }
 
     // Names this browser to the radio. The reply holds the current settings.
@@ -374,6 +443,12 @@
       for (const [ack, waiting] of pending) if (waiting === message) pending.delete(ack);
     }
 
+    // No next try. An answer to one that went out still counts.
+    stop(message) {
+      this.tries.delete(message);
+      refreshDelivery(message);
+    }
+
     // The next try: the same time and text with the next number, so that the other side shows the message once.
     async again(message) {
       const step = this.tries.get(message).shift();
@@ -386,10 +461,16 @@
           await this.refreshContact(contact.key);
           contact = messageContact(message);
         }
-        if (message.status !== "Sent" || !archive.order.has(message)) return this.settle(message);
         if (!contact) throw Error(T`Contact no longer available.`);
         const path = storedPath(contact);
-        const response = await this.request(cmd.direct(message.id,message.time,message.body,attempt), 6);
+        const response = await this.transmit(message,cmd.direct(message.id,message.time,message.body,attempt),6,
+          () => message.status === "Sent" && archive.order.has(message) && this.tries.has(message));
+        // Confirmed, stopped or deleted meanwhile.
+        if (!response) {
+          this.settle(message);
+          if (message.status === "Sent") await archive.status(message,"Sent · no confirmation");
+          return refreshDelivery(message);
+        }
         message.attempt = attempt;
         message.outPath = path;
         // Each try is a packet of its own.
@@ -399,7 +480,7 @@
       } catch (error) {
         if (link !== this) return;
         this.settle(message);
-        await archive.status(message,"Sent · no confirmation");
+        if (message.status === "Sent") await archive.status(message,"Sent · no confirmation");
       }
       refreshDelivery(message);
     }
@@ -421,6 +502,7 @@
       if (frame.code === 0x88) {
         if (!frame.rx) return;
         const at = Date.now();
+        frame.rx.region = regions.find(frame.rx);
         const message = Companion.recordRepeat(this.watching,frame.rx,self,slots,at) ||
           this.rx.log(frame.rx,slots,at);
         if (message && archive.order.has(message)) {
@@ -577,6 +659,17 @@
     async initialize() {
       device = await this.request(cmd.query(), 13);
       self = await this.start();
+      // An earlier connection ended between a message and its region. The radio can still have that one.
+      if (options.unfinished && device.version >= 8) {
+        await this.request(cmd.sessionScope(""));
+        options.unfinished = false;
+      }
+      try {
+        if (device.pathMode !== undefined) this.sizes = await this.request(cmd.chatPathMode());
+      } catch (error) {
+        // This firmware has one path hash size for everybody.
+        if (error.radio === undefined) throw error;
+      }
       await this.syncClock();
       await this.restoreHistory(self.key);
       $("status").textContent = T`Loading contacts and channels…`;
@@ -679,7 +772,7 @@
     $("localConsoleForm").replaceChildren();
     $("localConsoleForm").onsubmit = null;
     $("status").classList.remove("online");
-    $("voltage").hidden = $("air").hidden = true;
+    $("voltage").hidden = $("air").hidden = $("tempNotice").hidden = true;
     document.querySelector("nav").hidden = true;
     main.querySelectorAll("section").forEach(section => section.hidden = true);
     endScan();
@@ -919,7 +1012,7 @@
   function append(message) {
     if (typeof message.id === "number") message.channel = slots[message.id]?.tag;
     const opened = active === message.id && !$("chats").hidden && $("admin").hidden;
-    const saved = archive.append(message, opened && !document.hidden);
+    const saved = archive.append(message, opened && !document.hidden || isBlocked(message));
     if (opened) renderChat(true);
     else renderThreads();
     return saved;
@@ -947,71 +1040,198 @@
     return mark;
   }
 
+  // The settings of a chat are kept under its channel or contact, not under its place in the radio.
+  const optionsKey = id => typeof id === "number" ? slots[id]?.tag : [...contacts.values()].find(c => prefix(c) === id)?.key;
+  const chatOptions = id => options.get(optionsKey(id));
+  const scopeOf = region => region === undefined ? undefined : cmd.sessionScope(region ? Companion.regionKey(region) : null);
+  // The region of a message without one of its own: that of this page, or else the one of the radio.
+  const usualScope = () => link.scope.length > 2 || link.scope[1] ? link.scope : cmd.sessionScope(link.region?.key || null);
+  // What this chat has different from the radio.
+  function differences(id) {
+    const {region, size} = chatOptions(id), rows = [];
+    if (region !== undefined && String(scopeOf(region)) !== String(usualScope())) rows.push(region || T`no region`);
+    if (link.sizes && size !== undefined && size !== device.pathMode) rows.push($("chatSize").options[size + 1].textContent);
+    return rows;
+  }
+  for (const {value} of $("regions").options) regions.add(value);
+  for (const name of options.regions()) regions.add(name);
+  const openBlocked = setupBlocked({$, options, changed() {
+    renderChat(true);
+    if (typeof selection.channels === "string") renderChannels();
+  }});
+  const openChatSettings = setupChatSettings({$, options, notice, blocked:openBlocked, saved() {
+    for (const name of options.regions()) regions.add(name);
+    renderChat(true);
+  }});
+
+  // What has a mark on the rail beside a chat: the first message of each day, and the line with what is new.
+  const updateRail = createRail($("rail"),$("log"),{head:48, items:() => {
+    const byRow = new Map(shownIn(archive.chat(active)).map(message => [String(message.seq),message]));
+    return [...$("log").querySelectorAll(".date")].map(line => {
+      let row = line;
+      while (row && !row.dataset.seq) row = row.nextElementSibling;
+      if (!row) return;
+      return line.classList.contains("new") ? {row, label:T`New`, fresh:true} :
+        {row, levels:dayLevels(byRow.get(row.dataset.seq)?.time ?? 0,now(),day)};
+    }).filter(Boolean);
+  }});
+  // The last message that was there when the end of the chat was in view. What came after it is on the button.
+  let seenTo = 0;
+  function markEnd() {
+    const log = $("log"), rows = active === undefined || $("logBox").hidden ? [] : shownIn(archive.chat(active));
+    const end = !rows.length || log.scrollHeight - log.clientHeight - log.scrollTop < 50;
+    if (end) seenTo = rows.at(-1)?.seq || 0;
+    const count = rows.filter(message => !message.mine && message.seq > seenTo).length;
+    $("newest").hidden = end;
+    $("newestCount").textContent = count || "";
+    const label = T`Go to the newest message` + (count ? " · " + T`${count} new` : "");
+    if ($("newest").title !== label) {
+      $("newest").title = label;
+      $("newest").setAttribute("aria-label",label);
+    }
+  }
+  $("log").addEventListener("scroll",markEnd);
+  $("newest").onclick = () => {
+    $("log").scrollTop = $("log").scrollHeight;
+    $("log").focus({preventScroll:true});
+    markEnd();
+  };
+
+  const chatList = new ChatList(options);
+  const channelFavorite = index => !!options.get(slots[index]?.tag).favorite;
+  $("chatSort").value = chatList.sort;
+  $("chatSort").onchange = () => {
+    chatList.sort = $("chatSort").value;
+    $("threads").scrollTop = 0;
+    renderThreads();
+  };
+  $("unreadOnly").onclick = () => {
+    $("unreadOnly").setAttribute("aria-pressed",$("unreadOnly").getAttribute("aria-pressed") !== "true");
+    $("threads").scrollTop = 0;
+    renderThreads();
+  };
+
   function renderThreads() {
     const entries = targets();
     const byId = new Map([...contacts.values()].map(c => [prefix(c), c]));
+    const muted = id => options.get(typeof id === "number" ? slots[id]?.tag : byId.get(id)?.key).muted;
     let total = 0;
     for (const [id, thread] of archive.chats) {
       if (thread.archived) continue;
-      total += thread.unread;
+      if (!muted(id)) total += thread.unread;
       if (!entries.has(id) && thread.messages.length) entries.set(id, thread.label || T`Unknown ${id}`);
     }
     $("unread").textContent = total || "";
     $("clearFilter").hidden = !$("filter").value;
-    const filter = $("filter").value.trim().toLowerCase();
+    const search = $("filter").value.trim().toLowerCase(), unreadOnly = $("unreadOnly").getAttribute("aria-pressed") === "true";
     const today = day(now());
-    const list = $("threads");
-    const focused = document.activeElement.chatId;
-    list.replaceChildren();
-    for (const group of [true,false]) {
-      const rows = [...entries].filter(([id,name]) => (typeof id === "number") === group && name.toLowerCase().includes(filter));
-      if (!rows.length) continue;
-      // By arrival, because sender clocks can disagree.
-      const latest = ([id]) => archive.chats.get(id)?.messages.at(-1)?.seq || 0;
-      rows.sort((a,b) => latest(b) - latest(a));
-      const heading = element("h3", group ? T`Channels` : T`Contacts`);
-      heading.append(element("span", rows.length));
-      list.append(heading);
-      for (const [id,name] of rows) {
-        const contact = byId.get(id);
-        const type = group ? "channel" : contact?.type || 0;
-        const thread = archive.chats.get(id);
-        const last = thread?.messages.at(-1);
-        const item = element("button", "");
-        item.chatId = id;
-        const caption = element("span", "", "grow");
-        const top = element("span", "", "line");
-        const slot = group && slots[id];
-        const duplicate = slot && sameName(slot.name,id);
-        const title = element("strong", duplicate ? T`${name} · Slot ${id}` : name);
-        top.append(title);
-        if (contact && favorite(contact)) {
-          const star = icon("star");
-          star.classList.add("star");
-          top.append(star, element("span", T`Favorite`, "sr"));
-        }
-        const preview = last ? (last.mine ? T`You · ` : "") + last.body :
-          contact ? types[type] + " · " + route(contact) : T`No messages yet`;
-        const bottom = element("span", "", "line");
-        bottom.append(element("small", preview));
-        if (last) {
-          const stampText = day(last.time) === today ? timeOnly(last.time) : day(last.time);
-          top.append(element("time", stampText));
-        }
-        if (thread?.unread) bottom.append(element("span", thread.unread, "count"));
-        caption.append(top,bottom);
-        item.append(duplicate ? channelBadge(slot) : badge(type),caption);
-        if (duplicate) item.setAttribute("aria-label",slotIdentity(slot) + " · " + preview);
-        if (active === id) item.setAttribute("aria-current", "true");
-        item.onclick = () => openChat(id);
-        list.append(item);
-        if (focused === id) item.focus({preventScroll:true});
+    const rows = [...entries].map(([id,name]) => {
+      const group = typeof id === "number", contact = byId.get(id), thread = archive.chats.get(id);
+      return {id, name, group, contact, thread, known:!!contact, type:contact?.type || 0,
+        favorite:group ? channelFavorite(id) : !!contact && favorite(contact),
+        latest:lastShown(thread)?.seq || 0, unread:!muted(id) && thread?.unread || 0};
+    });
+    const nodes = [];
+    for (const {id, title, count, unread, open, rows:shown} of chatList.sections(rows,{search, unreadOnly, active})) {
+      const heading = element("h3", "");
+      heading.dataset.head = id;
+      // The search opens every section, so then there is nothing to open or close.
+      const label = element(search ? "span" : "button", "", "fold");
+      label.append(icon("open"),element("span",title),element("span",count,"number"));
+      if (!open && unread) label.append(element("span",unread,"count"));
+      if (!search) {
+        label.dataset.section = id;
+        label.setAttribute("aria-expanded",open);
+        label.onclick = () => {
+          chatList.toggle(id);
+          renderThreads();
+          $("threads").querySelector('[data-head="' + id + '"]')?.scrollIntoView({block:"nearest"});
+        };
       }
+      heading.append(label);
+      nodes.push(heading,...shown.map(row => threadRow(row,today,muted(row.id))));
     }
-    if (!list.childElementCount) list.append(element("p", filter ? T`No matching chats. Try a shorter name.` : T`Add a channel or wait for a contact advert.`));
+    for (const id of threadRows.keys()) if (!entries.has(id)) threadRows.delete(id);
+    if (!unreadOnly) nodes.push(...foundRows($("filter").value,today));
+    if (!nodes.length) nodes.push(element("p", search ? T`Nothing found. Try a shorter text.` : unreadOnly ? T`No unread messages.` :
+      T`Add a channel or wait for a contact advert.`));
+    fillChatList($("threads"),nodes);
   }
 
+  // What the search finds in the messages of all chats, also in archived threads.
+  function foundRows(text, today) {
+    const {found, more} = findMessages(archive.order,text,isBlocked);
+    if (!found.length) return [];
+    const names = targets();
+    const heading = element("h3", ""), label = element("span", "", "fold");
+    heading.dataset.head = "messages";
+    label.append(icon("open"),element("span",T`Messages`),element("span",found.length + (more ? "+" : ""),"number"));
+    heading.append(label);
+    return [heading,...found.map(message => {
+      const thread = archive.chats.get(message.id), row = element("button", "", "hit");
+      row.chatId = "message-" + message.seq;
+      const top = element("span", "", "line"), words = element("small", "");
+      top.append(element("b", names.get(message.id) || thread.label || T`Unknown ${message.id}`),
+        element("time", day(message.time) === today ? timeOnly(message.time) : day(message.time)));
+      const [before, match, after] = excerpt(message.body,text);
+      words.append((message.mine ? T`You · ` : "") + before,element("mark",match),after);
+      row.append(container("grow",top,words));
+      row.onclick = () => openAt(message);
+      return row;
+    })];
+  }
+
+  function openAt({id, seq}) {
+    const archived = archive.chats.get(id)?.archived;
+    if (archived) viewRecord("channels",id);
+    else openChat(id);
+    foundAt = seq;
+    const row = $(archived ? "channelInfo" : "log").querySelector('[data-seq="' + seq + '"]');
+    row?.classList.add("found");
+    row?.scrollIntoView({block:"center"});
+  }
+
+  // The rows of the chat list. One that looks the same is used again, so that a long list stays quick.
+  const threadRows = new Map();
+  function threadRow({id, name, group, contact, thread, type, favorite:first, unread}, today, muted) {
+    const last = lastShown(thread), slot = group && slots[id];
+    const duplicate = slot && sameName(slot.name,id);
+    const title = duplicate ? T`${name} · Slot ${id}` : name;
+    const preview = last ? (last.mine ? T`You · ` : "") + last.body :
+      contact ? types[type] + " · " + route(contact) : T`No messages yet`;
+    const stamp = last && (day(last.time) === today ? timeOnly(last.time) : day(last.time));
+    const looks = JSON.stringify([title, duplicate && slotIdentity(slot), type, first, preview, stamp, unread, muted, active === id]);
+    const kept = threadRows.get(id);
+    if (kept?.looks === looks) return kept.item;
+    const item = element("button", "");
+    item.chatId = id;
+    const caption = element("span", "", "grow");
+    const top = element("span", "", "line"), bottom = element("span", "", "line");
+    top.append(element("strong", title));
+    if (first) {
+      const star = icon("star");
+      star.classList.add("star");
+      top.append(star, element("span", T`Favorite`, "sr"));
+    }
+    if (last) top.append(element("time", stamp));
+    bottom.append(element("small", preview));
+    if (muted) bottom.append(icon("mute"),element("span",T`Muted`,"sr"));
+    else if (unread) bottom.append(element("span", unread, "count"));
+    caption.append(top,bottom);
+    item.append(duplicate ? channelBadge(slot) : badge(group ? "channel" : type),caption);
+    if (duplicate) item.setAttribute("aria-label",slotIdentity(slot) + " · " + preview);
+    if (active === id) item.setAttribute("aria-current", "true");
+    item.onclick = () => openChat(id);
+    threadRows.set(id,{looks,item});
+    return item;
+  }
+
+  // The message that the search opened, marked until another chat opens.
+  let foundAt;
+  const closeQuick = setupQuick({$, options, insert, notice});
   function openChat(id, origin, manage = false) {
+    foundAt = undefined;
+    closeQuick();
     if (active !== id) firstNew = undefined;
     active = id;
     chatOrigin = origin;
@@ -1028,11 +1248,12 @@
     }
   }
 
-  function tag(name, start = $("body").selectionStart) {
+  const tag = (name, start) => insert("@[" + name + "]",start);
+  function insert(text, start = $("body").selectionStart) {
     const input = $("body"), end = input.selectionEnd;
     const before = start && !/\s/.test(input.value[start-1]) ? " " : "";
     const after = /[\s.,!?:;)]/.test(input.value[end] || "") ? "" : " ";
-    input.setRangeText(before + "@[" + name + "]" + after,start,end,"end");
+    input.setRangeText(before + text + after,start,end,"end");
     input.oninput();
     input.focus();
   }
@@ -1045,18 +1266,38 @@
   }
 
   // Channel messages start with the name of their sender.
-  const senderEnd = message => typeof message.id === "number" && !message.mine ? message.body.indexOf(": ") : -1;
+  const senderEnd = message => (typeof message.id === "number" || message.archived) && !message.mine ? message.body.indexOf(": ") : -1;
+  const isBlocked = message => {
+    const end = options.blocked.size ? senderEnd(message) : -1;
+    return end > 0 && options.blocked.has(message.body.slice(0,end));
+  };
+  const shownIn = thread => options.blocked.size ? thread.messages.filter(m => !isBlocked(m)) : thread.messages;
+  const lastShown = thread => thread && shownIn(thread).at(-1);
   // Names for the @ before the cursor: who wrote here last, then the contacts.
   function suggestNames() {
     const input = $("body"), box = $("names");
     box.replaceChildren();
     const typed = typeof active === "number" && input.value.slice(0,input.selectionEnd).match(/(?:^|\s)(@\[?([^\]@]*))$/);
     if (!typed) return;
-    const writers = archive.chat(active).messages.filter(m => senderEnd(m) > 0).map(m => m.body.slice(0,senderEnd(m))).reverse();
+    const writers = archive.chat(active).messages.filter(m => senderEnd(m) > 0 && !isBlocked(m)).map(m => m.body.slice(0,senderEnd(m))).reverse();
     const people = [...contacts.values()].filter(c => c.type === 1).sort(byName).map(contactNameOf);
     const found = [...new Set([...writers,...people])].filter(name => name !== self.name && !/[\]\r\n]/.test(name) &&
       name.toLowerCase().startsWith(typed[2].toLowerCase())).slice(0,6);
     for (const name of found) box.append(action(name,() => tag(name,input.selectionEnd - typed[1].length)));
+  }
+
+  // A position in a message opens the map there.
+  function withPlaces(text) {
+    const parts = [];
+    let offset = 0;
+    for (const {lat, lon, start, end} of placesIn(text)) {
+      const button = action(text.slice(start,end),() => openMap("place",{key:"place", name:text.slice(start,end), type:0, lat, lon}),"inline place");
+      button.title = T`Show on map`;
+      button.setAttribute("aria-haspopup","dialog");
+      parts.push(text.slice(offset,start),button);
+      offset = end;
+    }
+    return [...parts,text.slice(offset)];
   }
 
   function messageText(text) {
@@ -1064,10 +1305,10 @@
     let offset = 0;
     for (const match of text.matchAll(/@\[([^\]\r\n]+)\]/g)) {
       const mine = match[1].toLowerCase() === self.name.toLowerCase();
-      body.append(text.slice(offset,match.index),element("span","@" + match[1],mine ? "mention own" : "mention"));
+      body.append(...withPlaces(text.slice(offset,match.index)),element("span","@" + match[1],mine ? "mention own" : "mention"));
       offset = match.index + match[0].length;
     }
-    body.append(text.slice(offset));
+    body.append(...withPlaces(text.slice(offset)));
     return body;
   }
 
@@ -1225,7 +1466,17 @@
     if (message.mine) return refreshDelivery(message);
     if (message.id !== active) return;
     const button = $("log").querySelector('[data-seq="' + message.seq + '"] .path');
-    if (button) button.textContent = pathLabel(message);
+    if (!button) return;
+    button.textContent = pathLabel(message);
+    if (!button.parentElement.querySelector(".region")) button.after(...regionMark(message));
+  }
+
+  // The region that a message came or went with, as far as it is known.
+  function regionMark({region}) {
+    if (region === undefined) return [];
+    const mark = element("span",region || T`no region`,"region");
+    mark.title = T`Region of this message`;
+    return [" · ",mark];
   }
 
   function delivery(meta, message) {
@@ -1233,6 +1484,7 @@
     meta.replaceChildren(timeOnly(message.time) + " · " + T(status));
     let retry = status === "Failed" || status === "Send uncertain";
     if (message.attempt) meta.append(T` · try ${message.attempt + 1}`);
+    meta.append(...regionMark(message));
     if (repeats?.length) {
       const label = T`heard ${countLabel(repeats.length, "repeat")}`;
       const button = element("button",label + (typeof id === "string" ? T` (inferred)` : ""),"inline path");
@@ -1253,9 +1505,64 @@
       retry = status !== "Confirmed" && !link?.watching.has(message) &&
         (typeof id === "number" || status === "Sent · no confirmation");
     }
+    if (status === "Sent" && link?.tries.get(message)?.length) {
+      meta.append(" · ",action(T`Stop trying`,() => link?.stop(message),"inline stop"));
+    }
     if (retry && !$("compose").hidden) {
       meta.append(" · ",action(T`Resend`,() => send(id,message.body,true),"inline resend"));
     }
+    meta.append(" · ",moreButton(message));
+  }
+
+  function moreButton(message) {
+    const button = element("button","⋯","inline more");
+    button.title = T`More about this message`;
+    button.setAttribute("aria-label",button.title);
+    button.setAttribute("aria-haspopup","dialog");
+    button.onclick = () => openMessage(message);
+    return button;
+  }
+
+  // Only for a sender that is no contact: such a chat is nowhere else.
+  async function removeChat() {
+    const id = active, dialog = $("removeChatView");
+    dialog.returnValue = "";
+    $("removeChatName").textContent = $("title").textContent;
+    await new Promise(resolve => {
+      dialog.onclose = resolve;
+      dialog.showModal();
+    });
+    if (dialog.returnValue !== "remove" || active !== id) return;
+    const saved = archive.forget(id);
+    openChat(undefined);
+    await saved;
+  }
+
+  function openMessage(message) {
+    $("messageText").textContent = message.body;
+    $("deleteMessage").onclick = () => run($("deleteMessage"),async () => {
+      $("messageView").close();
+      // One that waits for its turn does not go out any more.
+      message.deleted = true;
+      link?.settle(message);
+      link?.watching.delete(message);
+      const saved = archive.remove(message);
+      renderChat(true);
+      $("log").focus({preventScroll:true});
+      await saved;
+    });
+    const end = senderEnd(message), name = message.body.slice(0,end);
+    $("blockSender").hidden = end <= 0;
+    $("blockSender").textContent = T`Block ${name}`;
+    $("blockSender").onclick = () => {
+      $("messageView").close();
+      const kept = options.block(name);
+      for (const thread of archive.chats.values()) archive.markRead(thread,isBlocked);
+      renderChat(true);
+      notice(kept ? T`${name} is blocked in this browser.` : T`Browser storage unavailable.`,!kept);
+      $("log").focus({preventScroll:true});
+    };
+    $("messageView").showModal();
   }
 
   // Update just the affected bubble so new repeats don't rebuild the chat log.
@@ -1282,7 +1589,7 @@
     $("chats").classList.toggle("open", opened);
     $("chatBar").hidden = !opened;
     $("compose").hidden = !target || admin;
-    log.hidden = admin;
+    $("logBox").hidden = admin;
     link?.admin?.select(admin ? contact : null);
     const focused = document.activeElement;
     const messageFocus = focused.closest(".message")?.dataset.seq;
@@ -1297,10 +1604,14 @@
       }
       $("route").textContent = group ? (slots[active] ? slotLabel(slots[active]) : T`Channel · Slot ${active}`) :
         contact ? types[contact.type] + " · " + route(contact) : T`Contact unavailable`;
+      const different = target && !admin && link ? differences(active) : [];
+      if (different.length) $("route").append(" · ",element("b",different.join(" · ")));
       const actions = $("chatActions");
       const focus = [...actions.children].indexOf(document.activeElement);
       actions.replaceChildren();
       if (contact) actions.append(starButton(contact));
+      else if (group && target) actions.append(channelStar(active,target));
+      else if (!group) actions.append(control("removeChat",T`Remove chat`,$("title").textContent,removeChat));
       if (contact?.type === 3) actions.append(action(admin ? T`Chat` : T`Manage`,() => {
         roomChat = admin;
         renderChat();
@@ -1308,6 +1619,15 @@
       }));
       if (target) actions.append(control("chatInfo", group ? T`Channel info` : T`Contact info`, target,
         () => group ? viewRecord("channels",active) : viewRecord("contacts",contact.key)));
+      if (target && !admin) {
+        const settings = control("chatOptions","",target,() => openChatSettings({key:optionsKey(active),group,title:T`Chat settings · ${target}`},{
+          region:regions.name(usualScope()), size:device.pathMode,
+          scopes:device.version >= 8, unscoped:device.version >= 12, sizes:!!link.sizes}));
+        settings.append(icon("settings"));
+        settings.title = T`Chat settings`;
+        settings.setAttribute("aria-label",settings.title + " · " + target);
+        actions.append(settings);
+      }
       if (focus >= 0) actions.children[focus]?.focus({preventScroll:true});
       if (admin) return renderThreads();
       const thread = archive.chat(active);
@@ -1315,17 +1635,25 @@
       const fresh = looking && thread.unread ? thread.messages.find(m => m.unread).seq : undefined;
       if (fresh) firstNew = fresh;
       if (looking) archive.markRead(thread);
-      const today = day(now());
       let date;
-      for (const message of thread.messages) {
+      const shown = shownIn(thread);
+      const hidden = thread.messages.length - shown.length;
+      if (hidden) {
+        const button = action(T`${hidden} hidden`,openBlocked,"inline hiddenCount");
+        button.setAttribute("aria-label",button.textContent + " · " + T`Blocked senders`);
+        $("route").append(" · ",button);
+        if (focused.classList.contains("hiddenCount")) button.focus({preventScroll:true});
+      }
+      for (const message of shown) {
         const sent = day(message.time);
         if (sent !== date) {
-          log.append(element("div", sent === today ? T`Today` : sent, "date"));
+          log.append(element("div", dayName(message.time,now(),day), "date"));
           date = sent;
         }
         if (message.seq === firstNew) log.append(element("div", T`New`, "date new"));
         const row = element("div", "", message.mine ? "message mine" : "message");
         row.dataset.seq = message.seq;
+        if (message.seq === foundAt) row.classList.add("found");
         const split = senderEnd(message);
         const sender = split > 0 ? message.body.slice(0,split) : message.sender;
         if (sender) row.append(split > 0 && target ? mention(sender,"sender") : element("strong",sender));
@@ -1339,14 +1667,16 @@
           path.onclick = () => viewPath(message,group ? sender : contact?.name);
           meta.append(" · ",path);
         }
+        if (!message.status) meta.append(...regionMark(message));
         if (message.snr != null) meta.append(" · SNR " + message.snr + " dB");
         if (split > 0 && target) meta.append(" · ",mention(sender,"reply",T`Reply`));
+        if (!message.status) meta.append(" · ",moreButton(message));
         row.append(meta);
         log.append(row);
-        const kind = ["sender","reply"].find(name => focused.classList.contains(name));
+        const kind = ["sender","reply","more"].find(name => focused.classList.contains(name));
         if (row.dataset.seq === messageFocus) row.querySelector(kind ? "." + kind : ".path, .resend")?.focus({preventScroll:true});
       }
-      if (!thread.messages.length) log.append(element("p", T`No messages yet.`));
+      if (!shown.length) log.append(element("p", T`No messages yet.`));
     } else {
       log.append(container("empty", icon("chats"), element("h2", T`Choose a chat`), element("p", T`Select a channel or contact to read and send messages.`)));
     }
@@ -1354,6 +1684,9 @@
     // More new messages than fit: start at the first one.
     const line = log.querySelector(".new");
     if (line && !scroll && line.offsetTop - log.offsetTop < log.scrollTop) line.scrollIntoView({block:"start"});
+    if (!scroll) seenTo = archive.seq;
+    markEnd();
+    updateRail();
     renderThreads();
   }
 
@@ -1371,7 +1704,15 @@
       }
     };
   }
-  bindSearch($("filter"), $("clearFilter"), renderThreads);
+  bindSearch($("filter"), $("clearFilter"), () => {
+    $("threads").scrollTop = 0;
+    renderThreads();
+  });
+  $("myPosition").onclick = () => {
+    if (!hasPosition(self)) return notice(T`This radio has no position. Set it in Settings.`,true);
+    closeQuick();
+    insert(self.lat.toFixed(5) + "," + self.lon.toFixed(5));
+  };
   $("back").onclick = () => chatOrigin ? returnToDirectory(chatOrigin) : openChat(undefined);
   $("body").oninput = () => {
     archive.chat(active).draft = $("body").value;
@@ -1416,6 +1757,7 @@
   async function send(id, body, resend = false) {
     const group = typeof id === "number";
     const change = group && await checkSlot(id);
+    const current = link, {region, size} = chatOptions(id);
     if (change) {
       throw Error(T`${change.text} Nothing was sent.${change.renamed ? T` Check the name and send again.` : change.draft}`);
     }
@@ -1426,7 +1768,8 @@
       if (prior.mine && prior.body === body && prior.time >= time) time = prior.time + 1;
     }
     const data = group ? cmd.group(id,time,body,self.name) : cmd.direct(id,time,body);
-    const message = {id, time, body, mine:true, status:"Sending…"};
+    const message = {id, time, body, mine:true, status:"Sending…", ...(region !== undefined && {region})};
+    current?.routing.set(message,{scope:scopeOf(region),size});
     if (group) message.fromName = self.name;
     else {
       const contact = messageContact(message);
@@ -1435,28 +1778,28 @@
     firstNew = undefined;
     append(message);
     if (resend) {
-      $("log").scrollTop = $("log").scrollHeight;
-      $("log").focus({preventScroll:true});
+      $("newest").onclick();
     } else delete thread.sending;
     try {
-      const response = await request(data, group ? 0 : 6);
+      if (!current) throw Error(T`Wait for the radio to reconnect.`);
+      const response = await current.transmit(message,data,group ? 0 : 6,() => !message.deleted);
       if (!archive.order.has(message)) return;
       // Over a known path: twice, then forget it and flood twice. Without one: three floods.
-      if (!group) link.tries.set(message,message.outPath && !response.flood ? ["same","reset","same"] : ["same","same"]);
+      if (!group) current.tries.set(message,message.outPath && !response.flood ? ["same","reset","same"] : ["same","same"]);
       if (response.flood) delete message.outPath;
       message.sentAt = Date.now();
       // logRxRaw caps the entire push at 176 bytes, including the header.
       if (message.outPath?.length !== 0 && Companion.cipherLength(message) <= 160) message.receptions = [];
       message.status = "Sent";
-      if (group) link.track(message);
-      else link.sent(message,response);
+      if (group) current.track(message);
+      else current.sent(message,response);
       archive.save(message);
     } catch (error) {
       archive.status(message,error.radio != null || error.disabled ? "Failed" : "Send uncertain");
       // There is no Resend under Archived threads, so say where the message is.
       if (message.archived) error.message += T` Your message is with the old channel, under Archived threads.`;
       // The history was cleared meanwhile, so no bubble keeps the text.
-      else if (!archive.order.has(message)) {
+      else if (!archive.order.has(message) && !message.deleted) {
         const current = archive.chat(id);
         current.draft = current.draft ? body + " " + current.draft : body;
         if (active === id) $("body").value = current.draft;
@@ -1616,11 +1959,21 @@
     return row;
   }
 
+  // The radio has no favorite channels, so this browser keeps them.
+  function channelStar(index, name) {
+    const key = slots[index].tag, on = channelFavorite(index);
+    return favoriteButton("channelStar",on,name,() => {
+      const kept = options.set(key,{...options.get(key),favorite:!on});
+      notice(kept ? "" : T`Browser storage unavailable.`,!kept);
+      renderChat(true);
+      $("channelStar")?.focus({preventScroll:true});
+    });
+  }
+
   function starButton(contact, location = "chat") {
     const {key} = contact, on = favorite(contact), name = contactNameOf(contact);
     const id = location + "-star-" + key;
-    const label = (on ? T`Remove from favorites` : T`Add to favorites`) + " · " + name;
-    const button = action("", async () => {
+    return favoriteButton(id, on, name, async () => {
       await updateFlags(key, 1, on ? 0 : 1);
       notice(name + (on ? T` removed from favorites. ` : T` added to favorites. `));
       const undo = control("undoFavorite",T`Undo`,name,async () => {
@@ -1630,7 +1983,12 @@
       });
       $("notice").append(undo);
       focusControl(id,"undoFavorite");
-    }, "plain favorite");
+    });
+  }
+
+  function favoriteButton(id, on, name, fn) {
+    const label = (on ? T`Remove from favorites` : T`Add to favorites`) + " · " + name;
+    const button = action("", fn, "plain favorite");
     button.id = id;
     button.title = label;
     button.setAttribute("aria-label", label);
@@ -1990,7 +2348,18 @@
       emptyRecord("contact",T`Select a name to see routes and permissions.`));
     if (focused.id && !focused.isConnected) focusControl(focused.id,"contactSearch");
     if ($("map").open) updateMap();
+    updateContactRail();
   }
+  // By name: the favorites, the letters of the other contacts, and those of what is only heard.
+  const updateContactRail = createRail($("contactRail"),$("contacts").firstElementChild,{letters:true, items:() => {
+    if ($("order").value !== "name") return [];
+    return [...$("people").children,...$("heard").children].map(row => {
+      const heard = row.parentElement.id === "heard", letter = firstLetter(row.querySelector("strong").textContent);
+      const star = !heard && row.querySelector('.favorite[aria-pressed="true"]');
+      const part = star ? ["*","★ " + T`Favorites`] : heard ? ["heard " + letter,letter + " · " + T`Not saved`] : [letter,letter];
+      return {row, levels:[part,heard ? ["heard","+ " + T`Not saved`] : part]};
+    });
+  }});
 
   const fromHere = contact => hasPosition(self) && hasPosition(contact) ? " · " + distanceFrom(self,contact) : "";
   function mapAnchor(contact) {
@@ -2002,15 +2371,20 @@
     return link;
   }
   const located = () => [...contacts.values(),...discovered.values()];
+  // The position from a message, while the map shows it.
+  let mapPlace;
   const map = createMap($("mapView"), $("mapTiles"), () => {
     const points = located().filter(hasPosition).map(c => ({key:c.key, name:contactNameOf(c), type:c.type,
       lat:c.lat, lon:c.lon, saved:contacts.has(c.key), first:favorite(c)}));
     if (hasPosition(self)) points.push({key:self.key, name:self.name, lat:self.lat, lon:self.lon, own:true});
+    if (mapPlace) points.push(mapPlace);
     return points;
   }, key => {
     const contact = contacts.get(key) || discovered.get(key), box = $("mapInfo");
     box.replaceChildren();
     if (key === self.key) box.append(container("grow",element("strong",self.name),element("small",T`This radio`)),mapAnchor(self));
+    if (mapPlace && key === mapPlace.key) box.append(container("grow",element("strong",mapPlace.name),
+      element("small",T`From a message` + fromHere(mapPlace))),mapAnchor(mapPlace));
     if (contact) box.append(container("grow",element("strong",contactNameOf(contact)),
       element("small",(types[contact.type] || types[0]) + fromHere(contact) + " · " + age(contact.advert))),
       control("mapContact",T`Contact info`,contactNameOf(contact),() => {
@@ -2033,7 +2407,8 @@
     $("mapCount").textContent = T`${countLabel(shown,"contact")} on the map · ${all.length - shown} without a position${hasPosition(self) ? "" : T`. Set the position of this radio in Settings to see distances.`}`;
     map.redraw();
   }
-  function openMap(key) {
+  function openMap(key, place) {
+    mapPlace = place;
     $("map").showModal();
     map.fit();
     map.select(key,true);
@@ -2265,7 +2640,9 @@
     box.append(element("h3",T`Messages`));
     const entries = element("ol","","transcript");
     for (const m of thread.messages) {
+      if (isBlocked(m)) continue;
       const item = element("li","");
+      item.dataset.seq = m.seq;
       const small = m.mine ? T`You · ${stamp(m.time)} · ${T(m.status)}` : stamp(m.time);
       item.append(element("small",small),element("p",m.body));
       entries.append(item);
@@ -2584,7 +2961,7 @@
   }
 
   async function clearHistory() {
-    if (!await confirmAction(T`Clear all messages for this radio on this browser?`, T`Clear history`)) return;
+    if (!await confirmAction(T`Clear all messages for this radio on this browser? Chat settings, blocked senders and quick messages stay.`, T`Clear history`)) return;
     pending.clear();
     link.watching.clear();
     link.rx = new Companion.ReceptionTracker();

@@ -9,14 +9,14 @@ const http = require("node:http");
 process.env.MOCK_URL ??= "http://127.0.0.1:8081";
 const {
   assert, url, connected, login, localLines, radio, run, until, ask, text, cli, answerOf, freshRadio, answer,
-  runCases
+  chat, showSilent, runCases
 } = require("./companion_web_smoke_common.js");
 
 // The commands MyMesh::handleCommand and the V4 board answer, without secret reads.
 const suggested = [
   "ver", "board", "get freq", "get mac", "get wifi.status", "get wifi.ip", "set wifi.pwd ",
   "set wifi.clear", "set pin ", "get snmp.status", "set snmp.community ",
-  "get web.status", "get web.enabled", "set web.enabled 0", "set web.enabled 1", "get web.login", "set web.login 0", "set web.login 1", "ota check", "ota update", "ota status", "ota branch",
+  "get web.status", "get web.enabled", "set web.enabled 0", "set web.enabled 1", "get web.login", "set web.login 0", "set web.login 1", "get tempradio", "tempradio ", "tempradio off", "ota check", "ota update", "ota status", "ota branch",
   "ota branch stable", "ota branch dev", "ota branch default",
   "filter", "filter help", "filter on", "filter off", "filter reset", "filter stats",
   "filter stats malformed", "filter stats age", "filter stats path", "filter stats sender",
@@ -140,7 +140,7 @@ const cases = {
 
   async "repeater console keeps its own list"(page) {
     await login(page);
-    await page.click("#threads strong:text-is('Summit')");
+    await chat(page, "Summit");
     await page.fill("#remotePassword", "admin");
     await page.press("#remotePassword", "Enter");
     await page.click("[data-panel=cli]");
@@ -215,7 +215,7 @@ const cases = {
     assert.doesNotMatch(await page.textContent("#details"), /Battery/);
     assert.doesNotMatch(await page.textContent("#stats"), /Battery|Unavailable|0 V/);
     await page.click("[data-view=chats]");
-    await page.click("#threads strong:text-is('Summit')");
+    await chat(page, "Summit");
     await page.fill("#remotePassword", "admin");
     await page.press("#remotePassword", "Enter");
     await page.click("#refreshRemote");
@@ -342,7 +342,7 @@ const cases = {
     await freshRadio(page);
     const table = await page.evaluate(() => localCommands({fem:true, buzzer:true, screen:true}).map(row => row[0]));
     // A value for each suggestion that ends where one is typed. A new one without a value fails here.
-    const values = {"set name ":"Trail Radio", "set ui.auto_off_delay ":"30", "set ui.backlight_delay ":"30", "set radio ":"915.125,62.5,8,5", "set tx ":"20", "set af ":"1",
+    const values = {"tempradio ":"869.618,62.5,8,8,10", "set name ":"Trail Radio", "set ui.auto_off_delay ":"30", "set ui.backlight_delay ":"30", "set radio ":"915.125,62.5,8,5", "set tx ":"20", "set af ":"1",
       "set dutycycle ":"50", "set rxdelay ":"0", "set int.thresh ":"0", "set multi.acks ":"1", "set wifi.ssid ":"Trail",
       "set wifi.pwd ":"secret-pass", "set pin ":"123456", "set tz.offset ":"1", "set snmp.community ":"public",
       "filter age ":"60", "filter path add ":"a1", "filter path remove ":"a1", "filter sender add ":"Bob",
@@ -414,6 +414,7 @@ const cases = {
     await page.fill("#body", "Walking through");
     await page.press("#body", "Enter");
     await page.locator("#log .mine").getByRole("button", {name:/^heard \d/}).waitFor();
+    await showSilent(page);
     for (const name of await page.locator("#threads strong").allTextContents()) {
       await page.click("#threads strong:text-is('" + name + "')");
       await clean("chat " + name);
@@ -426,7 +427,7 @@ const cases = {
       }
     }
 
-    await page.click("#threads strong:text-is('Summit')");
+    await chat(page, "Summit");
     await page.fill("#remotePassword", "admin");
     await page.press("#remotePassword", "Enter");
     await page.locator("#remoteTools").waitFor();
@@ -522,14 +523,14 @@ const cases = {
     const chats = () => page.locator("#threads strong").allTextContents();
     const time = Math.floor(Date.now() / 1000);
     await radio({messages:[{from:2, text:"River: first", time}]});
-    await until(async () => (await chats())[0] === "#ridge", "the channel with a new message on top");
+    await until(async () => (await chats())[1] === "#ridge", "the channel with a new message on top");
     // A sender with a wrong clock does not stay on top.
     await radio({messages:[{from:0, text:"River: from the future", time:time + 90000}]});
-    await until(async () => (await chats())[0] === "Public", "the other channel on top");
+    await until(async () => (await chats())[1] === "Public", "the other channel on top");
     await radio({messages:[{from:2, text:"River: second", time:time - 90000}]});
-    await until(async () => (await chats())[0] === "#ridge", "the newest arrival on top");
+    await until(async () => (await chats())[1] === "#ridge", "the newest arrival on top");
     await radio({messages:[{from:"05".repeat(6), text:"-", time}, {from:"02".repeat(6), text:"Summit here", time}]});
-    await until(async () => (await chats()).slice(2)[0] === "Summit", "a contact with a new message before a favorite");
+    await until(async () => (await chats()).includes("Summit"), "a repeater with a message is among the chats");
   },
 
   async "contacts by time, name and distance"(page) {

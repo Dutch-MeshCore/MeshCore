@@ -298,7 +298,9 @@ const cases = {
     await login(page);
     await page.click("[data-view=device]");
     const failure = "Could not read the current settings from the radio. Nothing was saved.";
-    const writes = () => page.evaluate(() => window.sent.filter(data => [8, 11, 12, 14, 21, 38, 58, 61].includes(data[0])));
+    const writes = () => page.evaluate(() => window.sent.filter(data => [8, 11, 12, 14, 21, 38, 58, 61].includes(data[0]) &&
+      // The path hash size of this connection is not saved.
+      !(data[0] === 61 && data[1] === 1)));
     // The radio refuses each read.
     await page.evaluate(() => window.rewrite = data => [5, 13, 23, 25].includes(data[0]) ? Uint8Array.of(1, 4) : undefined);
     for (const [panel, field, value] of [["#identity", "#lat", "40"], ["#radio", "#sf", "9"], ["#tuning", "#rx", "2"],

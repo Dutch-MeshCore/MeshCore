@@ -26,7 +26,37 @@ async function load(key = first) {
   return history;
 }
 
+async function removing() {
+  const history = await load("remove");
+  const rows = ["one", "two", "three"].map((body, i) => ({id:i < 2 ? peer : 0, time:50 + i, body, sender:null}));
+  for (const row of rows) await history.append(row);
+  await history.remove(rows[0]);
+  await history.remove(rows[0]);
+  assert.equal(history.chat(peer).unread, 1);
+  assert.deepEqual(history.chat(peer).messages, [rows[1]]);
+  await history.save(rows[0]);
+  await history.remove(rows[2]);
+  assert(!history.chats.has(0));
+  assert.deepEqual((await load("remove")).chat(peer).messages.map(m => m.body), ["two"]);
+  // A chat with a draft stays.
+  history.chat(peer).draft = "later";
+  await history.remove(rows[1]);
+  assert.equal(history.chat(peer).draft, "later");
+}
+
+async function reading() {
+  const history = await load("read");
+  for (const body of ["one", "two", "three"]) await history.append({id:0, time:50, body, sender:null});
+  await history.markRead(history.chat(0), message => message.body === "two");
+  assert.deepEqual(history.chat(0).messages.map(m => m.unread), [true, false, true]);
+  assert.equal(history.chat(0).unread, 2);
+  await history.markRead(history.chat(0));
+  assert.equal((await load("read")).chat(0).unread, 0);
+}
+
 async function test() {
+  await reading();
+  await removing();
   let history = await load();
   const direct = {id:peer, time:45, body:"hello", sender:null};
   const pathInfo = {path:66, snr:-2.75, rx:{hashes:["1122","0304"],rssi:-91}, outPath:["7f"]};

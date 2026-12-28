@@ -30,6 +30,8 @@ function statusRows({remote, core = remote, radio = remote, packets = remote}) {
   return device.concat(traffic);
 }
 
+const radioPreset = freq => freq && {freq, bw:62.5, sf:freq === "910.525" ? 7 : 8, cr:5};
+
 async function setupSettings({link, device, self, firmware, $, element, readings, now, clearHistory, confirmAction, notice, isCurrent}) {
   const {cmd} = Companion;
   const request = link.request.bind(link);
@@ -37,7 +39,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   const check = id => $(id).checked;
   const panels = $("panels");
   for (const panel of panels.children) {
-    if (["localConsole","messageFilter","filterTemplates","wifi","firmwareUpdate","snmp"].includes(panel.id)) {
+    if (["localConsole","messageFilter","filterTemplates","wifi","firmwareUpdate","snmp","tempRadio"].includes(panel.id)) {
       panel.hidden = version < 14;
       continue;
     }
@@ -301,7 +303,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   $("preset").onchange = () => {
     const choice = $("preset").value;
     if (!choice) return;
-    const values = choice === "current" ? self : {freq:choice, bw:62.5, sf:choice === "910.525" ? 7 : 8, cr:5};
+    const values = choice === "current" ? self : radioPreset(choice);
     for (const key of ["freq","bw","sf","cr"]) $(key).value = values[key];
     $("preset").value = "";
   };
@@ -328,6 +330,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
       if (differs("power")) await request(cmd.power(next.power));
       if (differs("pathMode")) await request(cmd.pathMode(next.pathMode));
     });
+    await link.checkTempRadio?.();
     return T`Radio saved.`;
   });
   $("tuning").hidden = !tuning;
@@ -451,6 +454,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   });
 
   const loadDmc = version >= 14 ? await setupDmc({link, read, bind, $, element, readings, confirmAction, isCurrent, tuning}) : null;
+  if (version >= 14) await setupTempRadio({link, read, bind, $, self, notice, isCurrent});
   if (!isCurrent()) return;
 
   $("language").replaceChildren(...Object.entries(T.languages).map(([id, name]) => new Option(name, id, false, id === T.language)));
@@ -511,6 +515,8 @@ function localCommands({fem, buzzer, screen} = {}) {
     ["set web.enabled 0","Turn the web server off"], ["set web.enabled 1","Turn the web server on"],
     ["get web.login","Does the page ask for the password"], ["set web.login 0","Open the page without a password"],
     ["set web.login 1","Ask for the web password"],
+    ["get tempradio","Temporary radio settings, and the minutes left"], ["tempradio ","MHz,kHz,SF,CR,minutes"],
+    ["tempradio off","Back to the normal radio settings"],
     ["ota check","Look for new firmware"], ["ota update","Install new firmware"],
     ["ota status","State of the update"], ["ota branch","Update channel"],
     ["ota branch stable","Use tested releases"], ["ota branch dev","Use test builds"], ["ota branch default","As built"],
@@ -589,7 +595,7 @@ function setupLocalConsole({link, $, element, confirmAction, isCurrent, has}) {
       if (disconnect === "poweroff") return T`Power off this radio and disconnect all sessions?`;
       if (disconnect === "reboot") return T`Reboot this radio and disconnect all sessions?`;
       if (secret) return command.startsWith("get ") ? T`Show the private reply on this screen?` : T`Send this private command to your radio?`;
-      if (/^(set (radio |wifi\.)|wifi\.clear|ota update$|filter (reset|forged clear|key clear)$)/.test(command)) {
+      if (/^(set (radio |wifi\.)|tempradio \d|wifi\.clear|ota update$|filter (reset|forged clear|key clear)$)/.test(command)) {
         return T`Run “${command}” on this radio?`;
       }
     },

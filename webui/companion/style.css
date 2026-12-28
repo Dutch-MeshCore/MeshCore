@@ -1,6 +1,6 @@
 /* Ported from agessaman/MeshCore (https://github.com/agessaman/MeshCore), observer-firmware-dev 28a57bb2, MIT License. */
 /* Colors and labels: DutchMeshCore-Branding, shell/tokens.css, industrial dark and light. No web fonts: they do not fit
-   in the page's 64 KB, so IBM Plex shows only where it is installed. */
+   in the page, so IBM Plex shows only where it is installed. */
 :root {
   color-scheme:dark;
   --bg:#0b0f11; --card:#11171a; --field:#0e1316; --hover:#1c2427; --rule:#222a2e;
@@ -26,7 +26,7 @@
 ::selection { color:var(--bg); background:var(--blue) }
 body { overflow-wrap:anywhere }
 svg { width:1.15rem; height:1.15rem; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; flex:none }
-h1, h2, #threads h3, .date, .term-hd, .term-line, [data-icon], .bar, .actions, .line, .check, header, nav, #connection, #compose { display:flex; align-items:center; gap:.5rem }
+h1, h2, .fold, .date, .term-hd, .term-line, [data-icon], .bar, .actions, .line, .check, header, nav, #connection, #compose { display:flex; align-items:center; gap:.5rem }
 h1, h2 { line-height:1.25; font-size:1.25rem }
 h2, h3, h4, strong { font-weight:600 }
 h3 { font-size:1rem }
@@ -50,7 +50,7 @@ button:disabled { opacity:.6; cursor:default }
 .primary { background:var(--signal); color:var(--signal-ink); border-color:transparent }
 .primary:hover { background:color-mix(in srgb,var(--signal) 85%,var(--bg)); border-color:transparent }
 .count { background:var(--blue); color:var(--bg) }
-nav button, .primary, .actions button, #logout, #openMap, #chatActions button, #remotePanels button, .term-hd button, #threads h3, .date, .listing h3 {
+nav button, .primary, .actions button, #logout, #openMap, #chatActions button, #remotePanels button, .term-hd button, .fold, .date, .listing h3 {
   font-family:var(--mono); font-size:.75rem; letter-spacing:.06em; text-transform:uppercase;
 }
 button.danger { border-color:currentColor }
@@ -97,7 +97,10 @@ nav { align-self:stretch; gap:0 }
 nav button { padding:0 1rem; height:100%; border-radius:0 }
 nav [aria-current] { color:var(--ink); background:var(--hover); box-shadow:inset 0 -2px var(--blue) }
 .count { min-width:1.375rem; padding:.125rem .4rem; border-radius:999px; font-weight:650; font-size:.75rem; text-align:center }
-#notice, #volatile, #update { padding:.5rem 1rem; background:var(--card); color:var(--blue); border-bottom:1px solid var(--rule) }
+#notice, #volatile, #update, #tempNotice { padding:.5rem 1rem; background:var(--card); color:var(--blue); border-bottom:1px solid var(--rule) }
+#tempNotice { color:var(--ink); border-left:4px solid var(--orange); font-size:.9375rem }
+#tempNotice strong { color:var(--orange) }
+#tempNotice button { margin-left:.25rem }
 section, article, aside, #log, #panels, #settingsIndex, #admin, .term-buffer { min-height:0; flex:1 }
 #chats, #device { display:grid; grid-template-rows:100%; grid-template-columns:clamp(19rem,29%,25rem) 1fr }
 main, article, aside, #remoteTools, .console, .term { display:flex; flex-direction:column }
@@ -109,21 +112,43 @@ aside, #settingsIndex, .listing { background:var(--card); border-right:1px solid
 .search .clear { position:absolute; right:1.375rem; top:50%; transform:translateY(-50%); display:grid; place-items:center; width:2rem; height:2rem; padding:0; border:0; border-radius:50%; color:var(--muted) }
 .search .clear svg { position:static }
 .search .clear:hover, .search .clear:focus-visible { color:var(--ink); background:var(--hover) }
+.find { display:flex; align-items:center; gap:.375rem; padding:1rem }
+.find .search { flex:1; min-width:0; padding:0 }
+.find .search svg { left:.75rem }
+.find .search .clear { right:.25rem }
+.find .search input:placeholder-shown { padding-right:.5rem }
+.find > button, .pick { flex:none; position:relative; display:grid; place-items:center; width:2.5rem; height:2.5rem; padding:0; border:1px solid var(--rule); border-radius:4px; color:var(--muted) }
+.find > [aria-pressed=true] { color:var(--blue); background:var(--tint); border-color:currentColor }
+/* The menu of the system, under an icon. */
+.pick select { position:absolute; inset:0; width:100%; height:100%; margin:0; padding:0; opacity:0; cursor:pointer }
+.pick:hover { color:var(--ink) }
+.pick:focus-within { outline:2px solid var(--blue); outline-offset:2px }
 #threads, #log, #panels, #settingsIndex, .listing, .record { overflow:auto; overscroll-behavior:contain }
-#threads h3, .date {
+.fold, .date {
   color:var(--muted); font-weight:600;
 }
-#threads h3 { padding:.5rem 1rem; background:var(--card); position:sticky; top:0; z-index:1 }
-#threads button + h3 { margin-top:.75rem }
-#threads h3:after, .date:after, .date:before { content:""; height:1px; background:var(--rule); flex:1 }
-#threads h3 span { font-weight:500 }
-#threads button {
+#threads { overflow-anchor:none }
+#threads h3 { background:var(--card); position:sticky; top:0; z-index:1 }
+#threads > button + h3 { margin-top:.5rem }
+.fold { width:100%; padding:.5rem 1rem; border:0; border-radius:0; background:none; font-size:inherit; text-align:left }
+button.fold:hover { color:var(--ink); background:var(--hover) }
+.fold svg { width:.875rem; height:.875rem; margin-right:-.125rem }
+.fold[aria-expanded=true] svg, span.fold svg { transform:rotate(90deg) }
+.fold .count { order:1 }
+.fold:after, .date:after, .date:before { content:""; height:1px; background:var(--rule); flex:1 }
+.fold .number { font-weight:500 }
+#threads > button {
   gap:.75rem; text-align:left; width:100%; border:none; padding:.75rem 1rem; border-radius:0;
   scroll-margin-top:3rem; vertical-align:top;
 }
-#threads button + button { border-top:1px solid var(--rule) }
-#threads button[aria-current] { background:var(--tint) }
-#threads button[aria-current] strong { color:var(--blue) }
+#threads > button + button { border-top:1px solid var(--rule) }
+.hit b { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.hit small { display:block; font-weight:400 }
+mark { background:none; color:var(--blue); font-weight:650 }
+.message.found { border-color:var(--blue); box-shadow:0 0 0 1px var(--blue) }
+.transcript .found { box-shadow:inset 3px 0 var(--blue); padding-left:.75rem }
+#threads > button[aria-current] { background:var(--tint) }
+#threads > button[aria-current] strong { color:var(--blue) }
 .line strong { font-size:1rem }
 .line small { flex:1; font-weight:400 }
 .line time { color:var(--muted); font-size:.75rem; font-weight:500; margin-left:auto; flex:none }
@@ -133,6 +158,9 @@ aside, #settingsIndex, .listing { background:var(--card); border-right:1px solid
   color:var(--muted); background:color-mix(in srgb,currentColor 11%,transparent); flex:none;
 }
 .badge svg, .tools h2 svg, #settingsIndex svg { width:1.375rem; height:1.375rem }
+.line svg { width:1rem; height:1rem }
+.line small + svg { color:var(--muted) }
+#route b { color:var(--orange); font-weight:600 }
 .role-1 { color:var(--orange) }
 .role-2, .role-channel { color:var(--blue) }
 .role-3 { color:var(--direct) }
@@ -147,7 +175,35 @@ aside, #settingsIndex, .listing { background:var(--card); border-right:1px solid
 .empty { display:grid; height:100%; align-content:center; justify-items:center; text-align:center }
 .empty svg { width:3rem; height:3rem; color:var(--blue); margin-bottom:1rem; stroke-width:1.4 }
 .empty p { max-width:22rem }
-.date { margin:1.25rem auto; gap:1rem }
+.date { margin:.5rem auto; padding:.75rem 0; gap:1rem }
+/* The date of what is on screen. The next one pushes over it. */
+.date:not(.new) { position:sticky; top:0; z-index:1; background:var(--bg) }
+.date.new { scroll-margin-top:3rem }
+#logBox { position:relative; display:flex; flex-direction:column; flex:1; min-height:0 }
+#newest { position:absolute; right:2.5rem; bottom:1rem; z-index:2; min-height:2.75rem; min-width:2.75rem; justify-content:center; padding:.5rem; box-shadow:0 2px 8px var(--shadow) }
+.rail { position:absolute; z-index:2; width:20px; display:block; transition:opacity .3s }
+.rail.still:not(:hover, :focus-within) { opacity:.4 }
+.rail:before { content:""; position:absolute; inset:0 auto 0 11px; width:1px; background:var(--border) }
+.rail[role] button {
+  position:absolute; left:0; width:20px; height:10px; min-width:0; min-height:0; padding:0; border:0; background:none; border-radius:2px;
+  color:var(--muted); font:600 11px/10px var(--mono); text-align:center;
+}
+#rail button:before { content:""; position:absolute; top:4px; left:7px; width:9px; height:2px; background:currentColor }
+.rail button:hover, .rail [aria-current] { color:var(--ink) }
+#rail [aria-current]:before { left:4px; width:15px; background:var(--blue) }
+#rail .fresh:before { background:var(--orange) }
+#contactRail:before { display:none }
+#contactRail [aria-current] { color:var(--blue) }
+.rail span {
+  display:none; position:absolute; right:24px; top:50%; transform:translateY(-50%); padding:.125rem .5rem; white-space:nowrap;
+  font-family:'IBM Plex Sans','Segoe UI',system-ui,sans-serif; font-size:.8125rem; line-height:1.4; color:var(--ink); background:var(--card); border:1px solid var(--border); border-radius:4px;
+}
+.rail button:hover span, .rail button:focus-visible span { display:block }
+.rail button:focus-visible { outline-offset:0 }
+/* The lists too, so that what is only for screen readers scrolls with them. */
+.directory, .listing, .record, #log { position:relative }
+.listing.railed ul { padding-right:1rem }
+@media (prefers-reduced-motion:reduce) { .rail { transition:none } }
 .new { color:var(--orange); scroll-margin-top:1rem }
 .new:after, .new:before { background:currentColor }
 .message {
@@ -162,6 +218,12 @@ aside, #settingsIndex, .listing { background:var(--card); border-right:1px solid
 button.inline { display:inline; min-height:1.5rem; padding:0; border:0; font:inherit; color:var(--blue); text-underline-offset:.2em }
 .inline:hover, button.path, button.resend { text-decoration:underline }
 button.resend { font-weight:650 }
+button.more { padding:0 .375rem; font-weight:700 }
+#blockedList { list-style:none; padding:0; max-height:40dvh; overflow:auto }
+#blockedList li { display:flex; align-items:center; gap:.5rem; padding:.375rem 0; border-top:1px solid var(--rule) }
+#blockedList span { flex:1; min-width:0; overflow-wrap:anywhere }
+#blockedView > * + *, #messageView > * + * { margin-top:1rem }
+#messageText { white-space:pre-wrap; max-height:30dvh; overflow:auto; color:var(--muted) }
 button.sender { font-size:.875rem; font-weight:650; text-align:left }
 #node, #title, .line strong, .line small, button.contactName { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 button.contactName { color:inherit }
@@ -323,8 +385,12 @@ a { color:var(--blue); font-size:.875rem; font-weight:600; display:inline-flex; 
 .listing h3, #resultCount { color:var(--muted); font-weight:600 }
 .listing h3 { padding:0 1rem .5rem }
 #sorting { padding:0 1rem .5rem }
-#names { margin:0; padding:.5rem 1.5rem; background:var(--card); border-top:1px solid var(--rule) }
-#names button { text-transform:none; letter-spacing:0 }
+#names, #quick { margin:0; padding:.5rem 1.5rem; background:var(--card); border-top:1px solid var(--rule) }
+#quick { flex-wrap:wrap; max-height:35dvh; overflow:auto }
+#quickTexts { display:contents }
+#quickOpen { flex:none }
+#quickTexts button { max-width:100%; overflow:hidden; text-overflow:ellipsis }
+#names button, #quick button { text-transform:none; letter-spacing:0 }
 .listing h3 { margin-top:1.25rem }
 #restorePublic { margin:1rem }
 .hint { color:var(--muted); padding:1rem }
@@ -370,6 +436,7 @@ h1 svg, .recordHeader svg { width:1.65rem; height:1.65rem }
 .methods [aria-pressed=true] { color:var(--blue); background:var(--tint); border-color:currentColor; z-index:1 }
 #channelFields .actions, #sharing .actions, #removeChannel .actions { justify-content:flex-end }
 #cancel { margin-left:.25rem }
+#chatForm > * + *, #chatRouting > * + * { margin-top:1rem }
 #replaceChannel { color:var(--orange); border-color:currentColor }
 #channelFields .actions:has(#replaceChannel:not([hidden])) { display:grid; grid-template-columns:1fr 1fr }
 #channelFields .actions:has(#replaceChannel:not([hidden])) #saveChannel { grid-column:1/-1 }
@@ -455,11 +522,9 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   #chats:not(.open) article, #chats.open aside { display:none }
   #back { display:inline-flex }
   aside { border:none }
-  #panels, .search, #chatBar, #compose { padding:.75rem }
+  #panels, .find, #chatBar, #compose { padding:.75rem }
   #log { padding:0 .75rem 1rem }
   #compose { padding-bottom:max(.75rem,env(safe-area-inset-bottom)) }
-  .search svg { left:1.5rem }
-  .search .clear { right:1.125rem }
   .search input { font-size:1rem }
   .message { max-width:92% }
   #chatActions { gap:.125rem }

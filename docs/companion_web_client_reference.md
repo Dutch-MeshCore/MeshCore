@@ -58,15 +58,44 @@ The connection is not encrypted. Use the page on a network that you trust.
 | Part | What it does |
 | --- | --- |
 | Sending again | A direct message without a confirmation goes out again by itself. With a known route: twice over that route, then twice as a flood. Without one: three times as a flood. |
+| Chat list | In sections: favorites, channels, direct messages, room servers, repeaters and sensors, unknown senders, and contacts without messages. Tap a heading to close or open one; the last one starts closed. Beside the search: only unread chats, and the order (newest, unread first or name). |
+| Search | The field above the list finds chats by name and, from two letters, messages of all chats and archived threads in this browser. A result opens the chat at that message. |
+| Favorite channels | The star above a channel. This browser keeps it, the radio only has favorite contacts. |
+| Remove chat | Above the chat of an unknown sender: deletes its messages from this browser. |
+| Chat settings | A region, a path hash size and mute for one chat, see below. |
+| Region of a message | Under a message, when the page knows it: the region of the radio, those of your chats, and `nl` with the provinces. A message that came in while the page was closed does not show it. |
+| Block a sender | "⋯" under a channel message, then "Block". Messages with that name are hidden in all channels and not counted, in this browser only. The line under the name of the channel shows how many, and opens the list to unblock. |
+| Quick messages | "+" beside the message field. Write your own short texts, one on each line. A tap puts one in your message; you send it yourself. This browser keeps them. |
+| Positions | `52.0908,5.1222` in a message, with three decimals or more, opens the map there. "Position of this radio" under "+" puts your own in the message. |
+| Dates | Between days: today, yesterday, the weekday, or the date. The date of what you read stays at the top. The arrow at the bottom goes to the newest message and counts what arrived meanwhile. |
+| Rail | At the right of a long chat, with a mouse and a window of 1024 px or more: a mark for each day, or for each week or month when there are many, and an orange one for what is new. Click one to go there, or use the arrow keys. The contacts have one with letters when they are sorted by name. |
+| Stop and delete | "Stop trying" under a direct message ends its later tries. "⋯" under a message has "Delete message": it is gone from this browser and no longer sent. |
 | New | A line above the first message that you have not read. |
 | Air | How busy the air was in the last five minutes, and how much of that was this radio. |
 | Listening & Sending | Listen before sending (CAD), wait for noise, boosted reception, the receive amplifier of the board, and the sending time by the rule for the frequency. |
+| Temporary Radio | Other radio settings for 1 minute up to 7 days, under Settings. The radio goes back by itself. A bar above every page shows the time left and has a button to go back now, also when another app started it. Until then you miss the messages on your normal settings. Only with firmware that has `tempradio`. |
 | Status | How this radio is doing, on one page: battery, how long it is on, how busy the air is, noise, last signal, sending time, packets, network, memory and what the filter hid. The numbers follow every 10 seconds while the page is open. |
 | Default Region | The region that your messages carry, such as `nl-nh`. The name is enough: the key follows from it, as on a repeater. Names that start with `$` (private regions) are refused: repeaters cannot store a key for them yet. |
 | Message Filter | The [receive filter](companion_filter_reference.md) as a form, with counters. |
 | Filter Templates | Ready-made filter settings, see below. |
 | Firmware Update | The radio looks for a new version and installs it by itself. |
 | Language | English, Dutch or German. Starts with the language of the browser. |
+
+### Chat settings
+
+The gear above a chat opens its settings. The browser keeps them, per channel key or contact, and the
+radio stores nothing.
+
+| Setting | What it does |
+| --- | --- |
+| Region | As the radio, another region by its name, or without a region. |
+| Path hash size | As the radio, or 1, 2 or 3 bytes per hop. Only with firmware that has it per connection. |
+| Mute | New messages of this chat are not counted. |
+
+The page sets the region and size right before a message and puts them back right after it, with nothing
+of its own in between. The later tries of a direct message keep the region and size of the first one. When
+the radio does not confirm that they are back, the page makes a new connection, which starts with the
+region of the radio. The line under the name of the chat shows what differs from the radio.
 
 ### Filter templates
 
@@ -113,13 +142,17 @@ them there.
 
 # Build and test
 
-The page is in `webui/companion`; `scripts/generate_companion_web.py` packs it into the firmware.
+The page is in `webui/companion`; `scripts/generate_companion_web.py` packs it into the firmware. Packed it
+may take 144 KiB.
 `scripts/companion_web_mock.py` is a simulated radio to try the page without hardware.
 
 ```
 python scripts/companion_web_mock.py
 node scripts/companion_words_test.js
 ```
+
+`scripts/companion_web_smoke_*.js` are the browser tests, against that simulated radio. The first lines of each
+file say how to run it.
 
 A new text on the page goes in as ``T`...` `` and needs its Dutch and German in
 `webui/companion/words.js`. `companion_words_test.js` tells which ones are missing.

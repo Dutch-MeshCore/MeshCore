@@ -10,6 +10,12 @@ const errors = [];
 const screenshots = process.env.SCREENSHOTS;
 if (screenshots) require("node:fs").mkdirSync(screenshots,{recursive:true});
 
+// The section of the contacts without messages is closed at first.
+async function showSilent(page) {
+  const heading = page.locator('#threads [data-section="silent"][aria-expanded="false"]');
+  if (await heading.count()) await heading.click();
+}
+
 async function login(page, wrong = false) {
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", message => {
@@ -590,6 +596,7 @@ async function passTwo(page) {
     await click("#chatActions button:text-is('Contact info')");
     await click("#editContact");
   };
+  await showSilent(page);
   await click("#threads strong:text-is('Summit')");
   await page.fill("#remotePassword","wrong");
   await page.press("#remotePassword","Enter");
@@ -1070,7 +1077,9 @@ async function test(browser) {
         });
       }
       send(data) {
-        if (data[0] === 66) window.localFrames.push(new TextDecoder().decode(data.slice(1)));
+        const line = data[0] === 66 && new TextDecoder().decode(data.slice(1));
+        // The page asks this one again and again, see companion_web_smoke_chats.js.
+        if (line && line !== "get tempradio") window.localFrames.push(line);
         if (data[0] === 55) window.scans.push([...data]);
         if (data[0] === 57 || data[0] === 50 && data[33] === 7) window.ownerRequests.push([...data]);
         if (data[0] === 9) window.contactWrites.push([...data]);
@@ -1107,10 +1116,11 @@ async function test(browser) {
   assert.equal(await page.getAttribute("html", "data-theme"), "light");
   await click("header .theme");
   const threads = page.locator("#threads");
-  assert.deepEqual(await threads.locator("h3").allTextContents(), ["Channels2","Contacts4"]);
-  assert.deepEqual(await threads.locator("strong").allTextContents(), ["#ridge","Public","Camp","River","Summit","Weather Station"]);
+  assert.deepEqual(await threads.locator("h3").allTextContents(), ["Favorites1","Channels2","Direct messages1","Contacts without messages2"]);
+  await showSilent(page);
+  assert.deepEqual(await threads.locator("strong").allTextContents(), ["Camp","#ridge","Public","River","Summit","Weather Station"]);
   assert.deepEqual(await threads.locator(".badge").allTextContents(),
-    ["Channel","Channel","Room Server","Companion","Repeater","Sensor"]);
+    ["Room Server","Channel","Channel","Companion","Repeater","Sensor"]);
   assert.equal(await page.textContent("#unread"), "4");
   await see("River: Radio check");
   await see("Camp is open.");
@@ -1297,7 +1307,7 @@ async function test(browser) {
   };
   await reconnect(false);
   assert.equal(await page.getAttribute("html", "data-theme"), "dark");
-  assert.deepEqual((await threads.locator("strong").allTextContents()).slice(0,4), ["Public","#ridge","River","Camp"]);
+  assert.deepEqual((await threads.locator("strong").allTextContents()).slice(0,4), ["River","Camp","Public","#ridge"]);
   await see("On my way");
   await reconnect(true);
   assert.equal(await page.textContent("#unread"), "");

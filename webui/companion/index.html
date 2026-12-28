@@ -51,10 +51,17 @@ try {
   </header>
   <div id="notice" role="status"></div>
   <div id="update" hidden><strong role="status"></strong> <span></span> <button hidden>Reconnect</button></div>
+  <div id="tempNotice" role="status" hidden><strong></strong> <span></span> <button id="tempBack">Back to normal now</button></div>
   <small id="volatile" role="status" hidden>Browser storage unavailable. New messages only stay in this tab.</small>
   <section id="chats" hidden>
     <aside>
-      <div class="search" data-icon="search"><input type="search" id="filter" aria-label="Find a chat" placeholder="Find a chat"><button id="clearFilter" class="clear" aria-label="Clear search" title="Clear search" data-icon="close" hidden></button></div>
+      <div class="find">
+        <div class="search" data-icon="search"><input type="search" id="filter" aria-label="Find a chat or message" placeholder="Find a chat or message"><button id="clearFilter" class="clear" aria-label="Clear search" title="Clear search" data-icon="close" hidden></button></div>
+        <button id="unreadOnly" data-icon="unread" aria-pressed="false" aria-label="Unread only" title="Unread only"></button>
+        <span class="pick" data-icon="sort"><select id="chatSort" aria-label="Order of the chats" title="Order of the chats">
+          <option value="newest">Newest first</option><option value="unread">Unread first</option><option value="name">Name</option>
+        </select></span>
+      </div>
       <div id="threads"></div>
     </aside>
     <article>
@@ -97,9 +104,17 @@ try {
         </div>
         <output id="remoteResult" aria-live="polite"></output>
       </div>
-      <div id="log" role="log" tabindex="0" aria-label="Messages"></div>
+      <div id="logBox">
+        <div id="log" role="log" tabindex="0" aria-label="Messages"></div>
+        <div id="rail" class="rail" role="navigation" aria-label="Days in this chat" hidden></div>
+        <button id="newest" data-icon="down" hidden><span id="newestCount" class="count"></span></button>
+      </div>
       <div id="names" class="actions" role="group" aria-label="Names to mention"></div>
+      <div id="quick" class="actions" role="group" aria-label="Quick messages" hidden>
+        <span id="quickTexts"></span><button id="myPosition" data-icon="pin">Position of this radio</button><button id="quickEdit">Edit quick messages</button>
+      </div>
       <form id="compose" hidden>
+        <button id="quickOpen" type="button" class="plain" data-icon="plus" aria-label="Quick messages" title="Quick messages" aria-expanded="false" aria-controls="quick"></button>
         <input id="body" aria-label="Message" autocomplete="off" required placeholder="Message">
         <button class="primary" data-icon="send">Send</button>
       </form>
@@ -138,6 +153,7 @@ try {
       </div>
     </div>
     <div class="record" id="contactInfo"></div>
+    <div id="contactRail" class="rail" role="navigation" aria-label="Contacts by letter" hidden></div>
   </section>
   <section id="channels" class="directory" hidden>
     <div class="listing">
@@ -223,6 +239,21 @@ try {
           <small id="ranges"></small>
         </div>
         <button class="primary">Save radio</button>
+        <output></output>
+      </form>
+      <form class="panel" id="tempRadio" hidden>
+        <h3>Temporary Radio</h3>
+        <p>Other radio settings for a while. The radio goes back by itself when the time is over, and after a restart.</p>
+        <label>Radio preset<select id="tempPreset"></select></label>
+        <div class="pair">
+          <label>Frequency (MHz)<input id="tempFreq" required type="number" min="150" max="2500" step="0.001"></label>
+          <label>Bandwidth (kHz)<input id="tempBw" required type="number" min="7" max="500" step="0.001" list="bandwidths"></label>
+          <label>Spreading Factor<input id="tempSf" required type="number" min="5" max="12"></label>
+          <label>Coding Rate (4/x)<input id="tempCr" required type="number" min="5" max="8"></label>
+          <label>How long (minutes)<input id="tempMinutes" required type="number" min="1" max="10080"></label>
+        </div>
+        <small>Until then this radio misses all messages on its normal settings. Everybody you want to reach needs the same settings.</small>
+        <div class="actions"><button class="primary">Start</button><button id="tempStop" type="button" hidden>Back to normal now</button></div>
         <output></output>
       </form>
       <form class="panel" id="tuning">
@@ -541,6 +572,52 @@ try {
     </fieldset>
   </form>
 </dialog>
+<dialog id="quickView" aria-labelledby="quickTitle">
+  <form id="quickForm">
+    <h2 id="quickTitle">Quick messages</h2>
+    <label>One on each line<textarea id="quickLines" rows="7"></textarea></label>
+    <small>This browser keeps them. A tap puts one in your message, and you send it yourself.</small>
+    <div class="actions"><button type="button" class="close">Cancel</button><button class="primary">Save</button></div>
+  </form>
+</dialog>
+<dialog id="blockedView" aria-labelledby="blockedTitle">
+  <h2 id="blockedTitle">Blocked senders</h2>
+  <p>Their messages are hidden in all channels, in this browser only. Somebody with another name is not blocked.</p>
+  <ul id="blockedList"></ul>
+  <p id="blockedNone">Nobody is blocked.</p>
+  <div class="actions"><button class="close" autofocus>Close</button></div>
+</dialog>
+<dialog id="removeChatView" aria-labelledby="removeChatTitle">
+  <h2 id="removeChatTitle">Remove this chat?</h2>
+  <p id="removeChatName"></p>
+  <p>Its messages are deleted from this browser. A new message from this sender starts a new chat.</p>
+  <form method="dialog" class="actions">
+    <button autofocus value="cancel">Cancel</button>
+    <button class="danger" value="remove">Remove chat</button>
+  </form>
+</dialog>
+<dialog id="messageView" aria-labelledby="messageTitle">
+  <h2 id="messageTitle">Message</h2>
+  <p id="messageText"></p>
+  <div class="actions"><button id="blockSender" hidden></button><button id="deleteMessage" class="danger">Delete message</button><button class="close" autofocus>Close</button></div>
+  <small>Deletes it from this browser and stops sending it. Others keep what they received.</small>
+</dialog>
+<dialog id="chatSettings" aria-labelledby="chatSettingsTitle">
+  <form id="chatForm" autocomplete="off" novalidate>
+    <h2 id="chatSettingsTitle"></h2>
+    <div id="chatRouting">
+      <label>Region<select id="chatRegion"><option value="radio"></option><option value="custom">Use another region</option><option value="none">Send without a region</option></select></label>
+      <label hidden>Name of the region<input id="chatRegionName" maxlength="30" list="regions" autocapitalize="none" spellcheck="false"></label>
+      <label>Path hash size<select id="chatSize"><option value="radio"></option><option value="0">1 byte</option><option value="1">2 bytes</option><option value="2">3 bytes</option></select></label>
+      <small>For what you send in this chat. A message over a known route uses neither.</small>
+    </div>
+    <label class="check"><input id="chatMuted" type="checkbox">Mute: do not count new messages</label>
+    <button id="chatBlocked" type="button" class="link"></button>
+    <small>This browser keeps these settings. The radio does not store them.</small>
+    <output id="chatError" class="error" role="alert"></output>
+    <div class="actions"><button class="primary">Save</button><button type="button" class="close">Cancel</button></div>
+  </form>
+</dialog>
 <dialog id="removeChannel" aria-labelledby="removeTitle">
   <h2 id="removeTitle"></h2>
   <p id="removeHint"></p>
@@ -631,6 +708,13 @@ try {
 <script src="dmc.js"></script>
 <script src="templates.js"></script>
 <script src="overview.js"></script>
+<script src="rail.js"></script>
+<script src="quick.js"></script>
+<script src="search.js"></script>
+<script src="chatlist.js"></script>
+<script src="tempradio.js"></script>
+<script src="regions.js"></script>
+<script src="chatoptions.js"></script>
 <script src="history.js"></script>
 <script src="session.js"></script>
 <script src="map.js"></script>

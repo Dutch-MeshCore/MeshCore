@@ -21,6 +21,19 @@ function distanceFrom(a, b) {
   return distanceText(km) + " " + ["N","NE","E","SE","S","SW","W","NW"][(Math.round(angle * 4 / Math.PI) + 8) % 8];
 }
 
+// The positions in a text, like "52.0908, 5.1222", with where they start and end. Three decimals or more, so that
+// other numbers stay text.
+function placesIn(text) {
+  const places = [];
+  for (const match of text.matchAll(/(-?\d{1,2}\.\d{3,}),\s?(-?\d{1,3}\.\d{3,})/g)) {
+    const start = match.index, end = start + match[0].length, place = {lat:Number(match[1]), lon:Number(match[2]), start, end};
+    // Part of a longer number or word.
+    if (/[\w.,-]/.test(text[start - 1] || "") || /^(\w|[.,-]\d)/.test(text.slice(end)) || !hasPosition(place)) continue;
+    places.push(place);
+  }
+  return places;
+}
+
 const mapLink = ({lat, lon}) =>
   "https://www.openstreetmap.org/?mlat=" + lat + "&mlon=" + lon + "#map=14/" + lat + "/" + lon;
 
@@ -230,3 +243,5 @@ function createMap(svg, box, points, onselect, ontiles) {
   }
   return {fit, zoom, select, redraw, background};
 }
+
+if (typeof module !== "undefined") module.exports = {placesIn};
