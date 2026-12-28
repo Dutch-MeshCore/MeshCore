@@ -16,6 +16,7 @@ const {
 const suggested = [
   "ver", "board", "get freq", "get mac", "get wifi.status", "get wifi.ip", "set wifi.pwd ",
   "set wifi.clear", "set pin ", "get snmp.status", "set snmp.community ",
+  "get ntp.status", "set ntp.server none", "clock mesh", "clock mesh on", "clock mesh off",
   "get web.status", "get web.enabled", "set web.enabled 0", "set web.enabled 1", "get web.login", "set web.login 0", "set web.login 1", "get tempradio", "tempradio ", "tempradio off", "ota check", "ota update", "ota status", "ota branch",
   "ota branch stable", "ota branch dev", "ota branch default",
   "filter", "filter help", "filter on", "filter off", "filter reset", "filter stats",
@@ -34,7 +35,7 @@ const suggested = [
   "get multi.acks", "set multi.acks ", "get path.hash.mode", "set path.hash.mode 0",
   "set path.hash.mode 1", "set path.hash.mode 2", "get wifi.ssid", "set wifi.ssid ",
   "get wifi.enabled", "set wifi.enabled 0", "set wifi.enabled 1", "get tz.offset", "set tz.offset ",
-  "get snmp", "set snmp on", "set snmp off"
+  "get snmp", "set snmp on", "set snmp off", "get ntp", "set ntp on", "set ntp off", "get ntp.server", "set ntp.server "
 ];
 const frontEnd = ["get radio.fem.rxgain", "set radio.fem.rxgain on", "set radio.fem.rxgain off"];
 
@@ -344,7 +345,7 @@ const cases = {
     // A value for each suggestion that ends where one is typed. A new one without a value fails here.
     const values = {"tempradio ":"869.618,62.5,8,8,10", "set name ":"Trail Radio", "set ui.auto_off_delay ":"30", "set ui.backlight_delay ":"30", "set radio ":"915.125,62.5,8,5", "set tx ":"20", "set af ":"1",
       "set dutycycle ":"50", "set rxdelay ":"0", "set int.thresh ":"0", "set multi.acks ":"1", "set wifi.ssid ":"Trail",
-      "set wifi.pwd ":"secret-pass", "set pin ":"123456", "set tz.offset ":"1", "set snmp.community ":"public",
+      "set wifi.pwd ":"secret-pass", "set pin ":"123456", "set tz.offset ":"1", "set snmp.community ":"public", "set ntp.server ":"time.example.org",
       "filter age ":"60", "filter path add ":"a1", "filter path remove ":"a1", "filter sender add ":"Bob",
       "filter sender remove ":"Bob", "filter sender get ":"1", "filter text get ":"8", "filter text add ":"spam", "filter text remove ":"spam",
       "filter allow add ":"Bob", "filter allow remove ":"Bob", "filter path first ":"2", "filter forged add ":"011e,01c8",

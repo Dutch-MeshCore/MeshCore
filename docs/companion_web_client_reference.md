@@ -231,6 +231,22 @@ A template holds values and no commands. The page checks each value and makes th
   that voltage, divided by what the radio measures at that moment. More than twice or less than half of what the radio
   measures is refused as a typing error. "Back to the value of the board" undoes it.
 
+### Clock
+
+A companion has no idea of the time after a restart: it starts at the time of its newest contact. An app or this page
+sets the clock when it connects. For a radio that runs on its own there are two more ways, both off by default:
+
+- **Over Wi-Fi (NTP)**: asks a time server when the radio has Wi-Fi, and again every 3 hours. The server is
+  `pool.ntp.org`, or your own: a name or an IPv4 address. Only that one server is asked, so with a server on your own
+  network the radio does not need the internet for this. A time from before this firmware was built is refused.
+  While the server answers, the clock follows it in both directions, and an app that connects does not change it.
+- **From the mesh**: as `clock mesh` on a repeater, see [cli_commands.md](cli_commands.md). When five nodes agree on the
+  time in their signed adverts, the radio sets its clock to that. It does so only when nothing else has set the clock
+  since the restart: no app, NTP or GPS. Turn it off and on to have it look again.
+
+A repeater remembers the time of the last request of this radio, and refuses an older one. After a clock that was
+ahead is set back, a login on such a repeater can be refused until the time has caught up.
+
 ### Save and Restore
 
 In Settings, "Save to file" makes one file with what you tick: name, default region, message filter, contacts,
@@ -275,6 +291,10 @@ Messages are kept by the browser, until you clear them there.
 | `set web.login <0\|1>` | `> web.login is now 1` | On ends every open page, which then has to log in. On the page, over USB or Bluetooth |
 | `set web.password <new>` | `> web.password updated` | 8 to 64 characters. Turns the login on and logs out every browser. On the page, over USB or Bluetooth |
 | `web.password reset` | `> web.password updated` | Makes a new one and logs out every browser. Does not turn the login on. Only over USB or Bluetooth |
+| `get ntp` / `set ntp <on\|off>` | `> off` | Time over Wi-Fi, off at first |
+| `get ntp.server` / `set ntp.server <name>` | `> pool.ntp.org` | A name or an IPv4 address of up to 63 characters, or `none` for the default |
+| `get ntp.status` | `> synced 125s ago, step +3s` | Or `off`, `no Wi-Fi`, `waiting for an answer` or `wrong time from the server`. The step is how far the clock was off. |
+| `clock mesh` | `> on, waiting, src 3/5 w300s t360m, last never, now ... UTC` | Time from the mesh, off at first. `on`, `off`, `quorum`, `window` and `timeout` as on a repeater |
 
 | Port | For | Login |
 | --- | --- | --- |

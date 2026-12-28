@@ -5,7 +5,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 globalThis.T = require("../webui/companion/text.js");
 const {cmd} = require("../webui/companion/protocol.js");
-const {AirMeter, cliReply, patternOut, patternIn, filterRule, filterSummary, keyRules, hashLists, pageEnd, FORGED_NL} = require("../webui/companion/dmc.js");
+globalThis.duration = secs => secs + " s";
+const {AirMeter, clockRows, cliReply, patternOut, patternIn, filterRule, filterSummary, keyRules, hashLists, pageEnd, FORGED_NL} = require("../webui/companion/dmc.js");
 
 // The attempt number is the third byte. Without one it is the first try.
 assert.deepEqual([...cmd.direct("010203040506", 1, "Hi", 2)], [2, 0, 2, 1, 0, 0, 0, 1, 2, 3, 4, 5, 6, 72, 105]);
@@ -20,6 +21,14 @@ for (const [reply, message] of [["Error: 1 to 32 characters", "1 to 32 character
 }
 // Not an error, although it starts like one.
 assert.equal(cliReply("> Errol"), "Errol");
+
+// "clock mesh" and "get ntp.status" as the firmware gives them, see CompanionClock.h.
+const clock = (ntp, mesh) => clockRows(ntp, mesh + ", now 14:02 4/12/2026 UTC").map(row => row[1]);
+assert.deepEqual(clock("off", "off"), ["Off", "Off"]);
+assert.deepEqual(clock("synced 125s ago, step -1s", "on, standby (NTP)"), ["In step, last answer 125 s ago", "Not needed, the clock was set already"]);
+assert.deepEqual(clock("waiting for an answer", "on, waiting, src 3/5 w300s t360m, last never"), ["Waiting for an answer", "Waiting, 3 of 5 nodes heard"]);
+assert.deepEqual(clock("wrong time from the server", "on, synced, src 0/5 w300s t360m, last 14:00 4/12/2026 +39d0h"), ["The server gives a wrong time", "The mesh set the clock"]);
+assert.deepEqual(clock("no Wi-Fi", "off")[0], "No Wi-Fi");
 
 assert.equal(patternOut("  free  crypto "), "free\\s\\scrypto");
 assert.equal(patternIn("free\\scrypto"), "free crypto");

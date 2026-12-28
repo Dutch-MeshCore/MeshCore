@@ -3,6 +3,15 @@
 // What a DMC companion has on top of the standard companion settings: the receive filter, Wi-Fi, updates and SNMP.
 // All of it goes through the command line of the radio, see docs/companion_filter_reference.md.
 
+// The answers to `get ntp.status` and `clock mesh`, for people.
+function clockRows(ntp, mesh) {
+  const [, secs] = ntp.match(/^synced (\d+)s ago/) || [], [, heard, needed] = mesh.match(/^on, waiting, src (\d+)\/(\d+)/) || [];
+  const words = {off:T`Off`, "no Wi-Fi":T`No Wi-Fi`, "waiting for an answer":T`Waiting for an answer`, "wrong time from the server":T`The server gives a wrong time`};
+  return [[T`Over Wi-Fi`, secs ? T`In step, last answer ${duration(secs)} ago` : words[ntp] || ntp],
+    [T`From the mesh`, mesh.startsWith("off") ? T`Off` : needed ? T`Waiting, ${heard} of ${needed} nodes heard`
+      : mesh.startsWith("on, synced") ? T`The mesh set the clock` : T`Not needed, the clock was set already`]];
+}
+
 // Without the mark that starts a reply. An answer that says no is an error.
 function cliReply(body) {
   const text = body.replace(/^>\s?/, "").trim();
@@ -303,6 +312,39 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
     });
   }
 
+  // ---- Clock
+  const ntp = await probe("get ntp");
+  $("clock").hidden = !/^(on|off)$/.test(ntp);
+  if (!$("clock").hidden) {
+    let had;
+    const load = async () => {
+      const server = await cli("get ntp.server"), mesh = await cli("clock mesh"), state = await cli("get ntp.status");
+      had = {ntp:await cli("get ntp") === "on", server:server === "pool.ntp.org" ? "" : server, mesh:mesh.startsWith("on")};
+      if (!isCurrent()) return;
+      readings($("clockState"), clockRows(state, mesh));
+      $("ntpOn").checked = had.ntp;
+      $("ntpServer").value = had.server;
+      $("meshTimeOn").checked = had.mesh;
+    };
+    loaders.push(load);
+    bind("clock", async () => {
+      const on = $("ntpOn").checked, server = $("ntpServer").value.trim(), mesh = $("meshTimeOn").checked;
+      if (server && !/^[a-z\d]+([.-][a-z\d]+)*$/i.test(server)) throw Error(T`Enter a server name such as ${"time.example.org"}, or an IPv4 address.`);
+      if (server !== had.server) await cli("set ntp.server " + (server || "none"));
+      if (on !== had.ntp) await cli("set ntp " + (on ? "on" : "off"));
+      if (mesh !== had.mesh) await cli("clock mesh " + (mesh ? "on" : "off"));
+      await load();
+      // The first answer takes a moment.
+      if (on) setTimeout(async () => {
+        try {
+          const rows = clockRows(await cli("get ntp.status"), await cli("clock mesh"));
+          if (isCurrent()) readings($("clockState"), rows);
+        } catch {}
+      }, 4000);
+      return T`Clock saved.`;
+    });
+  }
+
   // ---- Updates
   const branch = await probe("ota branch");
   $("firmwareUpdate").hidden = branch === undefined;
@@ -458,4 +500,4 @@ class AirMeter {
   }
 }
 
-if (typeof module !== "undefined") module.exports = {AirMeter, cliReply, patternOut, patternIn, filterRule, filterSummary, keyRules, hashLists, pageEnd, FORGED_NL};
+if (typeof module !== "undefined") module.exports = {AirMeter, clockRows, cliReply, patternOut, patternIn, filterRule, filterSummary, keyRules, hashLists, pageEnd, FORGED_NL};

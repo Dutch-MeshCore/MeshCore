@@ -498,6 +498,16 @@ try {
         <button class="primary">Save Wi-Fi</button>
         <output></output>
       </form>
+      <form class="panel" id="clock" autocomplete="off">
+        <h3>Clock</h3>
+        <dl id="clockState"></dl>
+        <label class="check"><input id="ntpOn" type="checkbox">Get the time over Wi-Fi (NTP)</label>
+        <label>Time server<input id="ntpServer" maxlength="63" autocapitalize="none" spellcheck="false" placeholder="pool.ntp.org"><small>Leave empty for the default. It can also be a server on your own network.</small></label>
+        <label class="check"><input id="meshTimeOn" type="checkbox">Get the time from the mesh</label>
+        <small>For a radio that nothing else gives the time. It listens to adverts, and sets its clock once five nodes agree. Apps and this page set the clock too when they connect.</small>
+        <button class="primary">Save clock</button>
+        <output></output>
+      </form>
       <div class="panel" id="firmwareUpdate">
         <h3>Firmware Update</h3>
         <label>Channel<select id="updateChannel"><option value="default" id="updateDefault">As built</option><option value="stable">stable</option><option value="dev">dev</option></select></label>

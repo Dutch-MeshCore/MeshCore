@@ -207,6 +207,25 @@ const cases = {
     await page.click("#updateCheck");
     await says(page, "firmwareUpdate", "update available: v1.19.0.2 (abc1234)");
 
+    // Both ways to get the time start off.
+    const clock = text => page.locator("#clockState").filter({hasText:text}).waitFor();
+    assert(!await page.isChecked("#ntpOn") && !await page.isChecked("#meshTimeOn"));
+    assert.equal(await page.inputValue("#ntpServer"), "");
+    await page.check("#ntpOn");
+    await page.fill("#ntpServer", "http://ntp");
+    await page.click("#clock button.primary");
+    await says(page, "clock", "Enter a server name such as time.example.org, or an IPv4 address.");
+    await page.fill("#ntpServer", "192.168.1.1");
+    await page.click("#clock button.primary");
+    await says(page, "clock", "Clock saved.");
+    await clock("In step, last answer 1 min ago");
+    await page.check("#meshTimeOn");
+    await page.fill("#ntpServer", "");
+    await page.click("#clock button.primary");
+    await clock("Waiting, 2 of 5 nodes heard");
+    const sent = (await localLines(page)).filter(line => /^(set ntp|clock mesh o)/.test(line));
+    assert.deepEqual(sent, ["set ntp.server 192.168.1.1", "set ntp on", "set ntp.server none", "clock mesh on"]);
+
     await page.check("#snmpOn");
     await page.fill("#snmpCommunity", "ridge");
     await page.click("#snmp button.primary");
@@ -228,13 +247,13 @@ const cases = {
   async "firmware without these commands"(page) {
     await page.addInitScript(() => window.rewrite = data => {
       const line = new TextDecoder().decode(Uint8Array.from(window.sent.at(-1).slice(1)));
-      if (data[0] === 29 && /^(filter|ota|get snmp|get wifi)/.test(line)) {
+      if (data[0] === 29 && /^(filter|ota|get snmp|get wifi|get ntp|clock)/.test(line)) {
         return Uint8Array.of(29, ...new TextEncoder().encode("Unknown command"));
       }
     });
     await login(page);
     await page.click("[data-view=device]");
-    for (const id of ["messageFilter", "wifi", "firmwareUpdate", "snmp"]) assert(await page.isHidden("#" + id), id);
+    for (const id of ["messageFilter", "wifi", "clock", "firmwareUpdate", "snmp"]) assert(await page.isHidden("#" + id), id);
     assert.doesNotMatch(await page.textContent("#sections"), /Filter|Wi-Fi|Update|SNMP/);
   },
 

@@ -185,7 +185,9 @@ class Radio:
                          "ui.backlight_on_msgs": "0", "ui.gps_action": "toggle", "ui.nd_name": "1", "ui.max_partial": "0",
                          "af": "1", "dutycycle": "50.0% (manual)", "int.thresh": "0", "rxdelay": "0", "multi.acks": "0", "cad": "on",
                          "radio.rxgain": "on", "radio.fem.rxgain": "on", "wifi.ssid": "Trail Wi-Fi",
-                         "wifi.enabled": "1", "tz.offset": "1.0", "snmp": "off"}
+                         "wifi.enabled": "1", "tz.offset": "1.0", "snmp": "off",
+                         "ntp": "off", "ntp.server": "pool.ntp.org"}
+        self.mesh_clock = "off"
         self.gps = {"on": True, "period": 60, "firstfix": 0}  # None: a board without
         self.multiplier, self.battery = 1.5, 3910  # 0: a board without. The voltage goes with it.
         self.web = True  # web.enabled, see Mock.set_web
@@ -798,6 +800,24 @@ class Radio:
                 return "Error: use ota branch stable|dev|default"
             self.ota = "" if line[11:] == "default" else line[11:]
             return f"> OTA channel is now {self.ota or 'stable'}"
+        if line == "get ntp.status":
+            return "> synced 65s ago, step +3s" if self.settings["ntp"] == "on" else "> off"
+        if line == "clock mesh":
+            states = {"off": "off", "on": "on, waiting, src 2/5 w300s t360m, last never"}
+            return f"> {states[self.mesh_clock]}, now 14:02 4/12/2026 UTC"
+        if line in ("clock mesh on", "clock mesh off"):
+            self.mesh_clock = line[11:]
+            return "OK"
+        if line.startswith("set ntp.server "):
+            if not re.fullmatch(r"[A-Za-z0-9]+([.-][A-Za-z0-9]+)*", value):
+                return "Error: use set ntp.server <name or IPv4 address>|none"
+            self.settings["ntp.server"] = "pool.ntp.org" if value == "none" else value
+            return f"> ntp.server is now {self.settings['ntp.server']}"
+        if line.startswith("set ntp "):
+            if value not in ("on", "off"):
+                return "Error: use set ntp on|off"
+            self.settings["ntp"] = value
+            return f"> ntp is now {value}"
         if line.startswith("set snmp "):
             if value not in ("on", "off"):
                 return "Error: use set snmp on|off"

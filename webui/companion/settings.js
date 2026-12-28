@@ -39,7 +39,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   const check = id => $(id).checked;
   const panels = $("panels");
   for (const panel of panels.children) {
-    if (["localConsole","messageFilter","filterTemplates","wifi","firmwareUpdate","snmp","tempRadio","screen","gps","battery"].includes(panel.id)) {
+    if (["localConsole","messageFilter","filterTemplates","wifi","clock","firmwareUpdate","snmp","tempRadio","screen","gps","battery"].includes(panel.id)) {
       // The last three show up when the radio answers.
       panel.hidden = version < 14 || ["screen","gps","battery"].includes(panel.id);
       continue;
@@ -529,6 +529,8 @@ function localCommands({fem, buzzer, screen} = {}) {
     ["set wifi.clear","Erase Wi-Fi settings"],
     ["set pin ","Change Bluetooth PIN"],
     ["get snmp.status","SNMP agent state"], ["set snmp.community ","Change SNMP community"],
+    ["get ntp.status","Is the time server answering"], ["set ntp.server none","Use the default time server"],
+    ["clock mesh","Time from the mesh"], ["clock mesh on","Set the clock from the mesh"], ["clock mesh off","Do not use the time of the mesh"],
     ["get web.status","Web server state"], ["get web.enabled","Is the web server on"],
     ["set web.enabled 0","Turn the web server off"], ["set web.enabled 1","Turn the web server on"],
     ["get web.login","Does the page ask for the password"], ["set web.login 0","Open the page without a password"],
@@ -570,7 +572,8 @@ function localCommands({fem, buzzer, screen} = {}) {
     ["int.thresh","Interference threshold"], ["radio.rxgain","Boost RX gain","on off"], ["rxdelay","RX delay base"],
     ["multi.acks","Extra acknowledgments"], ["path.hash.mode","Path hash mode","0 1 2"],
     ["wifi.ssid","Wi-Fi network"], ["wifi.enabled","Wi-Fi at startup","0 1"],
-    ["tz.offset","UTC offset in hours"], ["snmp","SNMP agent","on off"]
+    ["tz.offset","UTC offset in hours"], ["snmp","SNMP agent","on off"],
+    ["ntp","Time over Wi-Fi","on off"], ["ntp.server","Time server, or none"]
   ];
   if (fem) keys.push(["radio.fem.rxgain","Front-end RX gain","on off"]);
   if (buzzer) keys.push(["buzzer","Buzzer","on off"]);
