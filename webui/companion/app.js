@@ -83,6 +83,7 @@
   }).observe($("node"),{childList:true,characterData:true,subtree:true});
   function setTheme(theme) {
     document.documentElement.dataset.theme = theme;
+    document.querySelector("meta[name=theme-color]").content = theme === "light" ? "#ffffff" : "#0b0f11";
     const next = theme === "light" ? "dark" : "light";
     for (const button of document.querySelectorAll(".theme")) {
       button.title = T("Switch to " + next + " mode");

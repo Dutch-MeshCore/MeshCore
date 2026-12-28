@@ -69,7 +69,7 @@ h1 small { font:.75rem var(--mono); letter-spacing:.08em; text-transform:upperca
 #login code { white-space:nowrap }
 #login .primary, #elsewhere .primary { width:100% }
 #login > * + *, #elsewhere > * + *, .panel > * + *, #autoConfig > * + *, #variables > * + * { margin-top:1rem }
-main { height:100vh; height:100dvh; background:var(--bg) }
+main { height:100vh; height:100dvh; background:var(--bg); padding:0 env(safe-area-inset-right) 0 env(safe-area-inset-left) }
 @media (min-width:86rem) and (min-height:40rem) {
   body:has(main:not([hidden])) { padding:1.5rem }
   main {

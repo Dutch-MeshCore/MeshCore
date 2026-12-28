@@ -26,6 +26,7 @@ ASSETS = {
     '<link rel="stylesheet" href="style.css">': ("style.css", "style"),
     '<script src="words.js"></script>': ("words.js", "script"),
     '<script src="text.js"></script>': ("text.js", "script"),
+    '<script src="install.js"></script>': ("install.js", "script"),
     '<script src="protocol.js"></script>': ("protocol.js", "script"),
     '<script src="history.js"></script>': ("history.js", "script"),
     '<script src="session.js"></script>': ("session.js", "script"),
@@ -145,7 +146,7 @@ def policy(page):
         return " ".join(f"'sha256-{digest}'" for digest in digests)
 
     return ("default-src 'none'; "
-            f"script-src {hashes('script')}; style-src {hashes('style')}; img-src data: https://tile.openstreetmap.org; "
+            f"script-src {hashes('script')}; style-src {hashes('style')}; img-src data: https://tile.openstreetmap.org; manifest-src data:; "
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; connect-src 'self' https://toolbox.dutchmeshcore.nl/filter-templates/ ws://")
 
 

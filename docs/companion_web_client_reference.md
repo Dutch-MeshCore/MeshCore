@@ -64,6 +64,8 @@ everyone on the network can ask for it, as an app on port 5000 always could.
 | Chat list | In sections: favorites, channels, direct messages, room servers, repeaters and sensors, unknown senders, and contacts without messages. Tap a heading to close or open one; the last one starts closed. Beside the search: only unread chats, and the order (newest, unread first or name). |
 | Search | The field above the list finds chats by name and, from two letters, messages of all chats and archived threads in this browser. A result opens the chat at that message. |
 | Favorite channels | The star above a channel. This browser keeps it, the radio only has favorite contacts. |
+| Map | A page of its own. All contacts with a position, or the neighbors of a repeater: log in to it, get its neighbors and choose "Show on map". A tap on a dot tells more. |
+| On the home screen | "Add to Home Screen" in the menu of the browser gives an icon. An iPhone opens it without the bars of the browser. Chrome on Android only does that for pages over HTTPS, so there it is a shortcut to the page. The page always needs the radio within reach. |
 | Remove chat | Above the chat of an unknown sender: deletes its messages from this browser. |
 | Chat settings | A region, a path hash size and mute for one chat, see below. |
 | Region of a message | Under a message, when the page knows it: the region of the radio, those of your chats, and `nl` with the provinces. A message that came in while the page was closed does not show it. |
@@ -303,12 +305,13 @@ The five values from offset 6 count since the previous sample and stop at 65535.
 # Build and test
 
 The page is in `webui/companion`; `scripts/generate_companion_web.py` packs it into the firmware. Packed it
-may take 144 KiB.
+may take 160 KiB.
 `scripts/companion_web_mock.py` is a simulated radio to try the page without hardware.
 
 ```
 python scripts/companion_web_mock.py
 node scripts/companion_words_test.js
+node scripts/companion_install_test.js
 ```
 
 `scripts/companion_web_smoke_*.js` are the browser tests, against that simulated radio. The first lines of each
