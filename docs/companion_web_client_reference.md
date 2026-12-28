@@ -24,7 +24,7 @@ These builds have Wi-Fi and no Bluetooth. Other companion builds have no page an
 1. Without a Wi-Fi network the radio opens its own, `DMC-xxxx`. Its screen shows the name, the
    password and the address.
 2. Join that network with a phone. The phone may warn that there is no internet: stay connected.
-3. Open the address on the screen, `http://192.168.4.1`, and log in with the same password.
+3. Open the address on the screen, `http://192.168.4.1`.
 4. Go to Settings, Wi-Fi. Enter the name and password of your network, save, and reboot the radio
    from the page.
 
@@ -39,8 +39,17 @@ Over USB (115200 baud) it also works without a phone: `set wifi.ssid <name>`,
 
 ## Password
 
-Each radio makes its own web password at the first start. It is on the screen as long as the setup
-network is up. Later, ask for it over USB with `get web.password`.
+The page opens without a password. Anyone on the same network can then read the messages, send, and
+change the settings.
+
+To close it, open Settings, Web Password, enter a password of your own and choose Set password. No
+computer is needed. Every open page then has to log in with it. "Open this page without a password"
+turns it off again.
+
+Forgot it? Over USB, `get web.password` shows it and `set web.login 0` turns it off.
+
+The password is for the page only. Apps on port 5000 never need one. The setup network always has a
+password: the one on the radio's screen, which is the web password.
 
 The connection is not encrypted. Use the page on a network that you trust.
 
@@ -51,6 +60,7 @@ The connection is not encrypted. Use the page on a network that you trust.
 | Sending again | A direct message without a confirmation goes out again by itself. With a known route: twice over that route, then twice as a flood. Without one: three times as a flood. |
 | New | A line above the first message that you have not read. |
 | Air | How busy the air was in the last five minutes, and how much of that was this radio. |
+| Listening & Sending | Listen before sending (CAD), wait for noise, boosted reception, the receive amplifier of the board, and the sending time by the rule for the frequency. |
 | Message Filter | The [receive filter](companion_filter_reference.md) as a form, with counters. |
 | Firmware Update | The radio looks for a new version and installs it by itself. |
 | Language | English, Dutch or German. Starts with the language of the browser. |
@@ -68,12 +78,14 @@ them there.
 | `set web.enabled <0\|1>` | `> web.enabled is now 1` | Turns the page on or off, at once and after a restart. Off closes ports 80 and 8765. |
 | `get web.status` | `> web=on http://192.168.1.20 name=... browsers=1 free=... block=... lowest=...` | State, address and free memory |
 | `get web.password` | `> ...` | Only over USB or Bluetooth |
-| `set web.password <new>` | `> web.password updated` | 8 to 64 characters. Logs out every browser. Only over USB or Bluetooth |
-| `web.password reset` | `> web.password updated` | Makes a new one. Only over USB or Bluetooth |
+| `get web.login` | `> 1` or `> 0` | Does the page ask for the password? Off at first. |
+| `set web.login <0\|1>` | `> web.login is now 1` | On ends every open page, which then has to log in. On the page, over USB or Bluetooth |
+| `set web.password <new>` | `> web.password updated` | 8 to 64 characters. Turns the login on and logs out every browser. On the page, over USB or Bluetooth |
+| `web.password reset` | `> web.password updated` | Makes a new one and logs out every browser. Does not turn the login on. Only over USB or Bluetooth |
 
 | Port | For | Login |
 | --- | --- | --- |
-| 80 | the page | web password |
+| 80 | the page | web password, if `web.login` is on |
 | 8765 | the page's connection | only after the login |
 | 5000 | apps over TCP | none |
 

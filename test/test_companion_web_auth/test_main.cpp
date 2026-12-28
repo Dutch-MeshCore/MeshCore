@@ -486,6 +486,54 @@ TEST_F(WebLogin, WithoutAPasswordNobodyLogsIn) {
   EXPECT_EQ(Reply::Ok, login("new password", id));   // that was no wrong password, so nothing is locked
 }
 
+TEST_F(WebLogin, WithoutALoginEveryBrowserGetsItsOwnSession) {
+  EXPECT_TRUE(web.required());
+  web.setRequired(false);
+  EXPECT_FALSE(web.required());
+  Token other;
+  ASSERT_EQ(Reply::Ok, login("", id));
+  ASSERT_EQ(Reply::Ok, login("whatever", other));
+  EXPECT_STRNE(id, other);
+  ASSERT_EQ(Result::Ok, web.session(id, &ticket));
+  EXPECT_TRUE(admit(ticket, 1));
+  EXPECT_FALSE(admit(ticket, 2));      // a ticket still works once
+  EXPECT_FALSE(web.takeLoggedIn());    // nobody showed that they know the password
+  web.setEnabled(false);
+  EXPECT_EQ(Reply::Unavailable, login("", id));
+}
+
+TEST_F(WebLogin, ALoginIsNotNeededWithoutAPasswordEither) {
+  web.setPassword("");
+  web.setRequired(false);
+  EXPECT_EQ(Reply::Ok, login("", id));
+}
+
+TEST_F(WebLogin, TurningTheLoginOnEndsWhatWasOpenedWithoutIt) {
+  web.setRequired(false);
+  ASSERT_EQ(Reply::Ok, login("", id));
+  ASSERT_EQ(Result::Ok, web.session(id, &ticket));
+  ASSERT_TRUE(admit(ticket, 1));
+  web.setRequired(true);
+  EXPECT_TRUE(gate.revoked(1));
+  EXPECT_EQ(Result::Denied, web.session(id));
+  EXPECT_EQ(Reply::BadPassword, login("", id));
+  EXPECT_EQ(Reply::Ok, login("old password", id));
+}
+
+TEST_F(WebLogin, TurningTheLoginOffKeepsOpenPages) {
+  ASSERT_EQ(Reply::Ok, login("old password", id));
+  ASSERT_EQ(Result::Ok, web.session(id, &ticket));
+  ASSERT_TRUE(admit(ticket, 1));
+  web.setRequired(false);
+  EXPECT_FALSE(gate.revoked(1));
+  web.setRequired(false);
+  web.setRequired(true);
+  web.setRequired(true);               // the same again ends nothing
+  ASSERT_EQ(Reply::Ok, login("old password", id));
+  web.setRequired(true);
+  EXPECT_EQ(Result::Ok, web.session(id));
+}
+
 TEST_F(WebLogin, OffEndsLiveTicketsSessionsAndConnections) {
   Token open;
   ASSERT_EQ(Reply::Ok, login("old password", id));

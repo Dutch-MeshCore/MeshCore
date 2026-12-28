@@ -22,6 +22,10 @@ public:
   // `retry`: seconds, if locked.
   Reply login(const char* supplied, size_t length, Token& id, unsigned& retry) {
     std::lock_guard<Env> guard(_env);
+    if (_enabled && !_required) {
+      _auth.open(_env.now(), id);
+      return Reply::Ok;
+    }
     if (!_enabled || !_password[0]) return Reply::Unavailable;
     switch (_auth.login(_env.now(), _password, supplied, length, id, retry)) {
       case CompanionWebAuth::Result::Ok:
@@ -68,6 +72,18 @@ public:
     if (!on) _auth.reset();
   }
 
+  // Does a browser need the password? On ends all sessions, since they can be opened without it.
+  void setRequired(bool on) {
+    std::lock_guard<Env> guard(_env);
+    if (on && !_required) _auth.reset();
+    _required = on;
+  }
+
+  bool required() {
+    std::lock_guard<Env> guard(_env);
+    return _required;
+  }
+
   bool enabled() {
     std::lock_guard<Env> guard(_env);
     return _enabled;
@@ -91,5 +107,6 @@ private:
   Env& _env;
   char _password[CompanionWebAuth::MaxPassword + 1] = {};
   bool _enabled = true;
+  bool _required = true;
   bool _logged_in = false;
 };

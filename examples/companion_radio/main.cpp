@@ -332,7 +332,7 @@ void setup() {
 #endif
 
 #ifdef DMC_COMPANION_WEB
-  companionWebBegin(interface_manager, FIRMWARE_VERSION, the_mesh.dmcWebEnabled(), wifi_enabled, wifi_ssid);
+  companionWebBegin(interface_manager, FIRMWARE_VERSION, the_mesh.dmcWebEnabled(), the_mesh.dmcWebLogin(), wifi_enabled, wifi_ssid);
 #endif
   the_mesh.startInterface(interface_manager);
   sensors.begin();

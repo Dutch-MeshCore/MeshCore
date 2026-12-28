@@ -447,7 +447,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     return T`Variables saved.`;
   });
 
-  const loadDmc = version >= 14 ? await setupDmc({link, read, bind, $, element, readings, confirmAction, isCurrent}) : null;
+  const loadDmc = version >= 14 ? await setupDmc({link, read, bind, $, element, readings, confirmAction, isCurrent, tuning}) : null;
   if (!isCurrent()) return;
 
   $("language").replaceChildren(...Object.entries(T.languages).map(([id, name]) => new Option(name, id, false, id === T.language)));
@@ -506,6 +506,8 @@ function localCommands(fem) {
     ["get snmp.status","SNMP agent state"], ["set snmp.community ","Change SNMP community"],
     ["get web.status","Web server state"], ["get web.enabled","Is the web server on"],
     ["set web.enabled 0","Turn the web server off"], ["set web.enabled 1","Turn the web server on"],
+    ["get web.login","Does the page ask for the password"], ["set web.login 0","Open the page without a password"],
+    ["set web.login 1","Ask for the web password"],
     ["ota check","Look for new firmware"], ["ota update","Install new firmware"],
     ["ota status","State of the update"], ["ota branch","Update channel"],
     ["ota branch stable","Use tested releases"], ["ota branch dev","Use test builds"], ["ota branch default","As built"],
@@ -527,7 +529,7 @@ function localCommands(fem) {
   const keys = [
     ["name","Node name"], ["radio","MHz,kHz,SF,CR"], ["tx","TX power in dBm"], ["af","Airtime factor"],
     ["dutycycle","Duty cycle percent"], ["cad","Listen before transmit","on off"],
-    ["radio.rxgain","Boost RX gain","on off"], ["rxdelay","RX delay base"],
+    ["int.thresh","Interference threshold"], ["radio.rxgain","Boost RX gain","on off"], ["rxdelay","RX delay base"],
     ["multi.acks","Extra acknowledgments"], ["path.hash.mode","Path hash mode","0 1 2"],
     ["wifi.ssid","Wi-Fi network"], ["wifi.enabled","Wi-Fi at startup","0 1"],
     ["tz.offset","UTC offset in hours"], ["snmp","SNMP agent","on off"]

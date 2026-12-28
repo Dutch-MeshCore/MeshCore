@@ -521,8 +521,8 @@ TEST(WebCommands, AMalformedPasswordCommandNeedsPermissionFirst) {
   for (const char* text : {"set web.password", "set web.password short", "set web.password  blank first",
                            "set web.password secret123\n", "web.password", "web.password now"}) {
     for (const CliOrigin origin : ORIGINS) {
-      const bool local = origin == CliOrigin::Usb || origin == CliOrigin::Ble;
-      EXPECT_EQ(local, webCommandAllowed(parseWebCommand(text).cmd, origin)) << text << " " << (int)origin;
+      const bool allowed = origin == CliOrigin::Usb || origin == CliOrigin::Ble || origin == CliOrigin::Browser;
+      EXPECT_EQ(allowed, webCommandAllowed(parseWebCommand(text).cmd, origin)) << text << " " << (int)origin;
     }
   }
   for (const CliOrigin origin : ORIGINS) {
@@ -551,19 +551,34 @@ TEST(WebCommands, FindsThePasswordCommandAnywhereInALine) {
   }
 }
 
-TEST(WebCommands, OnlyUsbAndBluetoothReachThePassword) {
+TEST(WebCommands, WhoMayRunWhat) {
   const WebCommand all[] = {WebCommand::None,       WebCommand::GetPassword, WebCommand::SetPassword,
                             WebCommand::ResetPassword, WebCommand::GetEnabled, WebCommand::SetEnabled,
-                            WebCommand::GetStatus,  WebCommand::Invalid,     WebCommand::InvalidPassword};
+                            WebCommand::GetStatus,  WebCommand::Invalid,     WebCommand::InvalidPassword,
+                            WebCommand::GetLogin,   WebCommand::SetLogin};
   for (const WebCommand cmd : all) {
-    for (const CliOrigin origin : ORIGINS) {
+    for (const CliOrigin origin : {CliOrigin::Usb, CliOrigin::Ble, CliOrigin::Tcp, CliOrigin::Browser, CliOrigin::Screen}) {
       const bool local = origin == CliOrigin::Usb || origin == CliOrigin::Ble;
-      const bool password = cmd == WebCommand::GetPassword || cmd == WebCommand::SetPassword ||
-                            cmd == WebCommand::ResetPassword || cmd == WebCommand::InvalidPassword;
-      const bool expected = cmd != WebCommand::None && (!password || local);
-      EXPECT_EQ(expected, webCommandAllowed(cmd, origin)) << (int)cmd << " " << (int)origin;
+      // A page that is open may set a password, so that a phone is enough. It never reads one.
+      const bool page = origin == CliOrigin::Browser && (cmd == WebCommand::SetPassword || cmd == WebCommand::SetLogin ||
+                                                         cmd == WebCommand::InvalidPassword);
+      const bool guarded = cmd == WebCommand::GetPassword || cmd == WebCommand::SetPassword || cmd == WebCommand::SetLogin ||
+                           cmd == WebCommand::ResetPassword || cmd == WebCommand::InvalidPassword;
+      EXPECT_EQ(cmd != WebCommand::None && (!guarded || local || page), webCommandAllowed(cmd, origin))
+          << (int)cmd << " " << (int)origin;
     }
   }
+}
+
+TEST(WebCommands, TurnsTheLoginOnAndOff) {
+  EXPECT_EQ(WebCommand::GetLogin, parseWebCommand("get web.login").cmd);
+  EXPECT_EQ(WebCommand::SetLogin, parseWebCommand("set web.login 1").cmd);
+  EXPECT_TRUE(parseWebCommand("set web.login on").on);
+  EXPECT_EQ(WebCommand::SetLogin, parseWebCommand("set web.login off").cmd);
+  EXPECT_FALSE(parseWebCommand("set web.login 0").on);
+  expectInvalid("set web.login", "ERR: use 0, 1, on or off", WebCommand::Invalid);
+  expectInvalid("set web.login 2", "ERR: use 0, 1, on or off", WebCommand::Invalid);
+  EXPECT_FALSE(isWebPasswordCommand(WebCommand::SetLogin));
 }
 
 TEST(WebPasswordNotice, RepeatsOnceAfterAWhile) {

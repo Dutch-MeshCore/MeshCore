@@ -29,7 +29,7 @@ function filterSummary(text) {
 }
 
 // Returns what loads the panels. Settings calls it when the user opens them, so that they do not slow a connection down.
-async function setupDmc({link, read, bind, $, element, readings, confirmAction, isCurrent}) {
+async function setupDmc({link, read, bind, $, element, readings, confirmAction, isCurrent, tuning}) {
   const {localCli} = Companion.cmd;
   const cli = async line => cliReply((await link.request(localCli(line), 29)).body);
   // undefined: this firmware does not have it.
@@ -205,6 +205,84 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
       await cli("set snmp " + ($("snmpOn").checked ? "on" : "off"));
       $("snmpCommunity").value = "";
       return T`SNMP saved.`;
+    });
+  }
+
+  // ---- Listening and sending
+  const onOff = on => on ? "on" : "off";
+  $("listening").hidden = await probe("get cad") === undefined;
+  if (!$("listening").hidden) {
+    let known = {};
+    const load = async () => {
+      const amplifier = await probe("get radio.fem.rxgain"), duty = await cli("get dutycycle");
+      known = {cad:await cli("get cad"), "int.thresh":await cli("get int.thresh"), "radio.rxgain":await cli("get radio.rxgain"),
+        "radio.fem.rxgain":amplifier, dutycycle:onOff(/auto/.test(duty))};
+      if (!isCurrent()) return;
+      $("cad").checked = known.cad === "on";
+      $("noiseLimit").value = Number(known["int.thresh"]) || "";
+      $("rxBoost").checked = known["radio.rxgain"] === "on";
+      $("rxAmplifier").checked = amplifier === "on";
+      $("rxAmplifier").parentElement.hidden = amplifier === undefined;
+      $("dutyAuto").checked = known.dutycycle === "on";
+      const part = duty.replace(/ .*/, "");
+      $("dutyState").textContent = known.dutycycle === "on" ? T`Now: at most ${part} of the time.`
+        : T`Now: at most ${part} of the time, from the airtime factor under Tuning.`;
+    };
+    loaders.push(load);
+    bind("listening", async () => {
+      const next = {cad:onOff($("cad").checked), "int.thresh":$("noiseLimit").value || "0", "radio.rxgain":onOff($("rxBoost").checked),
+        "radio.fem.rxgain":known["radio.fem.rxgain"] && onOff($("rxAmplifier").checked), dutycycle:onOff($("dutyAuto").checked)};
+      for (const [key, value] of Object.entries(next)) {
+        if (value === known[key]) continue;
+        // Off keeps the limit of this moment. The airtime factor then changes it.
+        if (key === "dutycycle") await cli(value === "on" ? "set dutycycle auto" : "set af " + await cli("get af"));
+        else await cli("set " + key + " " + value);
+      }
+      if (tuning && next.dutycycle !== known.dutycycle) {
+        tuning.airtime = (await link.request(Companion.cmd.tuning(), 23)).airtime;
+        if (isCurrent()) $("airtime").value = tuning.airtime;
+      }
+      await load();
+      return T`Saved.`;
+    });
+  }
+
+  // ---- Web password
+  const asks = await probe("get web.login");
+  $("webPassword").hidden = asks === undefined;
+  if (asks !== undefined) {
+    const show = on => {
+      $("webPasswordState").textContent = on ? T`On: this page asks for the web password.`
+        : T`Off: anyone on this network can open this page, read the messages and send.`;
+      $("webPasswordOff").parentElement.hidden = $("logout").hidden = !on;
+      $("endSession").hidden = !on;
+    };
+    show(asks === "1");
+    $("newPassword").value = "";
+    $("showPassword").checked = false;
+    $("newPassword").type = "password";
+    $("showPassword").onchange = () => $("newPassword").type = $("showPassword").checked ? "text" : "password";
+    bind("webPassword", async () => {
+      const password = $("newPassword").value, bytes = Companion.byteLength(password);
+      if (bytes < 8 || bytes > 64 || password !== password.trim()) {
+        throw Error(T`A web password has 8 to 64 characters, and no space at the start or end.`);
+      }
+      // It ends every session, this one too, and maybe before its reply.
+      link.goodbye = T`The web password is set. Log in with it.`;
+      try {
+        await cli("set web.password " + password);
+      } catch (error) {
+        if (isCurrent()) link.goodbye = "";
+        throw error;
+      }
+      $("newPassword").value = "";
+      return link.goodbye;
+    });
+    bind("webPasswordOff", async () => {
+      if (!await confirmAction(T`Open this page without a password? Anyone on this network can then read the messages and send.`, T`Turn off`)) return;
+      await cli("set web.login 0");
+      show(false);
+      return T`This page no longer asks for a password.`;
     });
   }
 

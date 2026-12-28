@@ -766,7 +766,9 @@ Find more information in [companion_web_client_reference.md](companion_web_clien
 **Usage:**
 - `get web.enabled` / `set web.enabled <0|1>` — the page, on by default; works at once
 - `get web.status` — `> web=on http://<address> name=<name> browsers=<n> free=<bytes> block=<bytes> lowest=<bytes>`
-- `get web.password` / `set web.password <8-64 characters>` / `web.password reset` — only over USB or Bluetooth
+- `get web.login` / `set web.login <0|1>` — does the page ask for the web password, off by default; set on the page, over USB or Bluetooth
+- `set web.password <8-64 characters>` — also turns `web.login` on; on the page, over USB or Bluetooth
+- `get web.password` / `web.password reset` — only over USB or Bluetooth
 
 ---
 

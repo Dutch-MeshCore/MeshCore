@@ -59,17 +59,7 @@ public:
       if (!diff) {
         _failures = 0;
         retry = 0;
-        // Closed browsers drop the cookie but not the slot, so reuse the least recent.
-        Session* slot = _sessions;
-        for (auto& session : _sessions) {
-          if (!session.id[0]) {
-            slot = &session;
-            break;
-          }
-          if (now - session.time > now - slot->time) slot = &session;
-        }
-        revoke(*slot);
-        issue(*slot, now, id);
+        startSession(now, id);
         return Result::Ok;
       }
       if (_failures < 11) ++_failures;
@@ -80,6 +70,12 @@ public:
     }
     retry = _lockMs ? (_lockMs - (now - _lockedAt) + 999) / 1000 : 0;
     return retry ? Result::Locked : Result::Denied;
+  }
+
+  // Without a password, for a radio that asks for none.
+  void open(uint32_t now, Token& id) {
+    expire(now);
+    startSession(now, id);
   }
 
   Result session(uint32_t now, const char* id, Token* ticket = nullptr) {
@@ -199,6 +195,20 @@ private:
   }
   Socket* findSocket(uint32_t conn) {
     return const_cast<Socket*>(static_cast<const CompanionWebAuth*>(this)->findSocket(conn));
+  }
+
+  // Closed browsers drop the cookie but not the slot, so reuse the least recent.
+  void startSession(uint32_t now, Token& id) {
+    Session* slot = _sessions;
+    for (auto& session : _sessions) {
+      if (!session.id[0]) {
+        slot = &session;
+        break;
+      }
+      if (now - session.time > now - slot->time) slot = &session;
+    }
+    revoke(*slot);
+    issue(*slot, now, id);
   }
 
   void revoke(Session& session) {

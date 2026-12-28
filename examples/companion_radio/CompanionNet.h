@@ -40,6 +40,7 @@ public:
   bool snmp_on = false;
   char snmp_community[CNET_SNMP_COMMUNITY_MAX] = "public";
   bool web_on = true;        // the web client, in builds that have it
+  bool web_login = false;    // does the page ask for the web password?
   bool had_wifi = false;     // a network was set before, see MeshcomodPrefs.h
   uint8_t ota_channel = 0;   // OTA_CHANNEL_NATIVE / _STABLE / _DEV (helpers/OtaManifest.h)
 
@@ -56,6 +57,7 @@ protected:
 #endif
 #ifdef DMC_COMPANION_WEB
     def("web", web_on);
+    def("web_login", web_login);
 #endif
   }
 };

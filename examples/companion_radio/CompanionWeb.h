@@ -9,7 +9,7 @@
 
 // Adds the places for browsers. After Wi-Fi was started, before MyMesh::startInterface().
 // Without a `ssid` the radio opens its own network, see CompanionSetupNet.h.
-void companionWebBegin(CompanionInterfaces& interfaces, const char* version, bool enabled, bool wifi_enabled, const char* ssid);
+void companionWebBegin(CompanionInterfaces& interfaces, const char* version, bool enabled, bool login, bool wifi_enabled, const char* ssid);
 // From the main loop. `wifi_on`: Wi-Fi was started in this session.
 void companionWebLoop(const char* node_name, bool wifi_on);
 

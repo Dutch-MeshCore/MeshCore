@@ -141,6 +141,7 @@ protected:
   // DMC web client (CompanionWeb.cpp)
 #ifdef DMC_COMPANION_WEB
   bool dmcWebCommand(const char* command, uint32_t sender_timestamp, char* reply);
+  bool dmcSetWebLogin(bool on);
   void dmcWebHold(bool on);
 #else
   bool dmcWebCommand(const char* command, uint32_t sender_timestamp, char* reply) { return false; }
@@ -223,6 +224,7 @@ public:
   uint16_t dmcErrFlags() const { return _err_flags; }
   const Counters& dmcFilterCounters() const { return _cfilter.counters(); }
   bool dmcWebEnabled() const { return _cnet.web_on; }
+  bool dmcWebLogin() const { return _cnet.web_login; }
   bool dmcFilterEnabled() const { return _cfilter.isEnabled(); }
 
 private:

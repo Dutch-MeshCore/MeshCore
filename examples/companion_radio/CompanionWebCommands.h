@@ -16,14 +16,16 @@ enum class WebCommand : uint8_t {
   GetEnabled,      // get web.enabled
   SetEnabled,      // set web.enabled 0|1|off|on
   GetStatus,       // get web.status
-  Invalid,         // set web.enabled with a wrong value
+  GetLogin,        // get web.login
+  SetLogin,        // set web.login 0|1|off|on: does a browser need the password?
+  Invalid,         // set web.enabled or web.login with a wrong value
   InvalidPassword  // a password command written wrong: permission as for the others, checked first
 };
 
 struct WebCommandParsed {
   WebCommand cmd;
   const char* arg;   // SetPassword: the new password, inside `text`. Invalid and InvalidPassword: the reply.
-  bool on;           // SetEnabled
+  bool on;           // SetEnabled, SetLogin
 };
 
 // The `text` of an InvalidPassword can hold a password too: keep it out of logs and histories, as SetPassword.
@@ -57,13 +59,14 @@ inline WebCommandParsed parseWebCommand(const char* text) {
     if (len < 8 || len > CompanionWebAuth::MaxPassword) return wrong("ERR: password must be 8 to 64 bytes");
     return WebCommandParsed{WebCommand::SetPassword, password, false};
   }
-  if (takeCliWord(p, "web.enabled")) {
-    if (read) return parsed(WebCommand::GetEnabled);
+  const bool login = takeCliWord(p, "web.login");
+  if (login || takeCliWord(p, "web.enabled")) {
+    if (read) return parsed(login ? WebCommand::GetLogin : WebCommand::GetEnabled);
     const bool on = takeCliWord(p, "1") || takeCliWord(p, "on");
     if ((!on && !takeCliWord(p, "0") && !takeCliWord(p, "off")) || *p) {
       return WebCommandParsed{WebCommand::Invalid, "ERR: use 0, 1, on or off", false};
     }
-    return WebCommandParsed{WebCommand::SetEnabled, nullptr, on};
+    return WebCommandParsed{login ? WebCommand::SetLogin : WebCommand::SetEnabled, nullptr, on};
   }
   if (read && takeCliWord(p, "web.status")) return parsed(WebCommand::GetStatus);
   return parsed(WebCommand::None);
@@ -84,7 +87,11 @@ inline bool mentionsWebPassword(const char* text) {
   return false;
 }
 
-// The password is read and changed only over USB and Bluetooth, everything else from any local client.
+// The password is read over USB and Bluetooth only. They and an open page can set it, so that a phone is enough.
+// Everything else is for any local client.
 inline bool webCommandAllowed(WebCommand cmd, CliOrigin origin) {
-  return cmd != WebCommand::None && (!isWebPasswordCommand(cmd) || mayChangeWebSecurity(origin));
+  if (cmd == WebCommand::None) return false;
+  if (!isWebPasswordCommand(cmd) && cmd != WebCommand::SetLogin) return true;
+  const bool sets = cmd == WebCommand::SetPassword || cmd == WebCommand::SetLogin || cmd == WebCommand::InvalidPassword;
+  return mayChangeWebSecurity(origin) || (sets && origin == CliOrigin::Browser);
 }

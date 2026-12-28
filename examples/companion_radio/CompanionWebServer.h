@@ -60,13 +60,14 @@ public:
   CompanionWebServer(CompanionWebAuth& auth, CompanionWebEnv& env) : _env(env), _login(auth, env) {}
 
   // Loads the password, or makes one at the first start. After SPIFFS and the radios have started.
-  void begin(const char* version, bool enabled);
+  void begin(const char* version, bool enabled, bool login);
   void setEnabled(bool on);
   bool enabled() { return _login.enabled(); }
+  void setLoginRequired(bool on) { _login.setRequired(on); }
   // `address`: 0 while there is no network. `ws_running`: the WebSocket server has started. `usb_free`: no app uses
   // USB, so text may go there.
   void loop(const char* node_name, uint32_t address, bool ws_running, bool usb_free);
-  // For a command that webCommandAllowed() let through, all but SetEnabled. False: none of ours.
+  // For a command that webCommandAllowed() let through, all but SetEnabled and SetLogin. False: none of ours.
   bool handleCommand(const WebCommandParsed& c, char* reply, size_t size);
   // Closes the listener and its connections, and keeps them closed until every reason is resumed. Sessions stay.
   void suspend(WebPortHold::Reason reason);

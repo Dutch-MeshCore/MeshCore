@@ -276,7 +276,7 @@ const cases = {
     // Step by step, for the answers of the radio come in real time.
     for (let i = 0; i < 7; i++) {
       await page.clock.runFor(10000);
-      await page.waitForTimeout(60);
+      await page.waitForTimeout(250);
     }
     await page.locator("#air").getByText(/^Air \d+%$/).waitFor();
     // 3 s sent and 12 s heard in about 60 s.

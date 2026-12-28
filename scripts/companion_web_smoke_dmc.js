@@ -16,7 +16,7 @@ const {
 const suggested = [
   "ver", "board", "get freq", "get mac", "get wifi.status", "get wifi.ip", "set wifi.pwd ",
   "set wifi.clear", "set pin ", "get snmp.status", "set snmp.community ",
-  "get web.status", "get web.enabled", "set web.enabled 0", "set web.enabled 1", "ota check", "ota update", "ota status", "ota branch",
+  "get web.status", "get web.enabled", "set web.enabled 0", "set web.enabled 1", "get web.login", "set web.login 0", "set web.login 1", "ota check", "ota update", "ota status", "ota branch",
   "ota branch stable", "ota branch dev", "ota branch default",
   "filter", "filter help", "filter on", "filter off", "filter reset", "filter stats",
   "filter stats malformed", "filter stats age", "filter stats path", "filter stats sender",
@@ -25,7 +25,7 @@ const suggested = [
   "filter sender add ", "filter sender remove ", "filter sender get ", "filter text list", "filter text add ",
   "filter text remove ", "filter text get ", "reboot", "poweroff", "shutdown",
   "get name", "set name ", "get radio", "set radio ", "get tx", "set tx ", "get af", "set af ",
-  "get dutycycle", "set dutycycle ", "get cad", "set cad on", "set cad off",
+  "get dutycycle", "set dutycycle ", "get cad", "set cad on", "set cad off", "get int.thresh", "set int.thresh ",
   "get radio.rxgain", "set radio.rxgain on", "set radio.rxgain off", "get rxdelay", "set rxdelay ",
   "get multi.acks", "set multi.acks ", "get path.hash.mode", "set path.hash.mode 0",
   "set path.hash.mode 1", "set path.hash.mode 2", "get wifi.ssid", "set wifi.ssid ",
@@ -74,7 +74,7 @@ const cases = {
     await page.fill("#localCommand", "get radio.fem");
     await page.locator("#localSuggestions").getByText("get radio.fem.rxgain", {exact:true}).waitFor();
     for (const gone of ["memory", "gps", "fan", "stats-radio", "web.password", "set ui.", "set txd",
-        "wifi.apply", "ws.auth", "set buzzer", "set adc", "set ble.name", "set int.", "set agc", "set direct"]) {
+        "wifi.apply", "ws.auth", "set buzzer", "set adc", "set ble.name", "set agc", "set direct"]) {
       await page.fill("#localCommand", gone);
       assert(await page.isHidden("#localSuggestions"), gone);
     }
@@ -90,12 +90,15 @@ const cases = {
     // Not suggested. Whoever types one of these learns why it does not work.
     const refused = page.locator("#localTranscript .error").getByText("ERR: only over USB or Bluetooth", {exact:true});
     let count = 0;
-    for (const line of ["get web.password", "set web.password new-secret", "web.password reset"]) {
+    for (const line of ["get web.password", "web.password reset"]) {
       await run(page, line);
       if (line.includes("password")) await page.click("#approve");
       await refused.nth(count++).waitFor();
     }
-    assert.doesNotMatch(await page.textContent("#localTranscript"), /new-secret/);
+    await run(page, "set web.password secret");
+    await page.click("#approve");
+    await page.locator("#localTranscript").getByText("Private command failed.", {exact:true}).waitFor();
+    assert.doesNotMatch(await page.textContent("#localTranscript"), /web\.password secret/);
     await run(page, "filter");
     await page.locator("#localTranscript").getByText(/Filter off: Hidden/).waitFor();
     await run(page, "set web.enabled 0");
@@ -217,9 +220,9 @@ const cases = {
   },
 
   async "mock answers like the firmware"(page) {
-    const local = ["get web.password", "SET web.password abcdefgh", "set  web.password", "web.password reset",
-      "web.password"];
-    const lines = ["memory", "gps", "set txdelay 1", ...local, "set web.enabled", "set web.enabled 2",
+    const local = ["get web.password", "web.password reset"];
+    const lines = ["memory", "gps", "set txdelay 1", ...local, "SET web.password abcdefg", "set  web.password",
+      "web.password", "set web.enabled", "set web.enabled 2",
       "xx|get web.enabled", "xx|get tx"];
     const [[info], [unknown], [lookup], [low], rows, ...replies] = await ask(page, [[22, 3], [200], [30, ...Array(32).fill(0x4d)],
       // 200 MHz, 62.5 kHz, SF8, CR5
@@ -232,7 +235,8 @@ const cases = {
     assert.equal(contacts.length, rows[0][1]);
     assert.deepEqual(replies.map(([row]) => row[0]), lines.map(() => 29));
     assert.deepEqual(replies.map(answerOf), ["Unknown command", "Unknown command", "Error: unsupported",
-      ...local.map(() => "ERR: only over USB or Bluetooth"), "ERR: use 0, 1, on or off", "ERR: use 0, 1, on or off", "xx|> 1", "xx|> 17"]);
+      ...local.map(() => "ERR: only over USB or Bluetooth"), "ERR: password must be 8 to 64 bytes",
+      "ERR: use set web.password <new password>", "ERR: use web.password reset", "ERR: use 0, 1, on or off", "ERR: use 0, 1, on or off", "xx|> 1", "xx|> 17"]);
   },
 
   async "the HTTP answers are those of the firmware"() {
@@ -241,7 +245,8 @@ const cases = {
     const refused = async (status, error, ...request) => {
       const answer = await http1(...request);
       assert.equal(answer.status, status, request.join(" "));
-      assert.deepEqual(JSON.parse(answer.body), {ok:false, error});
+      const login = request[1] === "/api/session" ? {login:true} : {};
+      assert.deepEqual(JSON.parse(answer.body), {ok:false, error, ...login});
       assert.equal(answer.headers["cache-control"], "no-store");
       assert.equal(answer.headers["x-frame-options"], "DENY");
     };
@@ -276,7 +281,7 @@ const cases = {
     assert.match(login.headers["set-cookie"][0], /^mc_session=[0-9a-f]{32}; Path=\/; HttpOnly; SameSite=Strict$/);
     const cookie = {cookie:login.headers["set-cookie"][0].split(";")[0]};
     const session = JSON.parse((await http1("GET", "/api/session", cookie)).body);
-    assert.deepEqual(Object.keys(session), ["ok", "ws_port", "ws_path", "fw", "node"]);
+    assert.deepEqual(Object.keys(session), ["ok", "ws_port", "ws_path", "fw", "node", "login"]);
     const ticket = JSON.parse((await http1("POST", "/api/ws-ticket", {...origin, ...cookie})).body);
     assert.deepEqual(Object.keys(ticket), ["ok", "ticket", "ttl_s"]);
     const logout = await http1("POST", "/api/logout", {...origin, ...cookie});
@@ -334,7 +339,7 @@ const cases = {
     const table = await page.evaluate(() => localCommands(true).map(row => row[0]));
     // A value for each suggestion that ends where one is typed. A new one without a value fails here.
     const values = {"set name ":"Trail Radio", "set radio ":"915.125,62.5,8,5", "set tx ":"20", "set af ":"1",
-      "set dutycycle ":"50", "set rxdelay ":"0", "set multi.acks ":"1", "set wifi.ssid ":"Trail",
+      "set dutycycle ":"50", "set rxdelay ":"0", "set int.thresh ":"0", "set multi.acks ":"1", "set wifi.ssid ":"Trail",
       "set wifi.pwd ":"secret-pass", "set pin ":"123456", "set tz.offset ":"1", "set snmp.community ":"public",
       "filter age ":"60", "filter path add ":"a1", "filter path remove ":"a1", "filter sender add ":"Bob",
       "filter sender remove ":"Bob", "filter sender get ":"1", "filter text get ":"8", "filter text add ":"spam", "filter text remove ":"spam"};

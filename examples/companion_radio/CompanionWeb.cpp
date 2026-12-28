@@ -61,13 +61,13 @@ bool companionSetupDraw(DisplayDriver& display) {
   return true;
 }
 
-void companionWebBegin(CompanionInterfaces& interfaces, const char* version, bool enabled, bool wifi_enabled, const char* ssid) {
+void companionWebBegin(CompanionInterfaces& interfaces, const char* version, bool enabled, bool login, bool wifi_enabled, const char* ssid) {
   const bool setup = CompanionSetupNet::wanted(wifi_enabled, enabled, ssid);
   if (setup) WiFi.mode(WIFI_STA);   // the first password needs a radio that is on
   s_sockets.setBrowserGate(&s_gate);
   interfaces.addInterface(InterfaceType::Browser, &s_browser0);
   interfaces.addInterface(InterfaceType::Browser, &s_browser1);
-  companion_web.begin(version, enabled);
+  companion_web.begin(version, enabled, login);
   if (setup) startSetupNet();
 }
 
@@ -108,6 +108,17 @@ static CliOrigin originOf(InterfaceType type) {
   }
 }
 
+bool MyMesh::dmcSetWebLogin(bool on) {
+  const bool before = _cnet.web_login;
+  _cnet.web_login = on;
+  if (on != before && !saveCompanionNet(_cnet, *_store)) {
+    _cnet.web_login = before;
+    return false;
+  }
+  companion_web.setLoginRequired(on);
+  return true;
+}
+
 // From handleCommand(), before the other commands. A command from the mesh gets none of these.
 bool MyMesh::dmcWebCommand(const char* command, uint32_t sender_timestamp, char* reply) {
   if (sender_timestamp != 0) return false;
@@ -142,7 +153,15 @@ bool MyMesh::dmcWebCommand(const char* command, uint32_t sender_timestamp, char*
     sprintf(reply, "> web.enabled is now %d", c.on ? 1 : 0);
     return true;
   }
-  return companion_web.handleCommand(c, reply, CompanionWebServer::MaxReply);
+  if (c.cmd == WebCommand::SetLogin) {
+    strcpy(reply, dmcSetWebLogin(c.on) ? "> web.login is now " : "Error: could not be saved");
+    if (reply[0] == '>') strcat(reply, c.on ? "1" : "0");
+    return true;
+  }
+  const bool handled = companion_web.handleCommand(c, reply, CompanionWebServer::MaxReply);
+  // Whoever sets a password wants it to be asked for.
+  if (c.cmd == WebCommand::SetPassword && reply[0] == '>' && !dmcSetWebLogin(true)) strcpy(reply, "Error: could not be saved");
+  return handled;
 }
 
 #endif

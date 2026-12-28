@@ -44,7 +44,7 @@ MAX_BODY, MAX_REQUEST, MAX_FIRST_LINE, MAX_HEADERS, MAX_FIELDS = 512, 3072, 128,
 FORM = "application/x-www-form-urlencoded"
 SAFETY = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"}
 # MyMesh::handleCommand: settings the companion has no field for.
-UNSUPPORTED_KEYS = ("int.thresh", "agc.reset.interval", "txdelay", "direct.txdelay")
+UNSUPPORTED_KEYS = ("agc.reset.interval", "txdelay", "direct.txdelay")
 # CompanionFilter.cpp help texts.
 FILTER_HELP = "> filter [ help | on | off | reset | stats | malformed | age | path | sender | text ]"
 FILTER_STATS_HELP = "> filter stats [ malformed | age | path | sender | text ]"
@@ -154,11 +154,12 @@ class Radio:
         self.password = password
         # Writer of each connected browser to its client id.
         self.clients = {} if clients is None else clients
-        self.settings = {"af": "1", "dutycycle": "50.0%", "rxdelay": "0", "multi.acks": "0", "cad": "on",
+        self.settings = {"af": "1", "dutycycle": "50.0% (manual)", "int.thresh": "0", "rxdelay": "0", "multi.acks": "0", "cad": "on",
                          "radio.rxgain": "on", "radio.fem.rxgain": "on", "wifi.ssid": "Trail Wi-Fi",
                          "wifi.enabled": "1", "tz.offset": "1.0", "snmp": "off"}
         self.web = True  # web.enabled, see Mock.set_web
-        self.on_web = None
+        self.login = True  # web.login, see Mock.set_login
+        self.on_web = self.on_login = None
         self.ota = ""
         self.air = [18, 92]  # seconds sent and received
         # What happens to the next direct messages: False for one that nobody confirms.
@@ -369,8 +370,26 @@ class Radio:
         """MyMesh::handleWebCommand for a browser. None: another command."""
         words = re.split(r"[ \t]+", line.strip(" \t"))
         verb, key = (words[0].lower(), words[1].lower() if len(words) > 1 else "")
-        if verb == "web.password" or verb in ("get", "set") and key == "web.password":
+        if verb == "set" and key == "web.password":
+            password = re.split("web.password ?", line, maxsplit=1, flags=re.I)[1]
+            if not password:
+                return "ERR: use set web.password <new password>"
+            if not 8 <= len(password.encode()) <= 64:
+                return "ERR: password must be 8 to 64 bytes"
+            self.password = password
+            self.on_login(True, True)
+            return "> web.password updated"
+        if verb == "web.password" and key != "reset":
+            return "ERR: use web.password reset"
+        if verb == "web.password" or verb == "get" and key == "web.password":
             return ONLY_LOCAL
+        if (verb, key) == ("get", "web.login"):
+            return f"> {int(self.login)}"
+        if (verb, key) == ("set", "web.login"):
+            if words[2:] not in (["0"], ["1"], ["on"], ["off"]):
+                return "ERR: use 0, 1, on or off"
+            self.on_login(words[2] in ("1", "on"))
+            return f"> web.login is now {int(self.login)}"
         if (verb, key) == ("get", "web.enabled"):
             return f"> {int(self.web)}"
         if (verb, key) == ("set", "web.enabled"):
@@ -459,6 +478,12 @@ class Radio:
             return f"> pin is now {int(value):06d}" if value.isdecimal() else "> pin is now 000000"
         if line.startswith("set snmp.community "):
             return "> snmp.community updated"
+        if verb == "set" and key in ("af", "dutycycle") and value:
+            auto = value == "auto"
+            af = 9 if auto else float(value) if key == "af" else 100 / float(value.rstrip("%")) - 1
+            self.settings["af"], self.settings["dutycycle"] = f"{af:g}", f"{100 / (af + 1):.1f}% ({'auto' if auto else 'manual'})"
+            self.tuning = self.tuning[:4] + struct.pack("<I", round(af * 1000))
+            return "OK"
         if verb == "set" and key in self.settings and value:
             self.settings[key] = value
             return f"OK - LoRa FEM RX gain {value}" if key == "radio.fem.rxgain" else "OK"
@@ -630,9 +655,9 @@ class Radio:
             self.override = arg
         elif (code == 19 and arg == b"reboot") or (code == 51 and arg == b"reset"):
             if code == 51:
-                on_web = self.on_web
+                on_web, on_login, login = self.on_web, self.on_login, self.login
                 self.__init__(self.password, self.clients)
-                self.on_web = on_web
+                self.on_web, self.on_login, self.login = on_web, on_login, login
             self.people = {key: row for key, row in self.people.items() if row[32]}
             self.anon_slots.clear()
             self.restarting = True
@@ -746,7 +771,8 @@ class Mock:
     def __init__(self, args):
         self.args = args
         self.radio = Radio(args.password)
-        self.radio.on_web = self.set_web
+        self.radio.on_web, self.radio.on_login = self.set_web, self.set_login
+        self.radio.login = not args.open
         self.update_page = False  # `ota start`: another server has the HTTP port
         self.owners = {}  # writer of each browser to its session
         self.pushes = None
@@ -837,8 +863,17 @@ class Mock:
     def set_web(self, on):
         """`set web.enabled`. Off ends all sessions, and the browsers are closed at their next check."""
         self.radio.web = on
-        if on:
-            return
+        if not on:
+            self.end_sessions()
+
+    def set_login(self, on, again=False):
+        """`set web.login`. On ends the sessions that were opened without it, a new password (`again`) all of them."""
+        end = on and not self.radio.login or again
+        self.radio.login = on
+        if end:
+            self.end_sessions()
+
+    def end_sessions(self):
         self.sessions.clear()
         self.tickets.clear()
         for writer in list(self.owners):
@@ -853,6 +888,10 @@ class Mock:
             self.resume()  # the update failed
         if "web" in order:
             self.set_web(order["web"])  # over USB
+        if "login" in order:
+            self.set_login(order["login"])  # over USB
+        if "password" in order:
+            self.radio.password = order["password"]
         if "confirms" in order:
             self.radio.confirms = order["confirms"]
             self.radio.estimate = order.get("estimate", 3000)
@@ -950,7 +989,7 @@ class Mock:
             if t < self.locked:
                 return reply(429, error="locked", retry_s=math.ceil(self.locked - t))
             supplied = parse_qs(body.decode(errors="replace")).get("password", []) if form else []
-            if not supplied or not secrets.compare_digest(supplied[0].encode(), self.radio.password.encode()):
+            if self.radio.login and (not supplied or not secrets.compare_digest(supplied[0].encode(), self.radio.password.encode())):
                 self.failures += 1
                 if self.failures >= 5:
                     wait = min(300, 5 << min(self.failures - 5, 6))
@@ -973,11 +1012,11 @@ class Mock:
         if not (self.ws_running and self.listening):
             return reply(503, error="ws_unavailable")
         if sid not in self.sessions:
-            return reply(401, error="unauthorized")
+            return reply(401, error="unauthorized", **({"login": self.radio.login} if path == "/api/session" else {}))
         self.sessions[sid] = t + 86400
         if route == ("GET", "/api/session"):
             return reply(200, ws_port=self.args.ws_port, ws_path="/companion", fw="1.0 mock",
-                         node=self.radio.name.decode(errors="replace"))
+                         node=self.radio.name.decode(errors="replace"), login=self.radio.login)
         if len(self.tickets) >= 4:
             return reply(429, error="tickets_full")
         ticket = secrets.token_hex(16)
@@ -1094,6 +1133,7 @@ async def main():
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--ws-port", type=int, default=8765)
     parser.add_argument("--password", default="meshcore")
+    parser.add_argument("--open", action="store_true", help="ask for no web password, as a new radio")
     parser.add_argument("--interval", type=float, default=15)
     parser.add_argument("--no-ui", action="store_true")
     args = parser.parse_args()

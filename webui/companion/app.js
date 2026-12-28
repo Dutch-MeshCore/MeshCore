@@ -12,7 +12,7 @@
   let roomChat = false;
   // worked: this radio accepted a WebSocket before, so a refusal now is not the last word.
   // waiting: why the radio is away. "restart", or "update" for one that another client started.
-  let worked = false, waiting = "", waitingSince;
+  let worked = false, waiting = "", waitingSince, goodbye = "";
   const clientId = createClientId();
 
   function element(tag, text, style = "") {
@@ -193,7 +193,7 @@
         const message = result.retry_s ? T`Too many attempts. Try again in ${result.retry_s} seconds.`
           : apiErrors[result.error] || (response.status === 404 ? T`The radio shows its update page.`
             : T`Session unavailable. Log in again.`);
-        throw Object.assign(Error(message), {status:response.status});
+        throw Object.assign(Error(message), {status:response.status, open:result.login === false});
       }
       return result;
     } finally {
@@ -705,7 +705,11 @@
 
   // reason: why the radio refused, if it answered.
   function retry(code, reason = T`Disconnected.`) {
-    if (code === 1008) return signIn(T`Your session ended. Log in again.`);
+    if (code === 1008) {
+      const message = goodbye || T`Your session ended. Log in again.`;
+      goodbye = "";
+      return signIn(message);
+    }
     if (code === 4001) {
       // The radio can take 40 s to notice that this browser's old connection died.
       showError(T`All browser places on this radio are in use. Trying again every 15 s.`);
@@ -761,8 +765,14 @@
     offline();
     $("status").textContent = waitingText() || T`Connecting…`;
     try {
-      const session = await api("session");
+      const session = await api("session").catch(async error => {
+        // This radio asks for no password. It still gives every browser a session of its own.
+        if (error.status !== 401 || !error.open || attempt !== generation) throw error;
+        await api("login", new URLSearchParams({password:""}));
+        return api("session");
+      });
       if (attempt !== generation) return;
+      $("logout").hidden = session.login === false;
       $("node").textContent = session.node;
       firmware = session.fw;
       const {ticket} = await api("ws-ticket");
@@ -790,6 +800,7 @@
         if (!restart) current.abort?.(Error(T`Radio disconnected.`));
         if (attempt !== generation) return;
         pending.clear();
+        goodbye = current.goodbye;
         link = null;
         if (current.updating || current.rebooting) {
           waiting = current.other ? "update" : "restart";
@@ -2583,12 +2594,22 @@
   }
 
   const resume = location.protocol === "http:" && performance.getEntriesByType("navigation")[0]?.type === "reload";
+  $("login").hidden = true;
   if (resume) {
-    $("login").hidden = true;
     main.hidden = false;
     $("status").textContent = T`Connecting…`;
   }
   const claimed = tabs.claim().then(mine => {
-    if (mine && resume) connect(false, true);
+    if (mine && resume) return void connect(false, true);
+    if (!mine) return;
+    // Asks first, since a radio without a password needs no form.
+    const attempt = generation;
+    const form = open => {
+      if (attempt !== generation) return;
+      if (open) connect(false, true);
+      else $("login").hidden = false;
+    };
+    if (location.protocol === "http:") api("session").then(session => form(session.login === false), error => form(error.open));
+    else form();
   });
 })();

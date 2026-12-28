@@ -20,7 +20,6 @@ try {
     <button type="button" class="theme plain"></button>
   </div>
   <p>Use your radio’s web password. Run <code>get web.password</code> over USB or Bluetooth to see it.</p>
-  <p>A new radio shows it on its screen.</p>
   <label>Web password<input id="password" type="password" autocomplete="current-password" required></label>
   <button class="primary">Log in</button>
   <p id="loginError" role="alert"></p>
@@ -221,6 +220,18 @@ try {
         <button class="primary">Save tuning</button>
         <output></output>
       </form>
+      <form class="panel" id="listening" hidden>
+        <h3>Listening &amp; Sending</h3>
+        <label class="check"><input id="cad" type="checkbox">Listen before sending (CAD)</label>
+        <small>The radio looks for a LoRa signal first and waits while another radio is sending.</small>
+        <label>Also wait when the noise is higher by (dB)<input id="noiseLimit" type="number" min="1" max="255" placeholder="Off"></label>
+        <label class="check"><input id="rxBoost" type="checkbox">Boost reception</label>
+        <label class="check"><input id="rxAmplifier" type="checkbox">Receive amplifier of this board</label>
+        <label class="check"><input id="dutyAuto" type="checkbox">Limit the sending time to the rule for this frequency</label>
+        <small id="dutyState"></small>
+        <button class="primary">Save</button>
+        <output></output>
+      </form>
       <form class="panel" id="adding">
         <h3>Contact Settings</h3>
         <label class="check"><input id="manual" type="checkbox">Add contacts manually</label>
@@ -359,6 +370,16 @@ try {
         <form class="console" id="localConsoleForm" autocomplete="off"></form>
         <small>Commands go directly to this radio. Reload the page to see changes in other settings.</small>
       </div>
+      <form class="panel" id="webPassword" hidden>
+        <h3>Web Password</h3>
+        <p id="webPasswordState"></p>
+        <label>New web password<input id="newPassword" type="password" maxlength="64" required autocomplete="new-password"></label>
+        <label class="check"><input id="showPassword" type="checkbox">Show password</label>
+        <small>Every open page then has to log in with it. Apps on port 5000 never need it.</small>
+        <button class="primary">Set password</button>
+        <div class="actions"><button id="webPasswordOff" type="button">Open this page without a password</button></div>
+        <output></output>
+      </form>
       <div class="panel" id="browser">
         <h3>Web Client</h3>
         <label>Language<select id="language"></select></label>

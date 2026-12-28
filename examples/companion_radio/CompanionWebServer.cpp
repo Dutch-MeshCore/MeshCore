@@ -44,9 +44,10 @@ static bool canGenerate() { return WiFi.getMode() != WIFI_MODE_NULL; }
 
 void CompanionWebServer::showPassword() { Serial.printf("Web password: %s\n", _password.value()); }
 
-void CompanionWebServer::begin(const char* version, bool enabled) {
+void CompanionWebServer::begin(const char* version, bool enabled, bool login) {
   _version = version;
   _login.setEnabled(enabled);
+  _login.setRequired(login);
   _provision = _password.load() == CompanionWebPassword::Load::Missing;
   _login.setPassword(_password.value());
   if (_provision) provision(true);
@@ -118,6 +119,9 @@ bool CompanionWebServer::handleCommand(const WebCommandParsed& c, char* reply, s
     }
     case WebCommand::GetEnabled:
       strlcpy(reply, _login.enabled() ? "> 1" : "> 0", size);
+      return true;
+    case WebCommand::GetLogin:
+      strlcpy(reply, _login.required() ? "> 1" : "> 0", size);
       return true;
     case WebCommand::GetStatus:
       writeStatus(reply, size);
@@ -572,7 +576,11 @@ void CompanionWebServer::session(AsyncWebServerRequest* request, bool issue_tick
     result = _login.session(id, issue_ticket ? &ticket : nullptr);
   }
   if (result == Result::Full) return sendJson(request, 429, "{\"ok\":false,\"error\":\"tickets_full\"}");
-  if (result != Result::Ok) return sendJson(request, 401, "{\"ok\":false,\"error\":\"unauthorized\"}");
+  // The page then knows if it has to ask for the password.
+  const char* login = _login.required() ? "true" : "false";
+  if (result != Result::Ok) {
+    return sendJson(request, 401, String("{\"ok\":false,\"error\":\"unauthorized\",\"login\":") + login + "}");
+  }
 
   String json;
   if (issue_ticket) {
@@ -587,7 +595,7 @@ void CompanionWebServer::session(AsyncWebServerRequest* request, bool issue_tick
     CompanionWebText::appendJson(json, _version);
     json += ",\"node\":";
     CompanionWebText::appendJson(json, node);
-    json += "}";
+    json += String(",\"login\":") + login + "}";
   }
   sendJson(request, 200, json);
 }

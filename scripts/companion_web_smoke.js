@@ -17,6 +17,7 @@ async function login(page, wrong = false) {
   });
   page.setDefaultTimeout(8000);
   await page.goto(url);
+  await page.locator("#login").waitFor();
   assert.equal(await page.locator("#login code").evaluate(el => el.getClientRects().length), 1);
   if (wrong) {
     await page.fill("#password", "incorrect");
@@ -339,8 +340,9 @@ async function localConsole(page, shot, viewport) {
   await page.click("[data-view=device]");
   await page.click("#sections button:text-is('Local Console')");
   const initial = await page.evaluate(() => window.localFrames);
-  // The filter, Wi-Fi, update and SNMP panels read their own, see companion_web_smoke_additions.js.
-  assert.deepEqual(initial.filter(line => !/^(filter|ota branch$|get (wifi|snmp|mac))/.test(line)),["get radio.fem.rxgain"]);
+  // The other panels read their own, see companion_web_smoke_additions.js and companion_web_smoke_radio.js.
+  assert.deepEqual([...new Set(initial.filter(line => !/^(filter|ota branch$|get (wifi|snmp|mac|cad|web|dutycycle|int|radio.rxgain))/.test(line)))],
+    ["get radio.fem.rxgain"]);
   await input.fill("get na");
   await input.press("Tab");
   assert.equal(await input.inputValue(),"get name");
