@@ -51,6 +51,15 @@ TEST(DutyCycleLimits, ManualKeepsTheConfiguredFactor) {
     EXPECT_FLOAT_EQ(0.5f, getEffectiveAirtimeFactor(0, 0.5f, 915.0f));
 }
 
+// Companion apps read and write the factor times 1000, together with the RX delay.
+TEST(DutyCycleLimits, AFactorThatWasReadIsNoNewOne) {
+  EXPECT_TRUE(isAirtimeFactorInForce(9000, 1, 1.0f, 869.618f));    // 10%, from the frequency
+  EXPECT_FALSE(isAirtimeFactorInForce(1000, 1, 1.0f, 869.618f));   // the stored one is not in force
+  EXPECT_FALSE(isAirtimeFactorInForce(4000, 1, 1.0f, 869.618f));
+  EXPECT_TRUE(isAirtimeFactorInForce(1000, 0, 1.0f, 869.618f));
+  EXPECT_FALSE(isAirtimeFactorInForce(9000, 0, 1.0f, 869.618f));
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

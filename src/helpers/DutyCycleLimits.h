@@ -21,3 +21,8 @@ float dutyCycleToAirtimeFactor(float percent);
 // Airtime budget factor a node should use: derived from its frequency while
 // dutycycle_auto is set, otherwise the factor its operator configured.
 float getEffectiveAirtimeFactor(uint8_t dutycycle_auto, float airtime_factor, float freq_mhz);
+
+// Is `milli`, an airtime factor times 1000 as companion apps read and write it, what a node uses already?
+inline bool isAirtimeFactorInForce(uint32_t milli, uint8_t dutycycle_auto, float airtime_factor, float freq_mhz) {
+  return milli == (uint32_t)(getEffectiveAirtimeFactor(dutycycle_auto, airtime_factor, freq_mhz) * 1000);
+}
