@@ -498,6 +498,49 @@ const cases = {
     assert(!await page.evaluate(() => JSON.stringify(localStorage)).then(text => text.includes(GROUP.slice(6))));
   },
 
+  async "the neighbors of a repeater on the map"(page) {
+    await enter(page);
+    await manage(page, "Summit", "admin");
+    await page.click("[data-panel=neighbors]");
+    assert(await page.isHidden("#neighborsMap"));
+    await page.click("#refreshRemote");
+    await page.locator("#reportTime").getByText(/10 of 12/).waitFor();
+    await page.click("#neighborsMap");
+    await page.locator("#mapSource option:checked").getByText("Neighbors of Summit", {exact:true}).waitFor({state:"attached"});
+    await page.locator("#mapCount").getByText(/^\d of 10 neighbors on the map\. .* Load more in Manage to see all 12\. Updated /).waitFor();
+    // The line of a neighbor goes to Summit and has the color of its signal.
+    const names = () => page.locator("#mapView text").allTextContents();
+    await until(async () => (await names()).includes("Camp -0.25 dB"), "the signal behind the name");
+    for (const signal of ["good", "fair"]) assert(await page.locator("#mapView .link." + signal).count() >= 1, signal);
+    assert(await page.isHidden("#mapInfo"));
+    const camp = await page.locator("#mapView circle.role-3").boundingBox();
+    await page.mouse.click(camp.x + camp.width / 2, camp.y + camp.height / 2);
+    await page.locator("#mapInfo strong").getByText("Camp", {exact:true}).waitFor();
+    await page.locator("#mapInfo small").getByText(/^Heard by Summit: -0\.25 dB · .* · 17 km SW$/).waitFor();
+    await fits(page);
+    // On a phone the map moves, so that what is told about a dot is not on top of it.
+    await page.setViewportSize({width:375, height:700});
+    await page.click("#mapInfo .close");
+    await page.click("#mapAll");
+    await page.waitForTimeout(100);
+    const middle = async () => {
+      const box = await page.locator("#mapView circle.role-3").boundingBox();
+      return [box.x + box.width / 2, box.y + box.height / 2];
+    };
+    await page.mouse.click(...await middle());
+    await page.locator("#mapInfo strong").getByText("Camp", {exact:true}).waitFor();
+    await page.waitForTimeout(100);
+    assert((await middle())[1] < (await page.locator("#mapInfo").boundingBox()).y, "the dot is above the card");
+    await fits(page);
+    await page.setViewportSize({width:1280, height:800});
+    // All contacts again, and back to the repeater.
+    await page.selectOption("#mapSource", {label:"All contacts"});
+    await until(async () => (await names()).includes("Camp"), "without signals");
+    assert.equal(await page.locator("#mapView .link").count(), 0);
+    await page.click("#mapBack");
+    await page.locator("#reportTime").getByText(/10 of 12/).waitFor();
+  },
+
   async "removing a neighbor of a repeater"(page) {
     await enter(page);
     await manage(page, "Summit", "admin");

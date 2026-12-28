@@ -37,6 +37,7 @@ try {
       <button data-view="chats" data-icon="chats">Chats <span class="count" id="unread"></span></button>
       <button data-view="contacts" data-icon="people">Contacts</button>
       <button data-view="channels" data-icon="hash">Channels</button>
+      <button data-view="map" data-icon="pin">Map</button>
       <button data-view="overview" data-icon="pulse">Status</button>
       <button data-view="device" data-icon="settings">Settings</button>
     </nav>
@@ -95,6 +96,7 @@ try {
           <div id="report">
             <div class="bar">
               <h3 id="reportName" class="grow"></h3>
+              <button id="neighborsMap" data-icon="pin" hidden>Show on map</button>
               <button id="refreshRemote" data-icon="refresh">Refresh</button>
             </div>
             <small id="reportTime"></small>
@@ -126,7 +128,6 @@ try {
       <div class="tools">
         <div class="bar">
           <h2 class="grow" data-icon="people">Contacts</h2>
-          <button id="openMap" data-icon="pin" aria-haspopup="dialog">Map</button>
           <select id="type" aria-label="Filter contacts">
             <option value="">All types</option><option value="fav">Favorites</option>
           </select>
@@ -174,6 +175,28 @@ try {
       <ul id="archived" aria-labelledby="archivedHeading"></ul>
     </div>
     <div class="record" id="channelInfo"></div>
+  </section>
+  <section id="map" hidden>
+    <div class="bar">
+      <button id="mapBack" class="plain" data-icon="back" hidden>Back</button>
+      <h2 id="mapTitle" class="grow" data-icon="pin">Map</h2>
+      <select id="mapSource" aria-label="What the map shows"></select>
+      <button id="mapAll">Show all</button>
+    </div>
+    <div id="mapTypes" role="group" aria-label="Kinds on the map"></div>
+    <div id="mapBox">
+      <div id="mapTiles"></div>
+      <svg id="mapView" role="img" tabindex="0" aria-label="Positions of your contacts. Arrow keys move, plus and minus zoom."></svg>
+      <div id="mapZoom">
+        <button id="mapIn" data-icon="plus" aria-label="Zoom in" title="Zoom in"></button>
+        <button id="mapOut" data-icon="minus" aria-label="Zoom out" title="Zoom out"></button>
+      </div>
+      <div id="mapInfo" aria-live="polite"></div>
+      <a id="mapCredit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" hidden>© OpenStreetMap contributors</a>
+    </div>
+    <small id="mapCount" role="status"></small>
+    <label class="check"><input id="mapBackground" type="checkbox">Background from openstreetmap.org</label>
+    <small id="mapNote" role="status"></small>
   </section>
   <section id="overview" hidden>
     <div class="bar">
@@ -832,25 +855,6 @@ try {
   <div class="bar"><p class="grow" id="scanStatus" role="status"></p><button id="rescan" data-icon="refresh" hidden>Rescan</button></div>
   <small id="signalHelp" hidden>Signal-to-noise ratio (SNR) at each radio. Higher values mean a clearer signal.</small>
   <div id="found"></div>
-</dialog>
-<dialog id="map" aria-labelledby="mapTitle">
-  <div class="bar">
-    <h2 id="mapTitle" class="grow">Map</h2>
-    <button id="mapOut" class="plain" data-icon="minus" aria-label="Zoom out" title="Zoom out"></button>
-    <button id="mapIn" class="plain" data-icon="plus" aria-label="Zoom in" title="Zoom in"></button>
-    <button id="mapAll">Show all</button>
-    <button id="closeMap" class="close">Close</button>
-  </div>
-  <div id="mapBox">
-    <div id="mapTiles"></div>
-    <svg id="mapView" role="img" tabindex="0" aria-label="Positions of your contacts. Arrow keys move, plus and minus zoom."></svg>
-    <a id="mapCredit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" hidden>© OpenStreetMap contributors</a>
-  </div>
-  <small id="mapTypes"></small>
-  <small id="mapCount" role="status"></small>
-  <div id="mapInfo" aria-live="polite"></div>
-  <label class="check"><input id="mapBackground" type="checkbox">Background from openstreetmap.org</label>
-  <small id="mapNote" role="status"></small>
 </dialog>
 <script src="words.js"></script>
 <script src="text.js"></script>

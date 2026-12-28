@@ -36,7 +36,7 @@ function remoteCommands(room) {
   return addSettings(table,keys);
 }
 
-function setupAdmin({link, $, element, readings, now, contacts, resolveHash, stamp, age, kept, confirmAction}) {
+function setupAdmin({link, $, element, readings, now, contacts, resolveHash, stamp, age, kept, confirmAction, onMap}) {
   const {cmd} = Companion;
   const sessions = new Map();
   const role = bits => [T`Guest`, T`Read only`, T`Read/write`, T`Admin`][bits & 3];
@@ -158,6 +158,7 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
     $("refreshRemote").setAttribute("aria-label",T`Refresh ${T.lower(title)}`);
     $("reportRows").replaceChildren();
     $("moreNeighbors").hidden = !report?.more;
+    $("neighborsMap").hidden = panel !== "neighbors" || !report?.rows.length;
     if (!report) {
       $("reportTime").textContent = T`Choose Refresh to request ${T.lower(title)} from this node.`;
       return;
@@ -337,7 +338,7 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
       if (panel === "neighbors") {
         const {rows,total} = Companion.neighbors(frame.data);
         report.total = total;
-        report.rows = previous.concat(rows.map(row => [resolveHash(row.prefix),T`${row.snr} dB · ${row.age} s ago`, row.prefix]));
+        report.rows = previous.concat(rows.map(row => [resolveHash(row.prefix),T`${row.snr} dB · ${row.age} s ago`, row.prefix, row]));
         report.more = rows.length > 0 && report.rows.length < total;
       }
       session.reports[slot] = report;
@@ -345,11 +346,15 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
   }
   $("refreshRemote").onclick = () => refresh(false);
   $("moreNeighbors").onclick = () => refresh(true);
+  $("neighborsMap").onclick = () => onMap(current.key);
 
   return {
     select, fetchName,
     loginFor:key => sessions.get(key)?.login,
     busy:() => !!pending,
+    // Of every node that told its neighbors: by key when it did, how many it has, and {prefix, snr, age}.
+    neighbors:() => new Map([...sessions].filter(([, {reports}]) => reports.neighbors?.rows.length).map(([key, {reports}]) =>
+      [key, {time:reports.neighbors.time, total:reports.neighbors.total, rows:reports.neighbors.rows.map(row => row[3])}])),
     forget(key) {
       if (current?.key === key) select(null);
       sessions.delete(key);

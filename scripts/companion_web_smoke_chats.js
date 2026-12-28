@@ -556,13 +556,12 @@ const cases = {
     await page.locator("#mapInfo strong").getByText("47.6001, -122.3002", {exact:true}).waitFor();
     assert.match(await page.locator("#mapInfo small").textContent(), /^From a message · \d+ km /);
     await page.locator("#mapView text").getByText("47.6001, -122.3002").waitFor();
-    await page.locator("#map .close").click();
+    await page.click("[data-view=chats]");
     // Not on the map after that.
     await page.click("[data-view=contacts]");
-    await page.click("#openMap");
+    await page.click("[data-view=map]");
     await page.locator("#mapView circle").first().waitFor();
     assert(!(await page.locator("#mapView text").allTextContents()).join().includes("47.6001"));
-    await page.locator("#map .close").click();
     // Your own.
     await page.click("[data-view=chats]");
     await page.fill("#body", "Here:");

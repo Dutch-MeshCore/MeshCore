@@ -655,7 +655,7 @@ const cases = {
     page.on("request", request => { if (!request.url().startsWith(url)) outside.push(request.url()); });
     await login(page);
     await page.click("[data-view=contacts]");
-    await page.click("#openMap");
+    await page.click("[data-view=map]");
     const names = async () => (await page.locator("#mapView text").allTextContents()).slice(0, -1).sort();
     await until(async () => (await names()).includes("Summit"), "the names on the map");
     for (const name of ["Camp","Summit","Trailhead"]) assert((await names()).includes(name), name);
@@ -736,8 +736,18 @@ const cases = {
     await page.focus("#showOnMap");
     await page.keyboard.press("Enter");
     await page.locator("#mapInfo strong").getByText("Summit", {exact:true}).waitFor();
-    await page.keyboard.press("Escape");
+    await page.click("#mapInfo .close");
+    assert(await page.isHidden("#mapInfo"));
+    await page.click("#mapBack");
     assert(await page.isHidden("#map"));
+    await page.locator("#contactsTitle").getByText("Summit", {exact:true}).waitFor();
+    // From the menu there is nothing to go back to. A kind can be left out.
+    await page.click("[data-view=map]");
+    assert(await page.isHidden("#mapBack"));
+    await page.locator("#mapTypes").getByText("Repeater", {exact:true}).click();
+    await until(async () => !(await names()).includes("Summit"), "no repeaters");
+    await page.locator("#mapTypes").getByText("Repeater", {exact:true}).click();
+    await until(async () => (await names()).includes("Summit"), "the repeaters again");
     assert.deepEqual(outside.filter(address => !address.startsWith("data:")), []);
   },
 
@@ -754,7 +764,7 @@ const cases = {
     });
     await login(page);
     await page.click("[data-view=contacts]");
-    await page.click("#openMap");
+    await page.click("[data-view=map]");
     await page.waitForTimeout(600);
     assert.deepEqual(asked, []);
     assert(!await page.isChecked("#mapBackground"));
@@ -805,7 +815,7 @@ const cases = {
     assert.equal(asked.length, count);
     await page.click("[data-view=contacts]");
     online = false;
-    await page.click("#openMap");
+    await page.click("[data-view=map]");
     await page.locator("#mapNote").getByText(/needs internet/).waitFor();
     assert.equal(await page.locator("#mapTiles img:visible").count(), 0);
     assert(await page.locator("#mapView circle.own").isVisible());
@@ -827,7 +837,7 @@ const cases = {
     await page.click("#identity .primary");
     await page.locator("#identity output").filter({hasText:"saved"}).waitFor();
     await page.click("[data-view=contacts]");
-    await page.click("#openMap");
+    await page.click("[data-view=map]");
     await page.locator("#mapCount").getByText(/Set the position of this radio in Settings/).waitFor();
     await page.click("#mapIn");
     await page.waitForTimeout(100);

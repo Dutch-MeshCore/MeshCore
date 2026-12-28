@@ -739,7 +739,7 @@
         }
       }
       const ui = {link:this, $, element, readings, now, confirmAction, notice, contacts};
-      this.admin = setupAdmin({...ui, resolveHash, stamp, age, kept:keptReports});
+      this.admin = setupAdmin({...ui, resolveHash, stamp, age, kept:keptReports, onMap:showNeighbors});
       this.loadDmc = await setupSettings({...ui, device, self, firmware, clearHistory, isCurrent:() => link === this, app:{contacts, checkSlots, addChannel,
         channels:() => slots.filter(channelUsed), freeSlots:() => slots.filter(slot => !channelUsed(slot)).length}});
       if (link !== this) return;
@@ -998,6 +998,7 @@
     if (id === "contacts") renderContacts();
     if (id === "channels") renderChannels();
     if (id === "overview") packetLog.draw();
+    if (id === "map") showMap();
     const load = {device:link?.loadDmc, overview:link?.loadOverview}[id];
     load?.().catch(error => {
       // A connection that ended says so itself, and may have more to say.
@@ -1017,6 +1018,7 @@
       }
       show(page);
       if (page === "channels") checkSlots();
+      if (page === "map") leaveMap();
     };
   }
 
@@ -2413,7 +2415,7 @@
     info.replaceChildren(selected ? contactDetails(selected,contacts.has(selection.contacts)) :
       emptyRecord("contact",T`Select a name to see routes and permissions.`));
     if (focused.id && !focused.isConnected) focusControl(focused.id,"contactSearch");
-    if ($("map").open) updateMap();
+    if (!$("map").hidden) updateMap();
     updateContactRail();
   }
   // By name: the favorites, the letters of the other contacts, and those of what is only heard.
@@ -2437,26 +2439,54 @@
     return link;
   }
   const located = () => [...contacts.values(),...discovered.values()];
-  // The position from a message, while the map shows it.
-  let mapPlace;
+  // The position from a message, while the map shows it. The page that the map was opened from.
+  let mapPlace, mapFrom;
+  const hiddenTypes = new Set();
+  const heardBy = () => {
+    const key = $("mapSource").value, report = key && link?.admin?.neighbors().get(key);
+    return report ? {...report, key, node:contacts.get(key)} : undefined;
+  };
+  const mapDot = c => ({key:c.key, name:contactNameOf(c), type:c.type, lat:c.lat, lon:c.lon, saved:contacts.has(c.key), first:favorite(c)});
+  // A neighbor is known here by the start of its key.
+  const neighborOf = row => located().find(c => c.key.startsWith(row.prefix)) || (self.key.startsWith(row.prefix) ? self : undefined);
   const map = createMap($("mapView"), $("mapTiles"), () => {
-    const points = located().filter(hasPosition).map(c => ({key:c.key, name:contactNameOf(c), type:c.type,
-      lat:c.lat, lon:c.lon, saved:contacts.has(c.key), first:favorite(c)}));
+    const heard = heardBy();
+    let points = located().filter(hasPosition).map(mapDot);
     if (hasPosition(self)) points.push({key:self.key, name:self.name, lat:self.lat, lon:self.lon, own:true});
+    if (heard) {
+      const center = points.find(point => point.key === heard.key), rows = new Map(heard.rows.map(row => [neighborOf(row)?.key, row]));
+      points = points.filter(point => point === center || point.own || rows.has(point.key));
+      for (const point of points) {
+        const row = rows.get(point.key);
+        if (row && center && point !== center) Object.assign(point, {to:center, snr:row.snr, note:` ${row.snr} dB`});
+      }
+      if (center) center.center = true;
+    } else points = points.filter(point => point.own || !hiddenTypes.has(point.saved ? point.type : "new"));
     if (mapPlace) points.push(mapPlace);
     return points;
   }, key => {
-    const contact = contacts.get(key) || discovered.get(key), box = $("mapInfo");
+    const contact = contacts.get(key) || discovered.get(key), box = $("mapInfo"), heard = heardBy();
+    const row = heard?.rows.find(one => neighborOf(one)?.key === key);
+    const signal = row && [T`Heard by ${contactNameOf(heard.node)}: ${row.snr} dB`, age(heard.time - row.age),
+      hasPosition(heard.node) && distanceFrom(heard.node, contact || self)].filter(Boolean).join(" · ");
+    const about = (name, text, ...actions) => {
+      const close = element("button", "", "plain close");
+      close.append(icon("close"));
+      close.title = T`Close`;
+      close.setAttribute("aria-label", close.title);
+      close.onclick = () => map.select();
+      box.append(container("bar", element("strong", name, "grow"), close), element("small", text));
+      if (signal) box.append(element("small", signal));
+      box.append(container("actions", ...actions));
+    };
     box.replaceChildren();
-    if (key === self.key) box.append(container("grow",element("strong",self.name),element("small",T`This radio`)),mapAnchor(self));
-    if (mapPlace && key === mapPlace.key) box.append(container("grow",element("strong",mapPlace.name),
-      element("small",T`From a message` + fromHere(mapPlace))),mapAnchor(mapPlace));
-    if (contact) box.append(container("grow",element("strong",contactNameOf(contact)),
-      element("small",(types[contact.type] || types[0]) + fromHere(contact) + " · " + age(contact.advert))),
-      control("mapContact",T`Contact info`,contactNameOf(contact),() => {
-        $("map").close();
-        viewRecord("contacts",key);
-      }),mapAnchor(contact));
+    if (key === self.key) about(self.name, T`This radio`, mapAnchor(self));
+    if (mapPlace && key === mapPlace.key) about(mapPlace.name, T`From a message` + fromHere(mapPlace), mapAnchor(mapPlace));
+    if (contact) about(contactNameOf(contact), (types[contact.type] || types[0]) + fromHere(contact) + " · " + age(contact.advert),
+      control("mapContact",T`Contact info`,contactNameOf(contact),() => viewRecord("contacts",key)),
+      ...(contacts.has(key) ? [control("mapChat",managed(contact) ? T`Manage` : T`Chat`,contactNameOf(contact),() =>
+        directoryChat("contacts",prefix(contact),"mapChat",managed(contact)))] : []), mapAnchor(contact));
+    return box;
   }, arrived => $("mapNote").textContent = arrived ? mapPrivacy : T`No background. This device needs internet for it.`);
   const mapPrivacy = T`The map server sees your internet address, this page’s address and the area you view.`;
   const background = $("mapBackground");
@@ -2468,23 +2498,80 @@
     try { localStorage.setItem("mapBackground",background.checked ? "on" : "off"); } catch {}
   };
   try { background.checked = localStorage.getItem("mapBackground") === "on"; } catch {}
+  // The nodes that told their neighbors, as far as they are still contacts.
+  function mapSources() {
+    const pick = $("mapSource"), before = pick.value, nodes = [...link?.admin?.neighbors().keys() || []].filter(key => contacts.has(key));
+    pick.replaceChildren(new Option(T`All contacts`,""),...nodes.map(key => new Option(T`Neighbors of ${contactNameOf(contacts.get(key))}`,key)));
+    pick.value = nodes.includes(before) ? before : "";
+  }
   function updateMap() {
-    const all = located(), shown = all.filter(hasPosition).length;
-    $("mapCount").textContent = T`${countLabel(shown,"contact")} on the map · ${all.length - shown} without a position${hasPosition(self) ? "" : T`. Set the position of this radio in Settings to see distances.`}`;
+    mapSources();
+    const heard = heardBy();
+    $("mapTypes").hidden = !!heard;
+    if (heard) {
+      const known = heard.rows.filter(row => {
+        const node = neighborOf(row);
+        return node && hasPosition(node);
+      }).length;
+      $("mapCount").textContent = T`${known} of ${heard.rows.length} neighbors on the map. The others are not known here or have no position.` +
+        (hasPosition(heard.node) ? "" : " " + T`${contactNameOf(heard.node)} has no position itself, so there are no lines.`) +
+        (heard.rows.length < heard.total ? " " + T`Load more in Manage to see all ${heard.total}.` : "") + " " + T`Updated ${stamp(heard.time)}`;
+    } else {
+      const all = located(), shown = all.filter(hasPosition).length;
+      $("mapCount").textContent = T`${countLabel(shown,"contact")} on the map · ${all.length - shown} without a position${hasPosition(self) ? "" : T`. Set the position of this radio in Settings to see distances.`}`;
+    }
     map.redraw();
   }
-  function openMap(key, place) {
-    mapPlace = place;
-    $("map").showModal();
-    map.fit();
-    map.select(key,true);
+  let mapFitted;
+  function showMap() {
     updateMap();
+    if (!mapFitted) map.fit();
+    mapFitted = true;
     background.onchange();
+  }
+  // From the menu the map stays as it was, without what another page put on it.
+  function leaveMap() {
+    mapFrom = undefined;
+    $("mapBack").hidden = true;
+    if (mapPlace) {
+      mapPlace = undefined;
+      map.select();
+    }
+  }
+  function openMap(key, place, source = "") {
+    mapFrom = main.querySelector("nav [aria-current]")?.dataset.view;
+    mapPlace = place;
+    show("map");
+    $("mapBack").hidden = false;
+    $("mapSource").value = source;
+    updateMap();
+    map.fit(!!source);
+    map.select(key,!source);
     $("mapView").focus();
   }
-  types.slice(1).forEach((type,i) => $("mapTypes").append(element("span",type,"role-" + (i + 1))));
-  $("mapTypes").append(element("span",T`Not saved`,"heard"));
-  $("openMap").onclick = () => openMap();
+  function showNeighbors(key) {
+    openMap(undefined,undefined,key);
+  }
+  $("mapBack").onclick = () => {
+    const page = mapFrom;
+    leaveMap();
+    show(page);
+  };
+  $("mapSource").onchange = () => {
+    updateMap();
+    map.select();
+    map.fit(!!$("mapSource").value);
+  };
+  for (const [type,name] of [...types.entries()].slice(1).concat([["new",T`Not saved`]])) {
+    const button = element("button",name,type === "new" ? "heard" : "role-" + type);
+    button.setAttribute("aria-pressed","true");
+    button.onclick = () => {
+      if (!hiddenTypes.delete(type)) hiddenTypes.add(type);
+      button.setAttribute("aria-pressed",!hiddenTypes.has(type));
+      map.redraw();
+    };
+    $("mapTypes").append(button);
+  }
   $("mapIn").onclick = () => map.zoom(1.6);
   $("mapOut").onclick = () => map.zoom(1 / 1.6);
   $("mapAll").onclick = () => map.fit(true);

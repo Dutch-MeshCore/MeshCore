@@ -41,7 +41,9 @@ const mapLink = ({lat, lon}) =>
 const mercatorY = lat => -Math.log(Math.tan(Math.PI / 4 + radians(Math.max(-85, Math.min(85, lat))) / 2)) * 180 / Math.PI;
 const wrap = degrees => ((degrees + 540) % 360 + 360) % 360 - 180;
 
-// points() gives {key, name, type, lat, lon, own, saved, first}. onselect gets the key of a dot.
+// points() gives {key, name, type, lat, lon, own, saved, first}, and between a repeater and its neighbors also `center`,
+// or `to` (the point that hears this one), `snr` and `note` (behind the name). onselect gets the key of a dot,
+// and returns the element that tells about it.
 // ontiles hears whether the last picture of the background arrived.
 function createMap(svg, box, points, onselect, ontiles) {
   let x = 0, y = 0, scale = 1, selected, frame, backdrop = false, settle;
@@ -123,8 +125,12 @@ function createMap(svg, box, points, onselect, ontiles) {
     placeTiles();
     clearTimeout(settle);
     settle = setTimeout(loadTiles, 200);
+    for (const point of all) if (point.to) {
+      const [x1, y1] = place(point.to), [x2, y2] = place(point);
+      shape("path", {d:`M${x1} ${y1}L${x2} ${y2}`}, "link " + (point.snr >= 0 ? "good" : point.snr >= -10 ? "fair" : "poor"));
+    }
     const taken = [];
-    const rank = point => (point.key === selected) * 4 + !!point.own * 3 + !!point.first * 2 + !!point.saved;
+    const rank = point => (point.key === selected) * 4 + !!(point.own || point.center) * 3 + !!point.first * 2 + !!point.saved;
     const sorted = all.sort((a, b) => rank(b) - rank(a)).map(point => [point, ...place(point)])
       .filter(([, px, py]) => px > -9 && py > -9 && px < width + 9 && py < height + 9);
     // The most important dot goes on top, and gets its name first.
@@ -134,7 +140,7 @@ function createMap(svg, box, points, onselect, ontiles) {
       shape("circle", {cx, cy, r:point.own ? 8 : 6}, point.own ? "own" : "role-" + point.type + (point.saved ? " saved" : ""));
     }
     for (const [point, px, py] of sorted) {
-      const name = point.name.length > 24 ? point.name.slice(0, 23) + "…" : point.name;
+      const name = (point.name.length > 24 ? point.name.slice(0, 23) + "…" : point.name) + (point.note || "");
       const box = [px + 10, py - 8, px + 17 + name.length * 7.5, py + 8];
       if (taken.some(other => box[0] < other[2] && box[2] > other[0] && box[1] < other[3] && box[3] > other[1])) continue;
       taken.push(box);
@@ -164,7 +170,7 @@ function createMap(svg, box, points, onselect, ontiles) {
     const all = points(), [width, height] = size();
     if (!all.length) return redraw();
     const half = list => list.sort((a, b) => a - b)[list.length >> 1];
-    const center = all.find(point => point.own) || {lat:half(all.map(point => point.lat)), lon:half(all.map(point => point.lon))};
+    const center = all.find(point => point.center) || all.find(point => point.own) || {lat:half(all.map(point => point.lat)), lon:half(all.map(point => point.lon))};
     x = center.lon;
     y = mercatorY(center.lat);
     const spans = all.map(point => Math.max(Math.abs(wrap(point.lon - x)) / (width / 2 - 40),
@@ -180,7 +186,15 @@ function createMap(svg, box, points, onselect, ontiles) {
       x = point.lon;
       y = mercatorY(point.lat);
     }
-    onselect(key);
+    // What onselect shows about a dot must not lie on top of it.
+    const card = onselect(key)?.getBoundingClientRect(), dot = card?.width && points().find(point => point.key === key);
+    if (dot) {
+      const area = svg.getBoundingClientRect(), [px, py] = place(dot), left = card.left - area.left, top = card.top - area.top;
+      if (px > left - 16 && px < left + card.width + 16 && py > top - 16 && py < top + card.height + 16) {
+        if (card.width < area.width / 2) move((left + card.width + 40 - px) / scale, 0);
+        else move(0, (top - 40 - py) / scale);
+      }
+    }
     redraw();
   }
 
