@@ -127,6 +127,7 @@
 
   function confirmAction(message, label) {
     const dialog = $("confirmTemplate").content.firstElementChild.cloneNode(true);
+    T.page(dialog);
     dialog.querySelector("h2").textContent = message;
     dialog.querySelector(".danger").textContent = label;
     document.body.append(dialog);
@@ -519,6 +520,8 @@
           archive.status(entry, "Confirmed");
           refreshDelivery(entry);
         }
+      } else if (frame.code === 0x8d) {
+        pathEditor.receive(frame);
       } else if (frame.code === 0x8e) {
         receiveNearby(frame);
       } else if (frame.code === 0x90) {
@@ -2006,6 +2009,23 @@
     return T`Outbound path · ${path ? routeNames(path) : T`Unknown (flood)`}`;
   }
 
+  // Repeaters that the page knows, saved or only heard.
+  const repeaters = () => located().filter(c => c.type === 2).map(c => ({key:c.key, name:contactNameOf(c), advert:c.advert}));
+  const routeTools = {$, element, icon, repeaters, nameOf:hashNames, ask:request, busy:() => link.admin.busy(), notice};
+  const pathEditor = setupPath({...routeTools, async save(key, route) {
+    if (route) return changeContact(key, latest => {
+      if (!latest) throw Error(T`Contact no longer available.`);
+      return cmd.contact(latest,{route});
+    });
+    await request(cmd.reset(key));
+    await link.refreshContact(key);
+  }});
+  function editPath(contact, search) {
+    const path = storedPath(contact);
+    pathEditor.open({key:contact.key, name:contactNameOf(contact), type:contact.type}, path,
+      1 + (path?.length ? contact.path >> 6 : device.pathMode || 0), search);
+  }
+
   const contactEditor = $("contactEditor"), contactKey = $("contactKey"), contactName = $("contactName");
   const contactType = $("contactType"), fetchName = $("fetchName"), saveContact = $("saveContact");
   const ownerInfo = $("ownerInfo"), contactError = $("contactError");
@@ -2243,6 +2263,11 @@
       focusControl("advertPath","contactSearch");
     });
     reset.disabled = !storedPath(contact);
+    for (const [id, label, search] of [["setPath",T`Set path`], ["searchPath",T`Find path`,true]]) {
+      const button = control(id,label,name,() => editPath(contacts.get(key),search));
+      button.setAttribute("aria-haspopup","dialog");
+      routing.append(button);
+    }
     routing.append(control("advertPath",T`Last advert path`,name,async () => {
       let text;
       try {

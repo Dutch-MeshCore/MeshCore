@@ -250,6 +250,22 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 #ownerInfo { color:var(--ink); font-size:.875rem; padding-left:.75rem; border-left:3px solid var(--blue) }
 #contactForm .actions { margin-top:1rem }
 #contactForm .actions button { flex:1 }
+#pathEditor { width:min(94%,34rem) }
+#routeForm > * + *, #pathHops > div > * + * { margin-top:1rem }
+#routeForm > small { margin-top:.5rem }
+#pathFound { grid-template-columns:auto 1fr }
+#pathFound dt { padding-right:1rem }
+.hops-none { color:var(--muted) }
+.hops-list { padding:0; list-style:none; counter-reset:hop; max-height:36dvh; overflow:auto }
+.hops-list li { counter-increment:hop; display:flex; align-items:center; border-bottom:1px solid var(--rule) }
+.hops-list li:before { content:counter(hop); color:var(--muted); font-size:.875rem; width:1.5rem }
+.hops-list:empty { display:none }
+.hops-list code { color:var(--direct); margin-right:.25rem }
+.hops-list .up svg { transform:rotate(180deg) }
+.hops-list .plain:disabled { opacity:.25 }
+.hops-found { display:contents }
+.hops-found button { text-transform:none; letter-spacing:0 }
+.warning { color:var(--orange) }
 #nearby { width:min(94%,34rem); margin-top:clamp(1rem,12dvh,10rem) }
 #nearby p:not(:empty) { margin-top:.875rem; font-size:.9375rem }
 #nearby p:not(.error) { color:var(--muted) }

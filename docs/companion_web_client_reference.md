@@ -81,6 +81,22 @@ The connection is not encrypted. Use the page on a network that you trust.
 | Firmware Update | The radio looks for a new version and installs it by itself. |
 | Language | English, Dutch or German. Starts with the language of the browser. |
 
+### Paths
+
+The way to a contact is a list of repeaters, each as the first 1, 2 or 3 bytes of its key. A contact has two
+buttons for it:
+
+| Button | What it does |
+| --- | --- |
+| Set path | Make the path yourself. Choose repeaters by name, or type or paste hashes, such as `a571,0202`. Move them up or down, or remove them. All hops of one path have the same size. A path has at most 63 hops of 1 byte, 32 of 2 bytes or 21 of 3 bytes. The page says so when a hash fits more than one repeater that it knows. |
+| Find path | The radio asks the contact over a flood, and shows the path there and back. Nothing changes until you choose Save path. |
+
+"Direct, no repeaters" is for somebody you hear yourself. "Forget the path (flood)" makes the radio look for a new
+one with the next message. "Copy path" and "Copy reverse" copy what you see in the list.
+
+A repeater or room server only answers "Find path" after you logged in to it, and a person only when they share their
+telemetry with you. The radio replaces a path that you made as soon as it learns another one.
+
 ### Chat settings
 
 The gear above a chat opens its settings. The browser keeps them, per channel key or contact, and the

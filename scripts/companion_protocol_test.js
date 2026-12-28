@@ -241,6 +241,32 @@ assert.deepEqual(parse(frame("10 f3 0000 " + prefix + " ff 01 78563412 617a7c3e2
   {code:16,snr:-3.25,id:prefix,path:255,type:1,time,sender:null,body:"az|> 17"});
 assert.throws(() => cmd.cli(prefix,time,"a".repeat(161)));
 
+// MyMesh::updateContactFromFrame takes the whole path field, so nothing of an older path stays behind.
+const byHand = cmd.contact(existing,{route:{size:2,hashes:["a571","0202"]}});
+assert.deepEqual(byHand.slice(35,40),frame("42 a5710202"));
+assert(byHand.slice(40,100).every(b => !b));
+assert.deepEqual(byHand.slice(100),original.slice(100,144));
+assert.deepEqual(byHand.slice(0,35),Uint8Array.of(9,...original.slice(1,35)));
+assert.deepEqual(cmd.contact(existing,{route:{size:3,hashes:[]}}).slice(35,38),frame("80 0000"));
+
+// CMD_SEND_PATH_DISCOVERY_REQ and MyMesh::onContactPathRecv: the path to the contact, then the one back.
+assert.deepEqual(cmd.findPath(key),frame("34 00 " + key));
+assert.deepEqual(parse(frame("8d 00 " + prefix + " 42 a5710202 01 6b")),
+  {code:141,prefix,out:{path:66,hashes:["a571","0202"]},back:{path:1,hashes:["6b"]}});
+assert.deepEqual(parse(frame("8d 00 " + prefix + " 00 40")),{code:141,prefix,out:{path:0,hashes:[]},back:{path:64,hashes:[]}});
+for (const bad of ["8d 00 " + prefix,"8d 00 " + prefix + " 42 a57102","8d 00 " + prefix + " 01 a5","8d 00 " + prefix + " c1 a5 00"]) {
+  assert.throws(() => parse(frame(bad)),/length/);
+}
+
+// CMD_SEND_TRACE_PATH and MyMesh::onTraceRecv. The size code of a trace is a power of two: 0, 1, 2 for 1, 2, 4 bytes.
+assert.deepEqual(cmd.trace(time,["a5","02","a5"],1),frame("24 78563412 00000000 00 a502a5"));
+assert.deepEqual(cmd.trace(time,["a571"],2),frame("24 78563412 00000000 01 a571"));
+assert.throws(() => cmd.trace(time,["a5719e"],3));
+assert.deepEqual(parse(frame("89 00 06 01 78563412 00000000 a5710202a571 20f8e1 0c")),
+  {code:137,tag:time,hashes:["a571","0202","a571"],snrs:[8,-2,-7.75],snr:3});
+assert.deepEqual(parse(frame("89 00 01 00 78563412 00000000 a5 20 0c")),{code:137,tag:time,hashes:["a5"],snrs:[8],snr:3});
+assert.throws(() => parse(frame("89 00 06 01 78563412 00000000 a5710202a571 20f8e1")),/length/);
+
 // RepeaterStats and ServerStats have a shared 48-byte prefix and different tails.
 const common = "100e 0201 83ff a0ff 01000000 02000000 03000000 78563412 04000000 05000000 06000000 07000000 0800 f3ff 0900 0a00";
 const repeater = parse(frame("87 00 " + prefix + common + " 0b000000 0c000000"));

@@ -293,6 +293,7 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
   return {
     select, fetchName,
     loginFor:key => sessions.get(key)?.login,
+    busy:() => !!pending,
     forget(key) {
       if (current?.key === key) select(null);
       sessions.delete(key);

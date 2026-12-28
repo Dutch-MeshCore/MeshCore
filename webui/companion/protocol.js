@@ -276,6 +276,12 @@ const Companion = (() => {
       return bytes(41, text(name + ":" + value, 175));
     },
     advertPath: key => bytes(42, 0, unhex(key, 32)),
+    findPath: key => bytes(52, 0, unhex(key, 32)),
+    // The hash size of a trace is a power of two (Mesh::onRecvPacket), so 3 bytes do not exist.
+    trace(tag, hashes, size) {
+      if (size !== 1 && size !== 2) throw Error("Invalid trace hash size.");
+      return bytes(36, word(tag), word(0), size - 1, ...hashes.map(hash => unhex(hash, size)));
+    },
     scope: () => bytes(64),
     setScope(name, key) {
       if (!name && !key) return bytes(63);
@@ -293,7 +299,7 @@ const Companion = (() => {
     remove: key => bytes(15, unhex(key, 32)),
     share: key => bytes(16, unhex(key, 32)),
     add: contact => bytes(9, contact.raw.slice(1)),
-    contact({key, raw, path = 255}, {name, type, favorite, reset}) {
+    contact({key, raw, path = 255}, {name, type, favorite, reset, route}) {
       // CMD_ADD_UPDATE_CONTACT replaces the record. Omit lastmod so the
       // radio timestamps the edit for other clients' incremental sync.
       const data = raw ? raw.slice(0,144) : new Uint8Array(144);
@@ -310,6 +316,11 @@ const Companion = (() => {
       }
       if (favorite !== undefined) data[34] = (data[34] & ~1) | (favorite ? 1 : 0);
       if (reset) data[35] = 255;
+      if (route) {
+        data[35] = (route.size - 1) << 6 | route.hashes.length;
+        data.fill(0,36,100);
+        data.set(bytes(...route.hashes.map(hash => unhex(hash,route.size))),36);
+      }
       if (!raw || name !== undefined) {
         data.fill(0,100,132);
         data.set(text(name,31),100);
@@ -432,6 +443,23 @@ const Companion = (() => {
         return {code, prefix:hex(b.slice(2,8)), data:b.slice(8)};
       case 0x88:
         return {code, rx:rxPath(b)};
+      case 0x89: {
+        need(12);
+        const width = 1 << (b[3] & 3), end = 12 + b[2], count = b[2] / width;
+        need(end + count + 1);
+        const hashes = [];
+        for (let i = 12; i < end; i += width) hashes.push(hex(b.slice(i,i+width)));
+        // How well each repeater heard the one before it, and how well this radio heard the last one.
+        const snrs = Array.from({length:count},(_,i) => view.getInt8(end+i)/4);
+        return {code, tag:u32(4), hashes, snrs, snr:view.getInt8(end+count)/4};
+      }
+      case 0x8d: {
+        need(10);
+        const out = {path:b[8], hashes:pathHashes(b[8],b.subarray(9))};
+        const at = 9 + out.hashes.length * (1 + (b[8] >> 6));
+        need(at + 1);
+        return {code, prefix:hex(b.slice(2,8)), out, back:{path:b[at], hashes:pathHashes(b[at],b.subarray(at+1))}};
+      }
       case 0x8c:
         need(6);
         // Tag 0 is a line about a firmware update (MyMesh::pushCompanionOtaProgressLine). Never something from the
