@@ -62,8 +62,11 @@ const cases = {
     await page.clock.runFor(10500);
     await until(async () => await asked() === before + 1, "asked again");
     await page.click("[data-view=chats]");
-    await page.clock.runFor(31000);
-    await page.waitForTimeout(300);
+    // In steps, with time for each answer: a request that waits too long ends the connection, and a new one asks again.
+    for (let i = 0; i < 3; i++) {
+      await page.clock.runFor(4000);
+      await page.waitForTimeout(300);
+    }
     assert.equal(await asked(), before + 1);
   },
 
