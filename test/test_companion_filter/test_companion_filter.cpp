@@ -812,6 +812,58 @@ TEST(CompanionFilterPrefs, RoundTripsThroughJson) {
   EXPECT_STREQ("\"quoted\\", b.prefs().text_rules[0].text);
 }
 
+// ---- counting without hiding (filter dryrun) ------------------------------------
+
+TEST(CompanionFilterDryRun, CountsAndHidesNothing) {
+  CompanionFilter f;
+  cmd(f, "filter on");
+  cmd(f, "filter forged add 011e,0490,fb74");
+  cmd(f, "filter key add a1b2c3d4");
+  uint8_t key[PUB_KEY_SIZE] = { 0xA1, 0xB2, 0xC3, 0xD4 };
+  uint8_t path[] = { 0x11 };
+  mesh::Packet txt = forgedPacket(), adv = floodPacket(PAYLOAD_TYPE_ADVERT, path, 1, 1);
+
+  EXPECT_EQ(CFilterVerdict::DROP, f.enforced(f.checkPath(&txt)));
+  EXPECT_TRUE(f.hidesAdvert(&adv, key, 1000));
+  cmd(f, "filter dryrun on");
+  // The verdict stays, so that a message still counts for one rule only. It is not carried out.
+  EXPECT_EQ(CFilterVerdict::DROP, f.checkPath(&txt));
+  EXPECT_EQ(CFilterVerdict::PASS, f.enforced(CFilterVerdict::DROP));
+  EXPECT_EQ(CFilterVerdict::PASS, f.enforced(CFilterVerdict::HIDE));
+  EXPECT_FALSE(f.hidesAdvert(&adv, key, 2000));
+  EXPECT_EQ(2u, f.counters().forged);
+  EXPECT_EQ(2u, f.keyDrops());
+  cmd(f, "filter dryrun off");
+  EXPECT_EQ(CFilterVerdict::HIDE, f.enforced(CFilterVerdict::HIDE));
+}
+
+TEST(CompanionFilterDryRun, Cli) {
+  CompanionFilter f;
+  bool changed = true;
+  EXPECT_EQ("> Filter: dry-run off", cmd(f, "filter dryrun", &changed));
+  EXPECT_FALSE(changed);
+  EXPECT_EQ("> Filter: dry-run on", cmd(f, "filter dryrun on", &changed));
+  EXPECT_TRUE(changed);
+  EXPECT_EQ("> Filter: dry-run on", cmd(f, "filter dryrun"));
+  EXPECT_EQ("> Filter off: Hidden [ Malformed: 0 | Age: 0 | Path: 0 | Sender: 0 | Text: 0 ] (dry-run)", cmd(f, "filter"));
+  EXPECT_EQ("> Filter: syntax error 'filter dryrun <on | off>'", cmd(f, "filter dryrun maybe", &changed));
+  EXPECT_FALSE(changed);
+  EXPECT_TRUE(f.prefs().dryrun);
+  cmd(f, "filter reset");
+  EXPECT_EQ("> Filter: dry-run off", cmd(f, "filter dryrun"));
+}
+
+TEST(CompanionFilterDryRun, IsSavedOnlyWhenOn) {
+  CompanionFilter a, b;
+  MemStream off, on;
+  ASSERT_TRUE(a.prefs().saveSerial(off));
+  EXPECT_EQ(std::string::npos, off.str().find("dryrun"));
+  cmd(a, "filter dryrun on");
+  ASSERT_TRUE(a.prefs().saveSerial(on));
+  ASSERT_TRUE(b.prefs().loadSerial(on));
+  EXPECT_TRUE(b.prefs().dryrun);
+}
+
 // What the version before `filter forged` wrote. It loads unchanged, and saving it gives the same file.
 TEST(CompanionFilterPrefs, AFileOfAnOlderVersionStaysTheSame) {
   const std::string old =
