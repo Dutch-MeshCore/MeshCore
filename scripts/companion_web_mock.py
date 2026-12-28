@@ -52,10 +52,11 @@ FILTER_HELP = "> filter [ help | on | off | reset | stats | malformed | age | pa
 FILTER_STATS_HELP = "> filter stats [ malformed | age | path | sender | text ]"
 FILTER_PATH_HELP = "> filter path [ list | add | remove ] <hex prefix, 2-8 digits>"
 FILTER_RULE_HELP = "> filter sender|text [ list | add <pattern> [secs] [prob] | remove <pattern> ]"
+FILTER_SIG_HELP = "> filter sig [ list | get <n> | remove <n> | add ] sender=<p> text=<p> path=<hex> hops=<n or n-m>"
 FILTER_ALLOW_HELP = "> filter allow [ list | add <sender> | remove <sender> ]"
 FILTER_GROUPS = {"limits": "> filter [age]\n> filter stats [age]",
                  "route": "> filter [path|key|forged]\n> filter stats [path|key|forged]",
-                 "content": "> filter [sender|text|allow|malformed]\n> filter stats [sender|text|allow|malformed]"}
+                 "content": "> filter [sender|text|sig|allow|malformed]\n> filter stats [sender|text|sig|allow|malformed]"}
 # ForgedHops.h and KeyRules.h, shared with the repeater.
 FILTER_FORGED_HELP = "> filter forged [ list [from] | clear | add <hash,hash,...> | remove <hash,...> | run <2-8> ]"
 FILTER_KEY_HELP = "> filter key [ list [from] | clear | add <hex 8-16 digits> [secs] | remove <hex> ]"
@@ -454,7 +455,7 @@ class Radio:
 
     def reset_filter(self):
         # Sender and text rules map a pattern to (secs, probability).
-        self.filters = {"on": False, "malformed": False, "age": 0, "path": [], "sender": {}, "text": {},
+        self.filters = {"on": False, "malformed": False, "age": 0, "path": [], "sender": {}, "text": {}, "sig": [None] * 8,
                         "first": 0, "allow": [], "key": {}, "forged": [], "run": 3, "dry": False}
 
     @staticmethod
@@ -543,6 +544,43 @@ class Radio:
         rules.append(name) if what == "add" else rules.remove(name)
         return f"> Filter: allow {name} on any " + ("added" if what == "add" else "removed")
 
+    def filter_sig(self, args):
+        """Signatures::command, for what the page sends. The list comes in one piece."""
+        rules, what = self.filters["sig"], args[0]
+        if what == "list":
+            return ", ".join(f"{i} {one}" for i, one in enumerate(rules, 1) if one) or "None"
+        if what in ("get", "remove") and len(args) > 1:
+            if args[1] not in "12345678":
+                return "> Filter: error <n> range is 1-8"
+            slot = int(args[1]) - 1
+            if not rules[slot]:
+                return "> empty" if what == "get" else "Failed"
+            if what == "get":
+                return f"> 0 {rules[slot]}"
+            rules[slot] = None
+            return f"> Filter: signature {slot + 1} removed"
+        given = dict(word.split("=", 1) for word in args[1:] if "=" in word)
+        if what != "add" or not given or len(given) != len(args) - 1 or not set(given) <= {"sender", "text", "path", "hops"} or not all(given.values()):
+            return FILTER_SIG_HELP
+        for name, limit in (("sender", 15), ("text", 23)):
+            if len(given.get(name, "").encode()) > limit:
+                return f"> Filter: error {name} max {limit} chars"
+        if not re.fullmatch("([0-9A-Fa-f]{2}){1,4}", given.get("path", "AA")):
+            return "> Filter: error path prefix is 2-8 hex digits"
+        given = {name: given[name].upper() if name == "path" else given[name] for name in ("sender", "text", "path", "hops") if name in given}
+        if "hops" in given:
+            hops = re.fullmatch(r"(\d{1,2})(?:-(\d{1,2}))?", given["hops"])
+            first, last = (int(hops[1]), int(hops[2] or hops[1])) if hops else (1, 0)
+            if not first <= last <= 63:
+                return "> Filter: error hops is 0-63, or a range such as 0-3"
+            given["hops"] = str(first) if first == last else f"{first}-{last}"
+        rule = " ".join("=".join(pair) for pair in given.items())
+        if rule in rules or None not in rules:
+            return "Failed"
+        slot = rules.index(None)
+        rules[slot] = rule
+        return f"> Filter: signature {slot + 1} added"
+
     def filter_age(self):
         age = self.filters["age"]
         return f"> Message age: max {age}m, dropped 0" if age else "> Filter: message age limit off"
@@ -568,7 +606,7 @@ class Radio:
             if sub == "age":
                 return self.filter_age()
             return {"help": FILTER_HELP, "stats": FILTER_STATS_HELP, "path": FILTER_PATH_HELP,
-                    "sender": FILTER_RULE_HELP, "text": FILTER_RULE_HELP, "allow": FILTER_ALLOW_HELP,
+                    "sender": FILTER_RULE_HELP, "text": FILTER_RULE_HELP, "allow": FILTER_ALLOW_HELP, "sig": FILTER_SIG_HELP,
                     "forged": FILTER_FORGED_HELP, "key": FILTER_KEY_HELP}.get(sub, "> Filter: command error")
         arg = args[0]
         if sub == "stats":
@@ -580,6 +618,8 @@ class Radio:
                 return ",".join(f"{prefix}: 0" for prefix in rules["path"]) or "None"
             if arg in ("sender", "text"):
                 return ",".join(f"{pattern}: 0" for pattern in rules[arg]) or "None"
+            if arg == "sig":
+                return ", ".join(f"{i}: 0" for i, one in enumerate(rules["sig"], 1) if one) or "None"
             if arg == "allow":
                 return ", ".join(f"{name}@any: 0" for name in rules["allow"]) or "None"
             if arg == "key":
@@ -597,6 +637,8 @@ class Radio:
             return self.filter_key(args)
         if sub == "allow":
             return self.filter_allow(args)
+        if sub == "sig":
+            return self.filter_sig(args)
         if sub == "dryrun":
             if arg not in ("on", "off"):
                 return "> Filter: syntax error 'filter dryrun <on | off>'"

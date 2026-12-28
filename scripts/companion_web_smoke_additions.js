@@ -93,6 +93,22 @@ const cases = {
     await page.locator("#allowRules li").filter({hasText:"Hut keeper"}).getByText("Shown: 0", {exact:true}).waitFor();
     assert((await localLines(page)).includes("filter allow add Hut\\skeeper"));
 
+    // One rule with several conditions.
+    await page.click("#sigForm button");
+    await says(page, "messageFilter", "Fill in at least one field.");
+    await page.fill("#sigSender", "Win*");
+    await page.fill("#sigText", "your prize");
+    await page.fill("#sigPath", "a1b2");
+    await page.fill("#sigHops", "0-3");
+    await page.click("#sigForm button");
+    const signature = page.locator("#sigRules li");
+    await signature.getByText("Name: Win* · Text: your prize · Repeater: A1B2 · Number of hops: 0-3").waitFor();
+    assert((await localLines(page)).includes("filter sig add sender=Win* text=your\\sprize path=a1b2 hops=0-3"));
+    assert.equal(await page.inputValue("#sigText"), "");
+    await signature.getByRole("button").click();
+    await page.locator("#sigRules").getByText("No rules.").waitFor();
+    assert((await localLines(page)).includes("filter sig remove 1"));
+
     // A whole key: the radio keeps the first 16 characters.
     await page.fill("#keyPattern", "a1b2c3d4".repeat(8));
     await page.fill("#keySecs", "600");

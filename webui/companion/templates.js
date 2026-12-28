@@ -10,7 +10,7 @@ const templateText = (text, lang) => typeof text === "string" ? text : text[lang
 
 // The values of a filter, checked. need(ok) throws when one is not right. partly: some of them do not work here.
 function filterSettings(source, need) {
-  const {enabled, malformed = false, ageMins = 0, paths = [], pathFirst = 0, senders = [], texts = [], allows = [],
+  const {enabled, malformed = false, ageMins = 0, paths = [], pathFirst = 0, senders = [], texts = [], signatures = [], allows = [],
     keyRules = [], forgedHops = [], forgedRun = 3, ...others} = source;
 
   const number = (value, low, high) => {
@@ -32,9 +32,24 @@ function filterSettings(source, need) {
   const rule = limit => ({pattern, secs = 0, prob = 100}) =>
     ({pattern:word(pattern, limit), secs:number(secs, 0, 65535), prob:number(prob, 1, 100)});
 
+  // As the radio writes them: "sender=Bot* text=prize path=A1B2 hops=0-3", each part at most once.
+  const signature = value => {
+    need(typeof value === "string");
+    const parts = value.split(" "), names = parts.map(part => part.split("=")[0]);
+    need(new Set(names).size === names.length);
+    for (const part of parts) {
+      const [, name, text] = part.match(/^(sender|text|path|hops)=(.+)$/) || [];
+      if (name === "path") hex(text, /^([0-9a-f]{2}){1,4}$/i);
+      else if (name === "hops") need(/^\d{1,2}(-\d{1,2})?$/.test(text));
+      else word(text, name === "text" ? 23 : 15);
+    }
+    return value;
+  };
+
   need(typeof enabled === "boolean" && typeof malformed === "boolean");
   const settings = {enabled, malformed, ageMins:number(ageMins, 0, 10080), pathFirst:number(pathFirst, 0, 3),
     senders:list(senders, rule(15)), texts:list(texts, rule(23)),
+    signatures:list(signatures, signature),
     // This filter has no channels: an exception for one of them would count everywhere.
     allows:list(allows, ({sender, channel}) => channel ? "" : word(sender, 15)).filter(Boolean),
     paths:list(paths, path => hex(path, /^([0-9a-f]{2}){1,4}$/i)),
@@ -52,8 +67,8 @@ function readTemplate(source) {
   need(data?.type === "dmc-filter-template" && data.version === 1 && data.settings && typeof data.settings === "object");
   for (const text of [data.name, data.description, data.author]) need(typeof templateText(text || "", "en") === "string");
   const {settings, partly} = filterSettings(data.settings, need);
-  const {malformed, ageMins, senders, texts, allows, paths, keyRules, forgedHops} = settings;
-  if (!malformed && !ageMins && ![senders, texts, allows, paths, keyRules, forgedHops].some(values => values.length)) {
+  const {malformed, ageMins, senders, texts, signatures, allows, paths, keyRules, forgedHops} = settings;
+  if (!malformed && !ageMins && ![senders, texts, signatures, allows, paths, keyRules, forgedHops].some(values => values.length)) {
     throw Error(T`Nothing in this template works on a companion.`);
   }
   return {name:data.name, description:data.description || "", author:templateText(data.author || "", "en"), settings, partly};
@@ -77,6 +92,7 @@ function templateLines(settings, have) {
       lines.push(["filter", kind, "add", pattern, secs, prob].join(" "));
     }
   }
+  for (const conditions of missing("sig", settings.signatures, one => one, RULE_PLACES, T`My signatures`)) lines.push("filter sig add " + conditions);
   for (const name of missing("allow", settings.allows, name => name, RULE_PLACES, T`Always show`)) lines.push("filter allow add " + name);
   for (const path of missing("path", settings.paths, path => path, RULE_PLACES, T`Repeaters`)) lines.push("filter path add " + path);
   for (const {prefix, secs} of missing("key", settings.keyRules, rule => rule.prefix, RULE_PLACES, T`Adverts of a node`)) {
@@ -92,12 +108,12 @@ function templateLines(settings, have) {
 }
 
 // What a template does, in words.
-function templateRows({malformed, ageMins, senders, texts, allows, paths, pathFirst, keyRules, forgedHops, forgedRun}) {
+function templateRows({malformed, ageMins, senders, texts, signatures, allows, paths, pathFirst, keyRules, forgedHops, forgedRun}) {
   const patterns = rules => rules.map(rule => rule.pattern.replace(/\\s/g, " ")).join(", ");
   return [
     [T`Hide broken messages`, malformed && T`Yes`],
     [T`Hide messages older than (minutes)`, ageMins],
-    [T`Senders`, patterns(senders)], [T`Text`, patterns(texts)], [T`Always show`, allows.join(", ")],
+    [T`Senders`, patterns(senders)], [T`Text`, patterns(texts)], [T`My signatures`, signatures.join(", ").replace(/\\s/g, " ")], [T`Always show`, allows.join(", ")],
     [T`Repeaters`, paths.join(", ") + (paths.length && pathFirst ? " · " + T`only in the first hops: ${pathFirst}` : "")],
     [T`Adverts of a node`, keyRules.map(rule => rule.prefix).join(", ")],
     [T`Made-up hops`, forgedHops.length && T`${forgedHops.length} hashes, ${forgedRun} in a row`]
@@ -172,7 +188,7 @@ function setupTemplates({bind, $, element, readings, confirmAction, isCurrent, c
   bind("templateApply", async () => {
     const {settings} = chosen, erase = $("templateErase").checked;
     if (erase && !await confirmAction(T`Erase all filter settings and rules on this radio, and set this template?`, T`Erase and apply`)) return;
-    const lines = templateLines(settings, erase ? {sender:[], text:[], allow:[], path:[], key:[], forged:[]} : await have());
+    const lines = templateLines(settings, erase ? {sender:[], text:[], sig:[], allow:[], path:[], key:[], forged:[]} : await have());
     try {
       if (erase) await cli("filter reset");
       for (const line of lines) await cli(line);

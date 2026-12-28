@@ -396,6 +396,21 @@ try {
           <small>^ in front means at the start, $ at the end means at the end. Upper and lower case count.</small>
           <button>Add text</button>
         </form>
+        <h4>My signatures</h4>
+        <ul id="sigRules"></ul>
+        <small id="sigFull" hidden>All 8 places are in use. Remove a rule to add another.</small>
+        <form id="sigForm" autocomplete="off">
+          <div class="pair">
+            <label>Name<input id="sigSender" data-bytes="15" placeholder="Bot*" autocapitalize="none" spellcheck="false"></label>
+            <label>Text in the message<input id="sigText" data-bytes="23" placeholder="^!ping" autocapitalize="none" spellcheck="false"></label>
+          </div>
+          <div class="pair">
+            <label>Start of the repeater ID<input id="sigPath" pattern="([0-9A-Fa-f]{2}){1,4}" maxlength="8" placeholder="A1B2" class="mono" autocapitalize="none" spellcheck="false"></label>
+            <label>Number of hops<input id="sigHops" pattern="[0-9]{1,2}(-[0-9]{1,2})?" placeholder="0-3"></label>
+          </div>
+          <small>Hides a message only when everything you fill in here matches. Leave the rest empty.</small>
+          <button>Add signature</button>
+        </form>
         <h4>Always show</h4>
         <ul id="allowRules"></ul>
         <small id="allowFull" hidden>All 8 places are in use. Remove a rule to add another.</small>

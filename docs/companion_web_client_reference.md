@@ -83,7 +83,7 @@ everyone on the network can ask for it, as an app on port 5000 always could.
 | Status | How this radio is doing, on one page: battery, how long it is on, how busy the air is, noise, last signal, sending time, packets, time on air, the busiest senders, network, memory and what the filter hid. The numbers follow every 10 seconds while the page is open. |
 | History | Graphs on the Status page of the last hour, day, 7 days and 30 days, see below. |
 | Default Region | The region that your messages carry, such as `nl-nh`. The name is enough: the key follows from it, as on a repeater. Names that start with `$` (private regions) are refused: repeaters cannot store a key for them yet. |
-| Message Filter | The [receive filter](companion_filter_reference.md) as a form, with counters. |
+| Message Filter | The [receive filter](companion_filter_reference.md) as a form, with counters. "My signatures" are rules with several conditions: a message is hidden only when all of them match. |
 | Filter Templates | Ready-made filter settings, see below. |
 | Screen and Buzzer, GPS, Battery | Forms for the board itself, under Settings. The page asks for them when you open Settings and shows only what the radio answers. See below. |
 | Save and Restore | The settings of the radio as a file, see below. |

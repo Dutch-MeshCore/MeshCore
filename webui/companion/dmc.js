@@ -61,6 +61,14 @@ function filterSummary(text) {
   return {on:match[1] === "on", dry:text.endsWith(" (dry-run)"), counts:match[2].split(" | ").map(part => part.split(": "))};
 }
 
+const RULE_KINDS = ["sender", "text", "sig", "allow", "path", "key"];
+
+// A signature in words: "sender=Bot* hops=0-3" -> "Name: Bot* · Number of hops: 0-3".
+function signatureText(conditions) {
+  const names = {sender:T`Name`, text:T`Text`, path:T`Repeater`, hops:T`Number of hops`};
+  return conditions.split(" ").map(part => names[part.split("=")[0]] + ": " + patternIn(part.slice(part.indexOf("=") + 1))).join(" · ");
+}
+
 // The rules of one kind, with their counts. cli: sends a line and resolves with the answer.
 async function filterRules(cli, kind) {
   const rules = [];
@@ -77,6 +85,11 @@ async function filterRules(cli, kind) {
     }
   } else for (let i = 1; i <= 8; i++) {
     const reply = await cli("filter " + kind + " get " + i);
+    if (kind === "sig") {
+      const [, hidden, pattern] = reply.match(/^(\d+) (.+)$/) || [];
+      if (pattern) rules.push({slot:i, pattern, hidden:Number(hidden)});
+      continue;
+    }
     const allowed = kind === "allow" && reply.match(/^(\d+) (.+)$/);
     const rule = allowed ? {passed:Number(allowed[1]), pattern:allowed[2]} : filterRule(reply);
     if (rule) rules.push(rule);
@@ -106,11 +119,11 @@ async function filterSwitches(cli) {
 async function readFilter(cli) {
   const {on, dry, malformed, age, first} = await filterSwitches(cli);
   const rules = {};
-  for (const kind of ["sender", "text", "allow", "path", "key"]) rules[kind] = await filterRules(cli, kind);
+  for (const kind of RULE_KINDS) rules[kind] = await filterRules(cli, kind);
   const {hashes, run} = await forgedHops(cli);
   const pattern = rule => rule.pattern, timed = ({pattern, secs, share}) => ({pattern, secs, prob:share});
   return {enabled:on, malformed, ageMins:age, pathFirst:first, senders:rules.sender.map(timed), texts:rules.text.map(timed),
-    allows:rules.allow.map(pattern), paths:rules.path.map(pattern), keyRules:rules.key.map(({pattern, secs}) => ({prefix:pattern, secs})),
+    signatures:rules.sig.map(pattern), allows:rules.allow.map(pattern), paths:rules.path.map(pattern), keyRules:rules.key.map(({pattern, secs}) => ({prefix:pattern, secs})),
     forgedHops:hashes, forgedRun:run, dry};
 }
 
@@ -132,7 +145,7 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
   const known = {};
 
   function ruleRow(kind, rule) {
-    const name = patternIn(rule.pattern), row = element("li", ""), text = element("div", "", "grow");
+    const name = rule.slot ? signatureText(rule.pattern) : patternIn(rule.pattern), row = element("li", ""), text = element("div", "", "grow");
     const parts = [];
     if (rule.secs !== undefined) parts.push(rule.secs ? T`Shows one per ${rule.secs} s` : T`Hides all`,
       ...(rule.share < 100 ? [T`${rule.share}% of the matches`] : []));
@@ -144,9 +157,9 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
     remove.setAttribute("aria-label", T`Remove ${name}`);
     row.append(text, remove);
     row.className = "bar";
-    remove.id = kind + "-remove-" + rule.pattern;
+    remove.id = kind + "-remove-" + (rule.slot || rule.pattern);
     return [row, () => bind(remove.id, async () => {
-      await cli("filter " + kind + " remove " + rule.pattern);
+      await cli("filter " + kind + " remove " + (rule.slot || rule.pattern));
       await loadRules(kind);
       return T`Rule removed.`;
     })];
@@ -192,8 +205,7 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
     $("filterDryNote").hidden = !$("filterDry").checked;
     const labels = {Malformed:T`Hidden as broken`, Age:T`Hidden by age`, Path:T`Hidden by repeater`, Sender:T`Hidden by sender`, Text:T`Hidden by text`};
     readings($("filterCounts"), [...counts.map(([name, count]) => [labels[name] || name, count]), [T`Hidden by made-up hops`, madeUp]]);
-    for (const kind of ["sender", "text", "allow", "path"]) await loadRules(kind);
-    await loadRules("key");
+    for (const kind of RULE_KINDS) await loadRules(kind);
   }
 
   if (filter) {
@@ -214,16 +226,29 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
       await loadFilter();
       return T`Filter updated.`;
     });
+    const short = field => {
+      const pattern = patternOut(field.value), limit = Number(field.dataset.bytes);
+      if (Companion.byteLength(pattern) > limit) throw Error(T`Too long. The radio keeps up to ${limit} bytes, and a space takes two.`);
+      return pattern;
+    };
     const added = () => $("filterOn").checked ? T`Rule added.` : T`Rule added. The filter itself is off.`;
     for (const kind of ["sender", "text", "allow"]) bind(kind + "Form", async () => {
-      const field = $(kind + "Pattern"), secs = $(kind + "Secs"), share = $(kind + "Share"), limit = Number(field.dataset.bytes);
-      const pattern = patternOut(field.value);
+      const field = $(kind + "Pattern"), secs = $(kind + "Secs"), share = $(kind + "Share"), pattern = short(field);
       if (!pattern) throw Error(T`Enter a name or text.`);
-      if (Companion.byteLength(pattern) > limit) throw Error(T`Too long. The radio keeps up to ${limit} bytes, and a space takes two.`);
       await cli("filter " + kind + " add " + pattern + (secs ? " " + (secs.value || 0) + " " + (share.value || 100) : ""));
       field.value = "";
       if (secs) secs.value = share.value = "";
       await loadRules(kind);
+      return added();
+    });
+    bind("sigForm", async () => {
+      const fields = {sender:$("sigSender"), text:$("sigText"), path:$("sigPath"), hops:$("sigHops")};
+      const values = {sender:short(fields.sender), text:short(fields.text), path:fields.path.value.trim(), hops:fields.hops.value.trim()};
+      const conditions = Object.entries(values).filter(([, value]) => value).map(pair => pair.join("="));
+      if (!conditions.length) throw Error(T`Fill in at least one field.`);
+      await cli("filter sig add " + conditions.join(" "));
+      for (const field of Object.values(fields)) field.value = "";
+      await loadRules("sig");
       return added();
     });
     bind("keyForm", async () => {
@@ -273,7 +298,7 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
     });
     // The patterns of each kind on the radio.
     const have = async () => {
-      for (const kind of ["sender", "text", "allow", "path", "key"]) await loadRules(kind);
+      for (const kind of RULE_KINDS) await loadRules(kind);
       await loadForged();
       return known;
     };

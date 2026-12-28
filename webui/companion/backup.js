@@ -125,8 +125,8 @@ function backupChanges(settings, now, room) {
       return parts.join(" · ");
     },
     tuning:({rx, airtime, auto}) => T`RX delay ${rx}, airtime factor ${auto ? T`automatic` : airtime}`,
-    filter({enabled, senders, texts, allows, paths, keyRules, forgedHops}) {
-      const count = [senders, texts, allows, paths, keyRules, forgedHops].reduce((sum, rules) => sum + rules.length, 0);
+    filter({enabled, senders, texts, signatures, allows, paths, keyRules, forgedHops}) {
+      const count = [senders, texts, signatures, allows, paths, keyRules, forgedHops].reduce((sum, rules) => sum + rules.length, 0);
       return (enabled ? T`On` : T`Off`) + ", " + T.count(count,"rule");
     }
   };
@@ -296,7 +296,7 @@ function setupBackup({link, read, bind, $, element, readings, confirmAction, not
       region:value => attempt(labels.region, () => request(cmd.setScope(value, value && Companion.regionKey(value)))),
       async filter({dry, ...rules}) {
         if (!await attempt(labels.filter, () => cli("filter reset"))) return;
-        const lines = templateLines(rules, {sender:[], text:[], allow:[], path:[], key:[], forged:[]});
+        const lines = templateLines(rules, {sender:[], text:[], sig:[], allow:[], path:[], key:[], forged:[]});
         if (dry) lines.unshift("filter dryrun on");
         for (const line of lines) await attempt(labels.filter, () => cli(line));
       },

@@ -8,7 +8,7 @@ const {readTemplate, templateLines, templateText} = require("../webui/companion/
 const file = (settings, more = {}) => JSON.stringify({type:"dmc-filter-template", version:1, id:"x", name:{en:"Name", nl:"Naam"},
   description:"What it does", author:"Me", minFirmware:"v1.19.0.1-dev", tags:[], settings:{enabled:true, ...settings}, ...more});
 const settings = (...args) => readTemplate(file(...args)).settings;
-const empty = {sender:[], text:[], allow:[], path:[], key:[], forged:[]};
+const empty = {sender:[], text:[], sig:[], allow:[], path:[], key:[], forged:[]};
 
 assert.equal(templateText({en:"Name", nl:"Naam"}, "nl"), "Naam");
 assert.equal(templateText({en:"Name", nl:"Naam"}, "de"), "Name");
@@ -25,12 +25,19 @@ assert.deepEqual(templateLines(all.settings, empty), ["filter malformed on", "fi
   "filter forged run 4", "filter forged add 011E,A1B2C3", "filter on"]);
 
 // What the radio has already stays as it is, with its own times.
-assert.deepEqual(templateLines(all.settings, {sender:["Bot*"], text:["^!ping\\sme"], allow:["PA1XYZ"], path:["A1B2"],
+assert.deepEqual(templateLines(all.settings, {sender:["Bot*"], text:["^!ping\\sme"], sig:[], allow:["PA1XYZ"], path:["A1B2"],
   key:["A1B2C3D4", "1122334455667788"], forged:["011E"]}), ["filter malformed on", "filter age 60", "filter path first 2",
   "filter sender add Ann 60 50", "filter forged run 4", "filter forged add A1B2C3", "filter on"]);
 // A template never turns off what the user turned on.
 assert.deepEqual(templateLines(settings({enabled:false, malformed:false, ageMins:0, pathFirst:0, texts:[{pattern:"x"}]}), empty),
   ["filter text add x 0 100"]);
+
+// A signature goes over as the radio writes it.
+const signed = settings({signatures:["sender=Bot* text=a=b\\sc path=A1B2 hops=0-3", "hops=0"]});
+assert.deepEqual(templateLines(signed, {...empty, sig:["hops=0"]}), ["filter sig add sender=Bot* text=a=b\\sc path=A1B2 hops=0-3", "filter on"]);
+for (const wrong of ["", "sender=", "who=me", "sender=a sender=b", "sender=a\nreboot", "text=" + "x".repeat(24), "path=A1B", "hops=a", "text=a  hops=1", 7]) {
+  assert.throws(() => settings({signatures:[wrong]}), {message:"This is not a filter template, or it is damaged."}, JSON.stringify(wrong));
+}
 
 // No room: before anything is sent.
 const seven = Array.from({length:7}, (_, i) => "Own" + i);

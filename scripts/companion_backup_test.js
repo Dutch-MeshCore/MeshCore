@@ -14,7 +14,7 @@ const settings = {name:"Trailhead",
   tuning:{rx:0, airtime:9, auto:true}, region:"nl-ut",
   channels:[{name:"Public", secret:Companion.publicChannelKey}, {name:"The crew", secret}],
   contacts:[{key, name:"Caf\u00e9", type:2, flags:3, path:"a1b2,c3d4", lat:52.09, lon:-5.12, advert:1700000000}],
-  filter:{enabled:true, malformed:true, ageMins:60, pathFirst:1, senders:[{pattern:"spam*", secs:0, prob:100}], texts:[],
+  filter:{enabled:true, malformed:true, ageMins:60, pathFirst:1, senders:[{pattern:"spam*", secs:0, prob:100}], texts:[], signatures:["text=win hops=0-3"],
     allows:["River"], paths:["A1"], keyRules:[{prefix:"A1B2C3D4", secs:60}], forgedHops:["011E"], forgedRun:3, dry:true}};
 
 // What goes in comes out, without anything about a key.
@@ -89,6 +89,6 @@ assert.equal(rows({contacts:[...settings.contacts, {...settings.contacts[0], key
   "1 new, 1 already on this radio. There is room for 0.");
 // This radio is no contact of itself.
 assert.equal(rows({contacts:[{...settings.contacts[0], key:"63".repeat(32)}]}, none).contacts, "same");
-assert.equal(rows({filter:{...settings.filter, enabled:false, texts:settings.filter.senders}}, none).filter, "On, 5 rules \u2192 Off, 6 rules");
+assert.equal(rows({filter:{...settings.filter, enabled:false, texts:settings.filter.senders}}, none).filter, "On, 6 rules \u2192 Off, 7 rules");
 
 console.log("Save and Restore passed.");

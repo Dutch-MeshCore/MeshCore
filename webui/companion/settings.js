@@ -574,6 +574,7 @@ function localCommands({fem, buzzer, screen} = {}) {
     ["filter text remove ","Unblock a text"], ["filter text get ","One rule in full, 1 to 8"],
     ["filter dryrun","Count only, or hide too"], ["filter dryrun on","Only count, hide nothing"],
     ["filter dryrun off","Hide what the rules match"],
+    ["filter sig list","My signatures"], ["filter sig add ","Add signature"], ["filter sig remove ","Remove signature"],
     ["filter allow list","Senders that always show"], ["filter allow add ","Always show a sender"],
     ["filter allow remove ","No longer always show a sender"], ["filter path first","Hops that path rules look at"],
     ["filter path first ","1 to 3, or off"], ["filter forged list","Made-up hops"],
