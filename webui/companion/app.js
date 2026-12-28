@@ -6,7 +6,7 @@
   const $ = id => document.getElementById(id);
   const main = document.querySelector("main");
   const now = () => Math.floor(Date.now() / 1000);
-  const stamp = time => new Date(time * 1000).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"});
+  const stamp = time => new Date(time * 1000).toLocaleString(T.locale, {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"});
   const contacts = new Map(), discovered = new Map(), pending = new Map();
   let slots = [], self, archive, device, firmware, active, link, reconnect, delay = 1, generation = 0;
   let roomChat = false;
@@ -76,7 +76,7 @@
     document.documentElement.dataset.theme = theme;
     const next = theme === "light" ? "dark" : "light";
     for (const button of document.querySelectorAll(".theme")) {
-      button.title = "Switch to " + next + " mode";
+      button.title = T("Switch to " + next + " mode");
       button.setAttribute("aria-label", button.title);
       button.replaceChildren(icon(next === "light" ? "sun" : "moon"));
       if (!button.classList.contains("plain")) button.append(button.title);
@@ -174,10 +174,10 @@
   }
 
   const apiErrors = {
-    bad_password:"Incorrect web password.",
-    password_unavailable:"Web login is disabled. Check the radio’s USB console.",
-    ws_unavailable:"The radio’s WebSocket listener is unavailable.",
-    tickets_full:"Too many connection attempts. Wait 30 seconds and try again."
+    bad_password:T`Incorrect web password.`,
+    password_unavailable:T`Web login is disabled. Check the radio’s USB console.`,
+    ws_unavailable:T`The radio’s WebSocket listener is unavailable.`,
+    tickets_full:T`Too many connection attempts. Wait 30 seconds and try again.`
   };
 
   async function api(endpoint, body) {
@@ -190,9 +190,9 @@
       // Another server, like the update page, answers without JSON.
       const result = response.ok ? await response.json() : await response.json().catch(() => ({}));
       if (!response.ok || !result.ok) {
-        const message = result.retry_s ? "Too many attempts. Try again in " + result.retry_s + " seconds."
-          : apiErrors[result.error] || (response.status === 404 ? "The radio shows its update page."
-            : "Session unavailable. Log in again.");
+        const message = result.retry_s ? T`Too many attempts. Try again in ${result.retry_s} seconds.`
+          : apiErrors[result.error] || (response.status === 404 ? T`The radio shows its update page.`
+            : T`Session unavailable. Log in again.`);
         throw Object.assign(Error(message), {status:response.status});
       }
       return result;
@@ -258,19 +258,19 @@
       this.updating = line !== undefined && !failed;
       this.other = line === "OTA: started by another client";
       this.watch();
-      if (failed) notice("The update failed: " + line.slice(5),true);
+      if (failed) notice(T`The update failed: ${line.slice(5)}`,true);
       this.arm?.();
       clearTimeout(this.quiet);
       const box = $("update"), [title, last, button] = box.children;
       box.hidden = !this.updating;
       if (!this.updating) return;
-      title.textContent = "Updating the radio";
+      title.textContent = T`Updating the radio`;
       last.textContent = line;
       button.hidden = true;
       // The radio may be gone, or still busy. Let the user decide.
       this.quiet = setTimeout(() => {
         if (link !== this) return;
-        title.textContent = "No news from the radio for 3 minutes";
+        title.textContent = T`No news from the radio for 3 minutes`;
         button.hidden = false;
       },180000);
       // The last line of ESP32Board.cpp. The restart does not close the socket.
@@ -296,14 +296,14 @@
     request(data, ...expected) {
       const next = this.tail.then(() => new Promise((resolve, reject) => {
         if (link !== this || this.socket.readyState !== WebSocket.OPEN) {
-          reject(Error("Radio disconnected."));
+          reject(Error(T`Radio disconnected.`));
           return;
         }
         const rows = [];
         let timer;
         const reset = () => {
           clearTimeout(timer);
-          if (!this.updating) timer = setTimeout(() => this.fail(Error("Radio timed out.")), 10000);
+          if (!this.updating) timer = setTimeout(() => this.fail(Error(T`Radio timed out.`)), 10000);
         };
         this.arm = reset;
         const finish = (error, value) => {
@@ -315,9 +315,9 @@
         this.abort = finish;
         this.receive = frame => {
           if (frame.code === 1 || frame.code === 15) {
-            const reason = ["", "Unsupported command", "Entry not found", "Radio queue or storage full",
-              "Radio busy", "Storage error", "Invalid setting or earlier device time"][frame.error];
-            finish(Object.assign(Error(reason || "Command rejected."), {radio:frame.error, disabled:frame.code === 15}));
+            const reason = ["", T`Unsupported command`, T`Entry not found`, T`Radio queue or storage full`,
+              T`Radio busy`, T`Storage error`, T`Invalid setting or earlier device time`][frame.error];
+            finish(Object.assign(Error(reason || T`Command rejected.`), {radio:frame.error, disabled:frame.code === 15}));
           } else if (data[0] === 4 && (frame.code === 2 || frame.code === 3)) {
             if (frame.code === 3) rows.push(frame);
             reset();
@@ -386,7 +386,7 @@
           contact = messageContact(message);
         }
         if (message.status !== "Sent" || !archive.order.has(message)) return this.settle(message);
-        if (!contact) throw Error("Contact no longer available.");
+        if (!contact) throw Error(T`Contact no longer available.`);
         const path = storedPath(contact);
         const response = await this.request(cmd.direct(message.id,message.time,message.body,attempt), 6);
         message.attempt = attempt;
@@ -439,7 +439,7 @@
       } else if (frame.code === 0x8e) {
         receiveNearby(frame);
       } else if (frame.code === 0x90) {
-        notice("Contact storage full. Remove a contact to make space.", true);
+        notice(T`Contact storage full. Remove a contact to make space.`, true);
       } else if ([0x80,0x81,0x8a,0x8f].includes(frame.code)) {
         if (frame.code === 0x8a) discovered.set(frame.key, frame);
         this.refreshContact(frame.key).catch(error => notice(error.message, true));
@@ -449,7 +449,7 @@
     async lookup(key) {
       try {
         const contact = await this.request(cmd.lookup(key), 3);
-        if (contact.key !== key) throw Error("The radio returned a different public key.");
+        if (contact.key !== key) throw Error(T`The radio returned a different public key.`);
         return contact;
       } catch (error) {
         if (error.radio !== 2) throw error;
@@ -578,7 +578,7 @@
       self = await this.start();
       await this.syncClock();
       await this.restoreHistory(self.key);
-      $("status").textContent = "Loading contacts and channels…";
+      $("status").textContent = T`Loading contacts and channels…`;
       const rows = await this.request(cmd.contacts(), 4);
       contacts.clear();
       for (const row of rows) {
@@ -634,7 +634,7 @@
       $("update").hidden = !this.updating;
       if (moved.length) notice([...(kept ? [$("notice").textContent] : []), ...moved].join(" "),true,kept);
       else if (!kept) notice();
-      $("status").textContent = "Connected";
+      $("status").textContent = T`Connected`;
       $("status").classList.add("online");
       document.querySelector("nav").hidden = false;
       show("chats");
@@ -651,8 +651,8 @@
           const air = meter.add(await this.request(cmd.stats(1), 24), Date.now());
           if (!air || link !== this) return;
           $("air").hidden = false;
-          $("air").title = "Air in use over the last " + countLabel(air.minutes,"minute") + ": " + air.used + "%. This radio sent " + air.sent + "%.";
-          $("air").firstElementChild.textContent = "Air " + air.used + "%";
+          $("air").title = T`Air in use over the last ${countLabel(air.minutes,"minute")}: ${air.used}%. This radio sent ${air.sent}%.`;
+          $("air").firstElementChild.textContent = T`Air ${air.used}%`;
           $("air").querySelector("b").style.width = air.used + "%";
           $("air").classList.toggle("busy",air.used >= 25);
         } catch (error) {
@@ -666,7 +666,7 @@
   }
 
   function request(...args) {
-    if (!link) throw Error("Wait for the radio to reconnect.");
+    if (!link) throw Error(T`Wait for the radio to reconnect.`);
     return link.request(...args);
   }
 
@@ -701,21 +701,21 @@
     $("loginError").textContent = message;
   }
 
-  const waitingText = () => ({restart:"The radio is restarting", update:"Waiting for the radio"})[waiting];
+  const waitingText = () => ({restart:T`The radio is restarting`, update:T`Waiting for the radio`})[waiting];
 
   // reason: why the radio refused, if it answered.
-  function retry(code, reason = "Disconnected.") {
-    if (code === 1008) return signIn("Your session ended. Log in again.");
+  function retry(code, reason = T`Disconnected.`) {
+    if (code === 1008) return signIn(T`Your session ended. Log in again.`);
     if (code === 4001) {
       // The radio can take 40 s to notice that this browser's old connection died.
-      showError("All browser places on this radio are in use. Trying again every 15 s.");
+      showError(T`All browser places on this radio are in use. Trying again every 15 s.`);
       reconnect = setTimeout(connect, 15000);
       return;
     }
     // About a minute without the radio is no longer a restart. An update can take three.
     if (waiting === "restart" ? delay === 60 : Date.now() - waitingSince > 180000) waiting = "";
     offline();
-    $("status").textContent = waitingText() || reason + " Retrying in " + delay + " s…";
+    $("status").textContent = waitingText() || T`${reason} Retrying in ${delay} s…`;
     reconnect = setTimeout(connect, delay * 1000);
     delay = Math.min(waiting === "update" ? 15 : 60, delay * 2);
   }
@@ -723,7 +723,7 @@
   function upgradeFailed(retried) {
     if (!retried) connect(true);
     else if (worked) retry();
-    else showError("Could not open a WebSocket to the radio.");
+    else showError(T`Could not open a WebSocket to the radio.`);
   }
 
   // Another tab uses the radio now. Resolves when this one has stopped.
@@ -738,7 +738,7 @@
     // The radio counts the message it is sending as read. Store it before the other tab reads the history.
     current.leaving = true;
     await Promise.race([current.drained, new Promise(resolve => setTimeout(resolve,1000))]);
-    current.abort?.(Error("Radio disconnected."));
+    current.abort?.(Error(T`Radio disconnected.`));
     current.socket.close();
     pending.clear();
     if (link === current) link = null;
@@ -759,7 +759,7 @@
     $("login").hidden = $("elsewhere").hidden = true;
     main.hidden = false;
     offline();
-    $("status").textContent = waitingText() || "Connecting…";
+    $("status").textContent = waitingText() || T`Connecting…`;
     try {
       const session = await api("session");
       if (attempt !== generation) return;
@@ -787,7 +787,7 @@
         clearTimeout(timer);
         current.admin?.close();
         const restart = current.restart?.();
-        if (!restart) current.abort?.(Error("Radio disconnected."));
+        if (!restart) current.abort?.(Error(T`Radio disconnected.`));
         if (attempt !== generation) return;
         pending.clear();
         link = null;
@@ -796,8 +796,8 @@
           waitingSince = Date.now();
         }
         clearTimeout(current.rebooting);
-        if (restart === 51) showError("Reset requested. Check the USB console before reconnecting.");
-        else if (restart === "poweroff") showError("Power off requested. Turn the radio on before reconnecting.");
+        if (restart === 51) showError(T`Reset requested. Check the USB console before reconnecting.`);
+        else if (restart === "poweroff") showError(T`Power off requested. Turn the radio on before reconnecting.`);
         else if (opened || event.code === 4001) retry(event.code);
         else upgradeFailed(retried);
       };
@@ -813,7 +813,7 @@
 
   submit("login", async () => {
     if (location.protocol !== "http:") {
-      $("loginError").textContent = "Open the radio over HTTP on a trusted network.";
+      $("loginError").textContent = T`Open the radio over HTTP on a trusted network.`;
       return;
     }
     $("loginError").textContent = "";
@@ -844,15 +844,15 @@
     offline();
     link?.socket.close();
     link = null;
-    $("status").textContent = "Logging out…";
+    $("status").textContent = T`Logging out…`;
     try {
       await api("logout");
       location.reload();
     } catch (error) {
       // The update page of the radio has the port of the login and stays until a restart.
       $("status").textContent = error.status === 404
-        ? "Disconnected. The login could not be ended on the radio. It ends when the radio restarts."
-        : "Could not end session. Try logging out again.";
+        ? T`Disconnected. The login could not be ended on the radio. It ends when the radio restarts.`
+        : T`Could not end session. Try logging out again.`;
     }
   });
 
@@ -896,7 +896,7 @@
   const channelUsed = slot => slot.name || !/^0+$/.test(slot.secret);
   function targets() {
     const entries = new Map();
-    for (const slot of slots.filter(channelUsed)) entries.set(slot.index, slot.name || "Channel " + slot.index);
+    for (const slot of slots.filter(channelUsed)) entries.set(slot.index, slot.name || T`Channel ${slot.index}`);
     for (const contact of [...contacts.values()].sort((a,b) => byFavorite(a,b) || byName(a,b))) entries.set(prefix(contact), contactNameOf(contact));
     return entries;
   }
@@ -910,21 +910,21 @@
     return saved;
   }
 
-  const types = ["Unknown", "Companion", "Repeater", "Room Server", "Sensor"];
+  const types = [T`Unknown`, T`Companion`, T`Repeater`, T`Room Server`, T`Sensor`];
   const contactNameOf = contact => contact.name || prefix(contact);
-  const countLabel = (count, noun) => count + " " + noun + (count === 1 ? "" : "s");
+  const countLabel = T.count;
   const favorite = contact => !!(contact.flags & 1);
   const byFavorite = (a,b) => Number(favorite(b)) - Number(favorite(a));
   const byName = (a,b) => contactNameOf(a).localeCompare(contactNameOf(b));
-  const timeFormat = new Intl.DateTimeFormat([], {hour:"numeric", minute:"2-digit"});
-  const dateFormat = new Intl.DateTimeFormat([], {month:"short", day:"numeric", year:"numeric"});
+  const timeFormat = new Intl.DateTimeFormat(T.locale, {hour:"numeric", minute:"2-digit"});
+  const dateFormat = new Intl.DateTimeFormat(T.locale, {month:"short", day:"numeric", year:"numeric"});
   const timeOnly = time => timeFormat.format(time*1000);
   const day = time => dateFormat.format(time*1000);
   const hops = path => countLabel(path & 63, "hop");
-  const route = contact => !storedPath(contact) ? "Unknown" : contact.path & 63 ? hops(contact.path) : "Direct";
+  const route = contact => !storedPath(contact) ? T`Unknown` : contact.path & 63 ? hops(contact.path) : T`Direct`;
   function badge(type) {
     const channel = type === "channel";
-    const name = channel ? "Channel" : types[type] || types[0];
+    const name = channel ? T`Channel` : types[type] || types[0];
     const mark = element("span", "", "badge role-" + type);
     mark.title = name;
     mark.append(icon(channel ? "hash" : ["person","person","tower","room","sensor"][type] || "person"),
@@ -939,7 +939,7 @@
     for (const [id, thread] of archive.chats) {
       if (thread.archived) continue;
       total += thread.unread;
-      if (!entries.has(id) && thread.messages.length) entries.set(id, thread.label || "Unknown " + id);
+      if (!entries.has(id) && thread.messages.length) entries.set(id, thread.label || T`Unknown ${id}`);
     }
     $("unread").textContent = total || "";
     $("clearFilter").hidden = !$("filter").value;
@@ -954,7 +954,7 @@
       // By arrival, because sender clocks can disagree.
       const latest = ([id]) => archive.chats.get(id)?.messages.at(-1)?.seq || 0;
       rows.sort((a,b) => latest(b) - latest(a));
-      const heading = element("h3", group ? "Channels" : "Contacts");
+      const heading = element("h3", group ? T`Channels` : T`Contacts`);
       heading.append(element("span", rows.length));
       list.append(heading);
       for (const [id,name] of rows) {
@@ -968,15 +968,15 @@
         const top = element("span", "", "line");
         const slot = group && slots[id];
         const duplicate = slot && sameName(slot.name,id);
-        const title = element("strong", duplicate ? name + " · Slot " + id : name);
+        const title = element("strong", duplicate ? T`${name} · Slot ${id}` : name);
         top.append(title);
         if (contact && favorite(contact)) {
           const star = icon("star");
           star.classList.add("star");
-          top.append(star, element("span", "Favorite", "sr"));
+          top.append(star, element("span", T`Favorite`, "sr"));
         }
-        const preview = last ? (last.mine ? "You · " : "") + last.body :
-          contact ? types[type] + " · " + route(contact) : "No messages yet";
+        const preview = last ? (last.mine ? T`You · ` : "") + last.body :
+          contact ? types[type] + " · " + route(contact) : T`No messages yet`;
         const bottom = element("span", "", "line");
         bottom.append(element("small", preview));
         if (last) {
@@ -993,14 +993,14 @@
         if (focused === id) item.focus({preventScroll:true});
       }
     }
-    if (!list.childElementCount) list.append(element("p", filter ? "No matching chats. Try a shorter name." : "Add a channel or wait for a contact advert."));
+    if (!list.childElementCount) list.append(element("p", filter ? T`No matching chats. Try a shorter name.` : T`Add a channel or wait for a contact advert.`));
   }
 
   function openChat(id, origin, manage = false) {
     if (active !== id) firstNew = undefined;
     active = id;
     chatOrigin = origin;
-    $("back").setAttribute("aria-label",origin ? "Back to " + origin.page : "All chats");
+    $("back").setAttribute("aria-label",origin ? T("Back to " + origin.page) : T`All chats`);
     roomChat = !manage;
     $("body").value = id === undefined ? "" : archive.chat(id).draft;
     $("names").replaceChildren();
@@ -1023,7 +1023,7 @@
   }
   function mention(name, style, text) {
     const button = element("button", text || name, "inline " + style);
-    button.title = (text ? text + " to " : "Mention ") + name;
+    button.title = text ? T`Reply to ${name}` : T`Mention ${name}`;
     button.setAttribute("aria-label", button.title);
     button.onclick = () => tag(name);
     return button;
@@ -1070,7 +1070,7 @@
     const matches = [self,...contacts.values(),...discovered.values()]
       .filter(c => c.key.startsWith(hash));
     const names = matches.map(contactNameOf);
-    return names.length > 1 ? "Ambiguous · " + names.join(" / ") : names[0];
+    return names.length > 1 ? T`Ambiguous · ${names.join(" / ")}` : names[0];
   }
 
   function resolveHash(hash) {
@@ -1079,11 +1079,11 @@
   }
 
   function pathList(hashes) {
-    if (!hashes.length) return element("small","Zero Hop");
+    if (!hashes.length) return element("small",T`Zero Hop`);
     const list = element("ol","");
     for (const hash of hashes) {
       const item = element("li","");
-      item.append(element("code",hash),element("span",hashNames(hash) || "Unknown node"));
+      item.append(element("code",hash),element("span",hashNames(hash) || T`Unknown node`));
       list.append(item);
     }
     return list;
@@ -1091,23 +1091,23 @@
 
   function pathLabel(message) {
     const count = message.receptions?.length;
-    const route = message.path === undefined ? "" : message.path === 255 ? "Direct" : hops(message.path);
+    const route = message.path === undefined ? "" : message.path === 255 ? T`Direct` : hops(message.path);
     // No count at all when no radio log matched the message.
     if (!(count > 1)) return route;
     // Hops are for the copy the radio delivered; the count covers every copy heard.
-    return (route ? route + " · " : "") + count + " paths" + (typeof message.id === "string" ? " (inferred)" : "");
+    return T`${(route ? route + " · " : "") + count} paths` + (typeof message.id === "string" ? T` (inferred)` : "");
   }
 
   function heardRoute({path,hop,direct}, mine) {
     const route = container("heardRoute"), hashes = path ? path.split(".") : [];
     if (direct && mine) {
-      route.append("Via " + (hop ? resolveHash(hop) : "unknown node"));
+      route.append(T`Via ${hop ? resolveHash(hop) : T`unknown node`}`);
       if (hashes.length) route.append(" → ");
-    } else if (direct && hashes.length) route.append("Remaining route · ");
-    else if (!hashes.length) route.append(direct ? "Final leg · no hops left" : "No repeaters");
+    } else if (direct && hashes.length) route.append(T`Remaining route · `);
+    else if (!hashes.length) route.append(direct ? T`Final leg · no hops left` : T`No repeaters`);
     for (const [i,hash] of hashes.entries()) {
       if (i) route.append(" → ");
-      route.append(element("code",hash), " ", element("span",hashNames(hash) || "Unknown node"));
+      route.append(element("code",hash), " ", element("span",hashNames(hash) || T`Unknown node`));
     }
     return route;
   }
@@ -1116,11 +1116,11 @@
     const rows = message.receptions, group = typeof message.id === "number";
     if (!rows?.length) {
       if (message.rx) {
-        box.append(element("h3","Saved path"),pathList(message.rx.hashes),
-          element("small","Inferred from packet details and arrival time. No packet hash was saved."));
+        box.append(element("h3",T`Saved path`),pathList(message.rx.hashes),
+          element("small",T`Inferred from packet details and arrival time. No packet hash was saved.`));
       } else {
-        box.append(element("p",message.offline ? "Received while disconnected; no path data" :
-          "No matching RX log for this message."));
+        box.append(element("p",message.offline ? T`Received while disconnected; no path data` :
+          T`No matching RX log for this message.`));
       }
       return box;
     }
@@ -1131,25 +1131,24 @@
       heading.setAttribute("aria-live","polite");
       box.replaceChildren(heading);
       if (message.packetHash) {
-        const id = element("small","Message ID · ");
+        const id = element("small",T`Message ID · `);
         id.append(element("code",message.packetHash,"packetHash"));
         box.append(id);
       }
       if (!group) {
-        box.append(element("small","Inferred from address prefixes, packet length, route and timing. " +
-          (message.mine ? "Only an acknowledgment confirms delivery." : "The radio omits the packet hash from the direct message.")));
+        box.append(element("small",T`Inferred from address prefixes, packet length, route and timing. ${message.mine ? T`Only an acknowledgment confirms delivery.` : T`The radio omits the packet hash from the direct message.`}`));
       }
       list = element("ol","","receptions");
       box.append(list);
-      if (group && message.mine) box.append(element("small","A repeat shows forwarding. It doesn’t confirm delivery."));
+      if (group && message.mine) box.append(element("small",T`A repeat shows forwarding. It doesn’t confirm delivery.`));
     }
     // Keep the live heading, other routes and any fetched advert in place.
-    box.querySelector("h3").textContent = "Heard via " + countLabel(rows.length, "path");
+    box.querySelector("h3").textContent = T`Heard via ${countLabel(rows.length, "path")}`;
     for (let i = list.childElementCount; i < rows.length; i++) {
       const {direct,snr,rssi,at} = rows[i];
       const item = element("li",""), title = container("bar");
-      title.append(element("strong",direct ? "Direct" : "Flood","grow"),
-        element("small",i ? "+" + ((at-rows[0].at)/1000).toFixed(2) + " s" : "First heard"));
+      title.append(element("strong",direct ? T`Direct` : T`Flood`,"grow"),
+        element("small",i ? "+" + ((at-rows[0].at)/1000).toFixed(2) + " s" : T`First heard`));
       item.append(title,heardRoute(rows[i],message.mine),element("small","SNR " + snr + " dB · RSSI " + rssi + " dBm"));
       list.append(item);
     }
@@ -1158,32 +1157,32 @@
 
   function viewPath(message, sender) {
     const box = $("pathInfo"), contact = messageContact(message);
-    const summary = [message.path === 255 ? "Direct" : hops(message.path)];
-    if (message.snr != null) summary.push("Final SNR " + message.snr + " dB");
+    const summary = [message.path === 255 ? T`Direct` : hops(message.path)];
+    if (message.snr != null) summary.push(T`Final SNR ${message.snr} dB`);
     if (message.rx) summary.push("RSSI " + message.rx.rssi + " dBm");
     box.replaceChildren(element("p",(sender || contact?.name || message.id) + " → " + self.name),
       element("small",summary.join(" · ")),renderReceptions(message));
     const out = message.outPath || (contact && storedPath(contact));
     if (out || contact) {
       const name = contact?.name || sender || message.id;
-      box.append(element("h3","Other routes · " + name));
-      if (typeof message.id === "number") box.append(element("small","Contact matched by sender name only."));
-      if (out) box.append(element("small",message.outPath ? "Outbound path when saved" : "Current outbound path"),pathList(out));
+      box.append(element("h3",T`Other routes · ${name}`));
+      if (typeof message.id === "number") box.append(element("small",T`Contact matched by sender name only.`));
+      if (out) box.append(element("small",message.outPath ? T`Outbound path when saved` : T`Current outbound path`),pathList(out));
       if (contact) {
         const info = element("div","");
         info.setAttribute("role","status");
-        const button = action("Advert Path",async () => {
+        const button = action(T`Advert Path`,async () => {
           try {
             const data = await request(cmd.advertPath(contact.key),22);
-            info.replaceChildren(element("small","Last advert · " + stamp(data.time)),pathList(data.hashes));
+            info.replaceChildren(element("small",T`Last advert · ${stamp(data.time)}`),pathList(data.hashes));
           } catch (error) {
-            info.textContent = error.radio === 2 ? "No recent advert path." : error.message;
+            info.textContent = error.radio === 2 ? T`No recent advert path.` : error.message;
           }
         });
         box.append(button,info);
       }
     }
-    openPath(message,"Message path");
+    openPath(message,T`Message path`);
   }
 
   function openPath(message, title) {
@@ -1216,31 +1215,31 @@
 
   function delivery(meta, message) {
     const {status,receptions:repeats,id} = message;
-    meta.replaceChildren(timeOnly(message.time) + " · " + status);
+    meta.replaceChildren(timeOnly(message.time) + " · " + T(status));
     let retry = status === "Failed" || status === "Send uncertain";
-    if (message.attempt) meta.append(" · try " + (message.attempt + 1));
+    if (message.attempt) meta.append(T` · try ${message.attempt + 1}`);
     if (repeats?.length) {
-      const label = "heard " + countLabel(repeats.length, "repeat");
-      const button = element("button",label + (typeof id === "string" ? " (inferred)" : ""),"inline path");
+      const label = T`heard ${countLabel(repeats.length, "repeat")}`;
+      const button = element("button",label + (typeof id === "string" ? T` (inferred)` : ""),"inline path");
       button.setAttribute("aria-haspopup","dialog");
-      button.title = "View repeat details";
+      button.title = T`View repeat details`;
       button.onclick = () => {
         $("pathInfo").replaceChildren(renderReceptions(message));
-        openPath(message,"Heard repeats");
+        openPath(message,T`Heard repeats`);
       };
       meta.append(" · ",button);
     } else if (repeats) {
       const listening = link?.watching.has(message);
-      meta.append(listening ? " · listening for repeats…" : " · no repeats heard");
+      meta.append(listening ? T` · listening for repeats…` : T` · no repeats heard`);
       retry = !listening && status !== "Confirmed";
     } else if (message.sentAt) {
       // A zero-hop DM has no repeater. Oversize packets get no RX log.
-      if (message.outPath?.length !== 0) meta.append(" · too long to track repeats");
+      if (message.outPath?.length !== 0) meta.append(T` · too long to track repeats`);
       retry = status !== "Confirmed" && !link?.watching.has(message) &&
         (typeof id === "number" || status === "Sent · no confirmation");
     }
     if (retry && !$("compose").hidden) {
-      meta.append(" · ",action("Resend",() => send(id,message.body,true),"inline resend"));
+      meta.append(" · ",action(T`Resend`,() => send(id,message.body,true),"inline resend"));
     }
   }
 
@@ -1275,24 +1274,24 @@
     log.replaceChildren();
     if (opened) {
       const group = typeof active === "number";
-      $("title").textContent = target || archive.chat(active).label || "Unknown " + active;
+      $("title").textContent = target || archive.chat(active).label || T`Unknown ${active}`;
       if (contact?.name && !admin) {
         const restore = $("title").contains(document.activeElement);
         $("title").replaceChildren(mention(contact.name,"contactName"));
         if (restore) $("title").firstChild.focus({preventScroll:true});
       }
-      $("route").textContent = group ? (slots[active] ? slotLabel(slots[active]) : "Channel · Slot " + active) :
-        contact ? types[contact.type] + " · " + route(contact) : "Contact unavailable";
+      $("route").textContent = group ? (slots[active] ? slotLabel(slots[active]) : T`Channel · Slot ${active}`) :
+        contact ? types[contact.type] + " · " + route(contact) : T`Contact unavailable`;
       const actions = $("chatActions");
       const focus = [...actions.children].indexOf(document.activeElement);
       actions.replaceChildren();
       if (contact) actions.append(starButton(contact));
-      if (contact?.type === 3) actions.append(action(admin ? "Chat" : "Manage",() => {
+      if (contact?.type === 3) actions.append(action(admin ? T`Chat` : T`Manage`,() => {
         roomChat = admin;
         renderChat();
         if (roomChat) $("body").focus();
       }));
-      if (target) actions.append(control("chatInfo", group ? "Channel info" : "Contact info", target,
+      if (target) actions.append(control("chatInfo", group ? T`Channel info` : T`Contact info`, target,
         () => group ? viewRecord("channels",active) : viewRecord("contacts",contact.key)));
       if (focus >= 0) actions.children[focus]?.focus({preventScroll:true});
       if (admin) return renderThreads();
@@ -1306,10 +1305,10 @@
       for (const message of thread.messages) {
         const sent = day(message.time);
         if (sent !== date) {
-          log.append(element("div", sent === today ? "Today" : sent, "date"));
+          log.append(element("div", sent === today ? T`Today` : sent, "date"));
           date = sent;
         }
-        if (message.seq === firstNew) log.append(element("div", "New", "date new"));
+        if (message.seq === firstNew) log.append(element("div", T`New`, "date new"));
         const row = element("div", "", message.mine ? "message mine" : "message");
         row.dataset.seq = message.seq;
         const split = senderEnd(message);
@@ -1320,21 +1319,21 @@
         if (message.status) delivery(meta,message);
         if (message.path !== undefined) {
           const path = element("button",pathLabel(message),"inline path");
-          path.title = "View message path";
+          path.title = T`View message path`;
           path.setAttribute("aria-haspopup","dialog");
           path.onclick = () => viewPath(message,group ? sender : contact?.name);
           meta.append(" · ",path);
         }
         if (message.snr != null) meta.append(" · SNR " + message.snr + " dB");
-        if (split > 0 && target) meta.append(" · ",mention(sender,"reply","Reply"));
+        if (split > 0 && target) meta.append(" · ",mention(sender,"reply",T`Reply`));
         row.append(meta);
         log.append(row);
         const kind = ["sender","reply"].find(name => focused.classList.contains(name));
         if (row.dataset.seq === messageFocus) row.querySelector(kind ? "." + kind : ".path, .resend")?.focus({preventScroll:true});
       }
-      if (!thread.messages.length) log.append(element("p", "No messages yet."));
+      if (!thread.messages.length) log.append(element("p", T`No messages yet.`));
     } else {
-      log.append(container("empty", icon("chats"), element("h2", "Choose a chat"), element("p", "Select a channel or contact to read and send messages.")));
+      log.append(container("empty", icon("chats"), element("h2", T`Choose a chat`), element("p", T`Select a channel or contact to read and send messages.`)));
     }
     log.scrollTop = !scroll || nearEnd ? log.scrollHeight : previous;
     // More new messages than fit: start at the first one.
@@ -1403,7 +1402,7 @@
     const group = typeof id === "number";
     const change = group && await checkSlot(id);
     if (change) {
-      throw Error(change.text + " Nothing was sent." + (change.renamed ? " Check the name and send again." : change.draft));
+      throw Error(T`${change.text} Nothing was sent.${change.renamed ? T` Check the name and send again.` : change.draft}`);
     }
     const thread = archive.chat(id);
     // Same-second copies otherwise produce identical packets and ACKs.
@@ -1440,7 +1439,7 @@
     } catch (error) {
       archive.status(message,error.radio != null || error.disabled ? "Failed" : "Send uncertain");
       // There is no Resend under Archived threads, so say where the message is.
-      if (message.archived) error.message += " Your message is with the old channel, under Archived threads.";
+      if (message.archived) error.message += T` Your message is with the old channel, under Archived threads.`;
       // The history was cleared meanwhile, so no bubble keeps the text.
       else if (!archive.order.has(message)) {
         const current = archive.chat(id);
@@ -1455,7 +1454,7 @@
 
   const updating = new Set();
   async function changeContact(key, make) {
-    if (updating.has(key)) throw Error("Wait for the contact update to finish.");
+    if (updating.has(key)) throw Error(T`Wait for the contact update to finish.`);
     const current = link;
     updating.add(key);
     try {
@@ -1475,7 +1474,7 @@
         // Promoted slots bypass the normal capacity check. The next boot
         // loads all saved records into the regular table, which must fit.
         if (!latest?.type && (latest || current.promoted.size) && device.maxContacts && contacts.size >= device.maxContacts) {
-          throw Error("Contact storage full. Remove a contact to make space.");
+          throw Error(T`Contact storage full. Remove a contact to make space.`);
         }
         await current.request(data);
         if (latest?.type === 0) {
@@ -1484,7 +1483,7 @@
         }
       }
       await current.refreshContact(key);
-      if (!contacts.has(key)) throw Error("Contact could not be saved.");
+      if (!contacts.has(key)) throw Error(T`Contact could not be saved.`);
       return contacts.get(key);
     } finally {
       updating.delete(key);
@@ -1493,7 +1492,7 @@
 
   function updateFlags(key, mask, value) {
     return changeContact(key, latest => {
-      if (!latest) throw Error("Contact no longer available.");
+      if (!latest) throw Error(T`Contact no longer available.`);
       return cmd.flags(latest,mask,value);
     });
   }
@@ -1566,7 +1565,7 @@
   }
 
   function recordHeader(page, name, subtitle, mark, origin) {
-    const back = element("button", page === "contacts" ? "Contacts" : "Channels", "return plain");
+    const back = element("button", page === "contacts" ? T`Contacts` : T`Channels`, "return plain");
     back.id = page + "Back";
     back.setAttribute("aria-label","Back to " + page);
     back.prepend(icon("back"));
@@ -1580,7 +1579,7 @@
 
   function emptyRecord(label, hint) {
     return container("empty", icon(label === "contact" ? "people" : "hash"),
-      element("h2", "Choose a " + label), element("p", hint));
+      element("h2", T("Choose a " + label)), element("p", hint));
   }
 
   function entry(id, name, mark, title, subtitle, open, selected) {
@@ -1605,13 +1604,13 @@
   function starButton(contact, location = "chat") {
     const {key} = contact, on = favorite(contact), name = contactNameOf(contact);
     const id = location + "-star-" + key;
-    const label = (on ? "Remove from favorites" : "Add to favorites") + " · " + name;
+    const label = (on ? T`Remove from favorites` : T`Add to favorites`) + " · " + name;
     const button = action("", async () => {
       await updateFlags(key, 1, on ? 0 : 1);
-      notice(name + (on ? " removed from favorites. " : " added to favorites. "));
-      const undo = control("undoFavorite","Undo",name,async () => {
+      notice(name + (on ? T` removed from favorites. ` : T` added to favorites. `));
+      const undo = control("undoFavorite",T`Undo`,name,async () => {
         await updateFlags(key, 1, on ? 1 : 0);
-        notice("Favorite change undone for " + name + ".");
+        notice(T`Favorite change undone for ${name}.`);
         focusControl(id,"type");
       });
       $("notice").append(undo);
@@ -1626,12 +1625,12 @@
   }
 
   function routeNames(path) {
-    return path.length ? path.map(hash => (hashNames(hash) || "Unknown") + " · " + hash).join(" → ") : "Direct";
+    return path.length ? path.map(hash => (hashNames(hash) || T`Unknown`) + " · " + hash).join(" → ") : T`Direct`;
   }
 
   function outPath(contact) {
     const path = storedPath(contact);
-    return "Outbound path · " + (path ? routeNames(path) : "Unknown (flood)");
+    return T`Outbound path · ${path ? routeNames(path) : T`Unknown (flood)`}`;
   }
 
   const contactEditor = $("contactEditor"), contactKey = $("contactKey"), contactName = $("contactName");
@@ -1668,7 +1667,7 @@
     const activeEditor = () => link === current && contactEditor.open && fetchName.onclick === fetchDraft;
     let fetchedName;
     notice();
-    $("contactHeading").textContent = original ? "Edit contact" : source ? "Add contact" : "Add contact by public key";
+    $("contactHeading").textContent = original ? T`Edit contact` : source ? T`Add contact` : T`Add contact by public key`;
     contactKey.value = source?.key || "";
     contactKey.readOnly = !!source;
     contactName.value = base.name || "";
@@ -1685,13 +1684,13 @@
       const repeater = contactType.value === "2";
       const room = contactType.value === "3" && original?.type === 3 && login?.admin;
       fetchName.hidden = !repeater && !room;
-      const unavailable = !original && device.version < 13 ? "Save this contact first on this radio." :
-        !login && original?.path === 255 ? "Log in to fetch a name over a flood path." :
-        !login && device.version < 8 ? "This radio does not support anonymous requests." :
-        login && !login.admin && !(login.level >= 2) ? "Log in as an admin to read this node’s name." : "";
+      const unavailable = !original && device.version < 13 ? T`Save this contact first on this radio.` :
+        !login && original?.path === 255 ? T`Log in to fetch a name over a flood path.` :
+        !login && device.version < 8 ? T`This radio does not support anonymous requests.` :
+        login && !login.admin && !(login.level >= 2) ? T`Log in as an admin to read this node’s name.` : "";
       fetchName.disabled = !validKey(key()) || !!unavailable;
       $("fetchHelp").textContent = !repeater ? "" : unavailable ||
-        (!login && !original ? "Name lookup only works for repeaters within direct radio range." : "");
+        (!login && !original ? T`Name lookup only works for repeaters within direct radio range.` : "");
     }
 
     async function fetchDraft() {
@@ -1700,7 +1699,7 @@
       $("contactFields").disabled = saveContact.disabled = true;
       try {
         const saved = contacts.get(key());
-        if (!original && saved) throw Error("This key is already saved. Edit the existing contact.");
+        if (!original && saved) throw Error(T`This key is already saved. Edit the existing contact.`);
         const contact = {...saved, key:key(), type:Number(contactType.value)};
         const result = await current.admin.fetchName(contact, label => {
           if (activeEditor()) ownerInfo.textContent = label;
@@ -1710,9 +1709,9 @@
         $("fetchHelp").textContent = "";
         dirtyDialogs.add(contactEditor);
         ownerInfo.textContent = [
-          result.firmware && "Firmware · " + result.firmware,
-          result.owner !== undefined && "Owner info · " + (result.owner || "None provided"),
-          "Review the name before saving."
+          result.firmware && T`Firmware · ${result.firmware}`,
+          result.owner !== undefined && T`Owner info · ${result.owner || T`None provided`}`,
+          T`Review the name before saving.`
         ].filter(Boolean).join("\n");
       } catch (error) {
         if (!activeEditor()) return;
@@ -1741,13 +1740,13 @@
       $("contactFields").disabled = saveContact.disabled = $("cancelContact").disabled = true;
       dirtyDialogs.add(contactEditor);
       try {
-        if (!validKey(id)) throw Error("Enter another node’s nonzero public key using 64 hex characters.");
+        if (!validKey(id)) throw Error(T`Enter another node’s nonzero public key using 64 hex characters.`);
         if (!original && [...contacts.values()].some(c => prefix(c) === id.slice(0,12) && c.key !== id)) {
-          throw Error("Another contact shares this key prefix. The radio can’t address them separately.");
+          throw Error(T`Another contact shares this key prefix. The radio can’t address them separately.`);
         }
         const saved = await changeContact(id, latest => {
-          if (original && !latest) throw Error("Contact no longer available.");
-          if (!original && latest) throw Error("This key is already saved. Edit the existing contact.");
+          if (original && !latest) throw Error(T`Contact no longer available.`);
+          if (!original && latest) throw Error(T`This key is already saved. Edit the existing contact.`);
           const changes = {reset};
           if (!original || type !== original.type) changes.type = type;
           if (!original || name !== original.name) changes.name = name;
@@ -1757,7 +1756,7 @@
         if (!activeEditor()) return;
         committed = true;
         contactEditor.close();
-        notice(contactNameOf(saved) + (original ? " saved." : " added to contacts."));
+        notice(contactNameOf(saved) + (original ? T` saved.` : T` added to contacts.`));
         if (onSaved) return onSaved(saved);
         viewRecord("contacts",id);
       } catch (error) {
@@ -1775,13 +1774,13 @@
   }
 
   function age(time) {
-    if (!time) return "No advert";
+    if (!time) return T`No advert`;
     const seconds = now() - time;
-    if (seconds < -60) return "Clock ahead";
-    if (seconds < 60) return "Just now";
-    if (seconds < 3600) return Math.floor(seconds / 60) + "m ago";
-    if (seconds < 86400) return Math.floor(seconds / 3600) + "h ago";
-    return Math.floor(seconds / 86400) + "d ago";
+    if (seconds < -60) return T`Clock ahead`;
+    if (seconds < 60) return T`Just now`;
+    if (seconds < 3600) return T`${Math.floor(seconds / 60)}m ago`;
+    if (seconds < 86400) return T`${Math.floor(seconds / 3600)}h ago`;
+    return T`${Math.floor(seconds / 86400)}d ago`;
   }
 
   function permissions(contact, box) {
@@ -1791,7 +1790,7 @@
     let bits = permissionDrafts.get(key) ?? (flags & 14);
     const description = element("small","");
     description.setAttribute("role","status");
-    const names = ["Base","Location","Environment"];
+    const names = [T`Base`,T`Location`,T`Environment`];
     names.forEach((title,i) => {
       const mode = (self.telemetry >> (2*i)) & 3;
       const label = checkbox("permit-" + i, title);
@@ -1803,23 +1802,23 @@
         else permissionDrafts.set(key,bits);
         update();
       };
-      label.append(element("small",["Device denies all","Per contact","Device allows all","Device denies all"][mode]));
+      label.append(element("small",[T`Device denies all`,T`Per contact`,T`Device allows all`,T`Device denies all`][mode]));
       choices.append(label);
     });
-    const save = control("savePermissions","Save permissions",name,async () => {
+    const save = control("savePermissions",T`Save permissions`,name,async () => {
       const submitted = bits;
       const saved = await updateFlags(key,14,submitted);
       if (permissionDrafts.get(key) === submitted) permissionDrafts.delete(key);
       renderContacts();
-      notice("Permissions saved for " + contactNameOf(saved) + ". " + effective(saved.flags));
+      notice(T`Permissions saved for ${contactNameOf(saved)}. ${effective(saved.flags)}`);
       focusControl("permit-0","contactSearch");
     },"primary");
-    const discard = control("discardPermissions","Discard",name,() => {
+    const discard = control("discardPermissions",T`Discard`,name,() => {
       permissionDrafts.delete(key);
       renderContacts();
       focusControl("permit-0","contactSearch");
     });
-    const settings = control("telemetrySettings","Telemetry settings",name,() => {
+    const settings = control("telemetrySettings",T`Telemetry settings`,name,() => {
       show("device");
       $("jump").value = "other";
       $("jump").onchange();
@@ -1827,16 +1826,16 @@
     const actions = container("actions",save,discard,settings);
     function effective(value) {
       const allowed = Companion.telemetryAccess(self.telemetry,value);
-      return allowed[0] ? "Effective access · " + names.filter((_,i) => allowed[i]).join(", ") + "." :
-        "No telemetry replies. Base access is required.";
+      return allowed[0] ? T`Effective access · ${names.filter((_,i) => allowed[i]).join(", ")}.` :
+        T`No telemetry replies. Base access is required.`;
     }
     function update() {
       const dirty = permissionDrafts.has(key);
       save.disabled = discard.disabled = !dirty;
-      description.textContent = effective(flags) + (dirty ? " After saving · " + effective(bits) : "");
+      description.textContent = effective(flags) + (dirty ? T` After saving · ${effective(bits)}` : "");
     }
     update();
-    box.append(element("h3","Telemetry permissions"), description, choices, actions);
+    box.append(element("h3",T`Telemetry permissions`), description, choices, actions);
   }
 
   function contactDetails(contact, saved) {
@@ -1846,55 +1845,55 @@
     const actions = container("actions");
     if (saved) {
       header.lastChild.append(starButton(contact,"record"));
-      if (contact.type !== 2) actions.append(control("contactChat","Chat",name,() =>
+      if (contact.type !== 2) actions.append(control("contactChat",T`Chat`,name,() =>
         directoryChat("contacts",prefix(contact),"contactChat"),"primary"));
-      if (managed(contact)) actions.append(control("manageContact","Manage",name,() =>
+      if (managed(contact)) actions.append(control("manageContact",T`Manage`,name,() =>
         directoryChat("contacts",prefix(contact),"manageContact",true),contact.type === 2 ? "primary" : ""));
-      const edit = control("editContact","Edit contact",name,() => editContact(contact));
+      const edit = control("editContact",T`Edit contact`,name,() => editContact(contact));
       edit.setAttribute("aria-haspopup","dialog");
       actions.append(edit);
-    } else actions.append(control("addHeard","Add contact",name,() => addHeard(contact),"primary"));
-    box.append(actions,element("h3","Identity"),element("small","Public key"),element("code",key));
-    if (contact.lat || contact.lon) box.append(element("small", "Position · " + contact.lat + ", " + contact.lon + fromHere(contact)));
-    if (hasPosition(contact)) box.append(container("actions", control("showOnMap","Show on map",name,() => openMap(key)), mapAnchor(contact)));
-    box.append(element("small","Last advert · " + (contact.advert ? stamp(contact.advert) : "Unknown")));
+    } else actions.append(control("addHeard",T`Add contact`,name,() => addHeard(contact),"primary"));
+    box.append(actions,element("h3",T`Identity`),element("small",T`Public key`),element("code",key));
+    if (contact.lat || contact.lon) box.append(element("small", T`Position · ${contact.lat}, ${contact.lon}${fromHere(contact)}`));
+    if (hasPosition(contact)) box.append(container("actions", control("showOnMap",T`Show on map`,name,() => openMap(key)), mapAnchor(contact)));
+    box.append(element("small",T`Last advert · ${contact.advert ? stamp(contact.advert) : T`Unknown`}`));
     if (!saved) return box;
 
     const result = element("small",advertRoutes.get(key) || "");
     result.setAttribute("role","status");
     const routing = container("actions");
-    const reset = control("clearPath","Reset path",name,async () => {
-      if (!await confirmAction("Clear the saved route to " + name + "? The radio will flood messages until it learns a new route.", "Reset path")) return;
+    const reset = control("clearPath",T`Reset path`,name,async () => {
+      if (!await confirmAction(T`Clear the saved route to ${name}? The radio will flood messages until it learns a new route.`, T`Reset path`)) return;
       await request(cmd.reset(key));
       await link.refreshContact(key);
-      notice("Path reset for " + name + ". The next message will use flood routing.");
+      notice(T`Path reset for ${name}. The next message will use flood routing.`);
       focusControl("advertPath","contactSearch");
     });
     reset.disabled = !storedPath(contact);
-    routing.append(control("advertPath","Last advert path",name,async () => {
+    routing.append(control("advertPath",T`Last advert path`,name,async () => {
       let text;
       try {
         const data = await request(cmd.advertPath(key), 22);
-        text = "Last advert path · " + routeNames(data.hashes) + " · " + stamp(data.time);
+        text = T`Last advert path · ${routeNames(data.hashes)} · ${stamp(data.time)}`;
       } catch (error) {
         if (error.radio !== 2) throw error;
-        text = "Last advert path · Unknown";
+        text = T`Last advert path · Unknown`;
       }
       advertRoutes.set(key,text);
       result.textContent = text;
     }),reset);
-    box.append(element("h3","Routing"),element("small",outPath(contact)),routing,result);
+    box.append(element("h3",T`Routing`),element("small",outPath(contact)),routing,result);
     if (device.version >= 5) permissions(contact,box);
 
     const maintenance = container("actions maintenance");
-    maintenance.append(control("broadcastContact","Broadcast contact nearby",name,async () => {
-      if (!await confirmAction("Broadcast " + name + "’s advert? Anyone in direct radio range can receive it, including any position in the advert.", "Broadcast")) return;
+    maintenance.append(control("broadcastContact",T`Broadcast contact nearby`,name,async () => {
+      if (!await confirmAction(T`Broadcast ${name}’s advert? Anyone in direct radio range can receive it, including any position in the advert.`, T`Broadcast`)) return;
       await request(cmd.share(key));
-      notice("Broadcast " + name + " to nearby nodes.");
-    }),control("removeContact","Remove contact",name,async () => {
+      notice(T`Broadcast ${name} to nearby nodes.`);
+    }),control("removeContact",T`Remove contact`,name,async () => {
       // Removing a reserved slot shifts another contact out of the radio's iterator.
-      if (link.promoted.has(key)) throw Error("This contact is still in a temporary slot. Use Reboot in Settings before removing it.");
-      if (!await confirmAction("Remove " + name + " from this radio? Messages stay in this browser.", "Remove")) return;
+      if (link.promoted.has(key)) throw Error(T`This contact is still in a temporary slot. Use Reboot in Settings before removing it.`);
+      if (!await confirmAction(T`Remove ${name} from this radio? Messages stay in this browser.`, T`Remove`)) return;
       await request(cmd.remove(key));
       link.admin.forget(key);
       contacts.delete(key);
@@ -1903,7 +1902,7 @@
       await archive.labelThread(prefix(contact),name + " (removed)");
       $("contacts").classList.remove("showing");
       renderLists();
-      notice(name + " removed from contacts.");
+      notice(T`${name} removed from contacts.`);
       focusControl("contact-" + selection.contacts + "-open","contactSearch");
     },"link danger"));
     box.append(maintenance);
@@ -1912,7 +1911,7 @@
 
   async function addHeard(contact) {
     const saved = await changeContact(contact.key, latest => latest ? null : cmd.add(contact));
-    notice(contactNameOf(saved) + " added to contacts.");
+    notice(T`${contactNameOf(saved)} added to contacts.`);
     viewRecord("contacts",saved.key);
   }
 
@@ -1938,11 +1937,11 @@
     const filtered = filter || query;
     $("resultCount").textContent = filtered ? countLabel(count, "result") : countLabel(saved.length, "saved contact");
     $("heardHeading").hidden = !heard.length;
-    $("heardHeading").textContent = "Newly heard · " + heard.length;
+    $("heardHeading").textContent = T`Newly heard · ${heard.length}`;
     $("noContacts").hidden = !!(filtered ? count : saved.length + heard.length);
-    $("noContacts").firstElementChild.textContent = query ? "No matches. Try a shorter name or key prefix." :
-      filter === "fav" ? "Star a saved contact to see it here." :
-      "No contacts yet. Add a public key" + (device.version >= 8 ? " or discover nearby devices." : " or wait for an advert.");
+    $("noContacts").firstElementChild.textContent = query ? T`No matches. Try a shorter name or key prefix.` :
+      filter === "fav" ? T`Star a saved contact to see it here.` :
+      T`No contacts yet. Add a public key${device.version >= 8 ? T` or discover nearby devices.` : T` or wait for an advert.`}`;
     $("showAll").hidden = !filtered;
 
     let selected = contacts.get(selection.contacts) || discovered.get(selection.contacts);
@@ -1959,21 +1958,21 @@
         const ageText = age(contact.advert);
         const label = name + " · " + (types[contact.type] || types[0]) + " · " + prefix(contact);
         const row = entry(id,label,badge(contact.type),name,
-          route(contact) + (by === "near" ? fromHere(contact) || " · No distance" : " · " + ageText),
-          {label:"Contact info",fn:() => viewRecord("contacts",key)}, key === selection.contacts);
-        if (contact.advert) row.querySelector("small").title = "Last advert · " + stamp(contact.advert);
+          route(contact) + (by === "near" ? fromHere(contact) || T` · No distance` : " · " + ageText),
+          {label:T`Contact info`,fn:() => viewRecord("contacts",key)}, key === selection.contacts);
+        if (contact.advert) row.querySelector("small").title = T`Last advert · ${stamp(contact.advert)}`;
         const manage = contact.type === 2;
         if (contacts.has(key)) {
           row.append(starButton(contact,"list"));
-          row.append(control(id + "-chat",manage ? "Manage" : "Chat",label,
+          row.append(control(id + "-chat",manage ? T`Manage` : T`Chat`,label,
             () => directoryChat("contacts",prefix(contact),id + "-chat",manage),"link"));
-        } else row.append(control(id + "-add","Add contact",label,() => addHeard(contact),"link"));
+        } else row.append(control(id + "-add",T`Add contact`,label,() => addHeard(contact),"link"));
         list.append(row);
       }
     }
     const info = $("contactInfo");
     info.replaceChildren(selected ? contactDetails(selected,contacts.has(selection.contacts)) :
-      emptyRecord("contact","Select a name to see routes and permissions."));
+      emptyRecord("contact",T`Select a name to see routes and permissions.`));
     if (focused.id && !focused.isConnected) focusControl(focused.id,"contactSearch");
     if ($("map").open) updateMap();
   }
@@ -1984,7 +1983,7 @@
     link.href = mapLink(contact);
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    link.title = "Opens openstreetmap.org, which then sees this position";
+    link.title = T`Opens openstreetmap.org, which then sees this position`;
     return link;
   }
   const located = () => [...contacts.values(),...discovered.values()];
@@ -1996,15 +1995,15 @@
   }, key => {
     const contact = contacts.get(key) || discovered.get(key), box = $("mapInfo");
     box.replaceChildren();
-    if (key === self.key) box.append(container("grow",element("strong",self.name),element("small","This radio")),mapAnchor(self));
+    if (key === self.key) box.append(container("grow",element("strong",self.name),element("small",T`This radio`)),mapAnchor(self));
     if (contact) box.append(container("grow",element("strong",contactNameOf(contact)),
       element("small",(types[contact.type] || types[0]) + fromHere(contact) + " · " + age(contact.advert))),
-      control("mapContact","Contact info",contactNameOf(contact),() => {
+      control("mapContact",T`Contact info`,contactNameOf(contact),() => {
         $("map").close();
         viewRecord("contacts",key);
       }),mapAnchor(contact));
-  }, arrived => $("mapNote").textContent = arrived ? mapPrivacy : "No background. This device needs internet for it.");
-  const mapPrivacy = "The map server sees your internet address, this page’s address and the area you view.";
+  }, arrived => $("mapNote").textContent = arrived ? mapPrivacy : T`No background. This device needs internet for it.`);
+  const mapPrivacy = T`The map server sees your internet address, this page’s address and the area you view.`;
   const background = $("mapBackground");
   background.onchange = () => {
     $("mapNote").textContent = mapPrivacy;
@@ -2016,8 +2015,7 @@
   try { background.checked = localStorage.getItem("mapBackground") === "on"; } catch {}
   function updateMap() {
     const all = located(), shown = all.filter(hasPosition).length;
-    $("mapCount").textContent = countLabel(shown,"contact") + " on the map · " + (all.length - shown) + " without a position" +
-      (hasPosition(self) ? "" : ". Set the position of this radio in Settings to see distances.");
+    $("mapCount").textContent = T`${countLabel(shown,"contact")} on the map · ${all.length - shown} without a position${hasPosition(self) ? "" : T`. Set the position of this radio in Settings to see distances.`}`;
     map.redraw();
   }
   function openMap(key) {
@@ -2029,7 +2027,7 @@
     $("mapView").focus();
   }
   types.slice(1).forEach((type,i) => $("mapTypes").append(element("span",type,"role-" + (i + 1))));
-  $("mapTypes").append(element("span","Not saved","heard"));
+  $("mapTypes").append(element("span",T`Not saved`,"heard"));
   $("openMap").onclick = () => openMap();
   $("mapIn").onclick = () => map.zoom(1.6);
   $("mapOut").onclick = () => map.zoom(1 / 1.6);
@@ -2079,16 +2077,16 @@
     $("closeNearby").focus({preventScroll:true});
     for (const option of scanButtons) option.disabled = true;
     scanStatus.className = "";
-    scanStatus.textContent = "Sending request…";
+    scanStatus.textContent = T`Sending request…`;
     try {
       await request(cmd.discover(mask,tag));
       if (scan !== current) return;
-      scanStatus.textContent = "Listening for nearby " + (mask === 20 ? "nodes" : button.textContent.toLowerCase()) + "…";
+      scanStatus.textContent = T`Listening for nearby ${mask === 20 ? T`nodes` : T.lower(button.textContent)}…`;
       current.until = performance.now() + scanDuration;
       current.timer = setTimeout(() => {
         const count = current.results.size;
-        scanStatus.textContent = current.time + " · " + (count ? countLabel(count, "node") + " replied." :
-          "No replies. Try again closer to the node.");
+        scanStatus.textContent = current.time + " · " + (count ? T`${countLabel(count, "node")} replied.` :
+          T`No replies. Try again closer to the node.`);
         $("rescan").hidden = false;
         endScan();
       },scanDuration);
@@ -2115,7 +2113,7 @@
     const {frame,time} = result;
     const {key,type} = frame;
     const row = container("nearbyRow"), info = container("grow");
-    const name = element("strong",key.slice(0,16),"mono"), action = element("button","Add contact");
+    const name = element("strong",key.slice(0,16),"mono"), action = element("button",T`Add contact`);
     const identity = element("small",types[type] + " · " + time);
     const signal = element("small","","signal"), status = element("small","","added"), error = element("small","","error");
     status.setAttribute("role","status");
@@ -2131,9 +2129,9 @@
       name.className = "";
       name.textContent = contactNameOf(contact);
       identity.textContent = (types[contact.type] || types[type]) + " · " + key.slice(0,8);
-      status.textContent = result.added ? "Added to contacts" : "In contacts";
-      action.textContent = "View contact";
-      action.setAttribute("aria-label","View contact · " + name.textContent);
+      status.textContent = result.added ? T`Added to contacts` : T`In contacts`;
+      action.textContent = T`View contact`;
+      action.setAttribute("aria-label",T`View contact · ${name.textContent}`);
       action.onclick = () => {
         nearby.close();
         viewRecord("contacts",contact.key);
@@ -2141,9 +2139,9 @@
     }
     const matches = [...contacts.values()].filter(c => c.key.startsWith(key));
     if (type === 2 && key.length === 64 && (device.version >= 13 || contacts.has(key))) {
-      const fetch = element("button","Fetch name");
+      const fetch = element("button",T`Fetch name`);
       fetch.setAttribute("aria-haspopup","dialog");
-      fetch.setAttribute("aria-label","Fetch name for " + key.slice(0,16));
+      fetch.setAttribute("aria-label",T`Fetch name for ${key.slice(0,16)}`);
       fetch.onclick = () => editContact(contacts.get(key),frame, contact => {
         showContact(contact,!matches.length);
         action.focus();
@@ -2154,9 +2152,9 @@
     else if (key.length !== 64) {
       buttons.remove();
       status.className = "";
-      status.textContent = "Prefix only. A full key is needed to add this device. Wait for an advert or rescan.";
+      status.textContent = T`Prefix only. A full key is needed to add this device. Wait for an advert or rescan.`;
     } else {
-      action.setAttribute("aria-label","Add contact " + name.textContent);
+      action.setAttribute("aria-label",T`Add contact ${name.textContent}`);
       action.onclick = async () => {
         action.disabled = true;
         error.textContent = "";
@@ -2175,7 +2173,7 @@
   }
 
   function showSignal({signal,frame}) {
-    signal.textContent = "Your radio · " + frame.snrIn + " dB\nTheir radio · " + frame.snrOut + " dB";
+    signal.textContent = T`Your radio · ${frame.snrIn} dB\nTheir radio · ${frame.snrOut} dB`;
   }
 
   function receiveNearby(frame) {
@@ -2196,8 +2194,8 @@
 
   const channelEditor = $("channelEditor"), channelName = $("channelName"), secret = $("secret");
   const freeSlot = () => slots.find(slot => !channelUsed(slot));
-  const slotName = slot => slot.name || "Unnamed channel";
-  const slotLabel = slot => Companion.channelAccess(slot) + " · Slot " + slot.index;
+  const slotName = slot => slot.name || T`Unnamed channel`;
+  const slotLabel = slot => T`${T(Companion.channelAccess(slot))} · Slot ${slot.index}`;
   const slotIdentity = slot => slotName(slot) + " · " + slotLabel(slot);
   const sameName = (name,except) => slots.find(s => channelUsed(s) && s.index !== except &&
     s.name.toLowerCase() === name.toLowerCase());
@@ -2213,8 +2211,7 @@
     const free = freeSlot(), used = slots.filter(channelUsed);
     const archived = [...archive.chats].filter(([,thread]) => thread.archived).reverse();
     const focused = document.activeElement;
-    $("capacity").textContent = used.length + " of " + slots.length + " slots used" +
-      (free ? "" : ". Remove a channel to free a slot.");
+    $("capacity").textContent = T`${used.length} of ${slots.length} slots used${free ? "" : T`. Remove a channel to free a slot.`}`;
     $("newChannel").disabled = $("restorePublic").disabled = !free;
     $("restorePublic").hidden = used.some(slot => slot.secret === Companion.publicChannelKey);
     $("archivedHeading").hidden = !archived.length;
@@ -2227,38 +2224,38 @@
     for (const slot of used) {
       const name = slotIdentity(slot), index = slot.index, id = "channel-" + index;
       const row = entry(id,name,channelBadge(slot),slotName(slot),slotLabel(slot),
-        {label:"Open chat",fn:() => directoryChat("channels",index,id + "-open")}, index === selection.channels);
-      row.append(control(id + "-details","Details",name,() => viewRecord("channels",index),"link"));
+        {label:T`Open chat`,fn:() => directoryChat("channels",index,id + "-open")}, index === selection.channels);
+      row.append(control(id + "-details",T`Details`,name,() => viewRecord("channels",index),"link"));
       $("groups").append(row);
     }
     for (const [id,thread] of archived) {
       const count = thread.messages.length;
-      const description = countLabel(count, "message") + (thread.draft ? " · Draft" : "");
+      const description = countLabel(count, "message") + (thread.draft ? T` · Draft` : "");
       const row = entry(id,thread.label,channelBadge(),thread.label,description,
-        {label:"View archive",fn:() => viewRecord("channels",id)}, id === selection.channels);
+        {label:T`View archive`,fn:() => viewRecord("channels",id)}, id === selection.channels);
       $("archived").append(row);
     }
     const info = $("channelInfo");
     if (typeof selection.channels === "number") info.replaceChildren(channelDetails(slots[selection.channels]));
     else if (selection.channels) info.replaceChildren(archivedDetails(selection.channels));
-    else info.replaceChildren(emptyRecord("channel","Join by hashtag or use a shared key."));
+    else info.replaceChildren(emptyRecord("channel",T`Join by hashtag or use a shared key.`));
     if (focused.id && !focused.isConnected) focusControl(focused.id,"newChannel");
   }
 
   function archivedDetails(id) {
     const thread = archive.chats.get(id);
     const box = container("recordContent",
-      recordHeader("channels",thread.label,"Archived · Read only",channelBadge(),id + "-open"));
-    if (thread.draft) box.append(element("h3","Unsent draft · This tab only"),element("p",thread.draft));
-    box.append(element("h3","Messages"));
+      recordHeader("channels",thread.label,T`Archived · Read only`,channelBadge(),id + "-open"));
+    if (thread.draft) box.append(element("h3",T`Unsent draft · This tab only`),element("p",thread.draft));
+    box.append(element("h3",T`Messages`));
     const entries = element("ol","","transcript");
     for (const m of thread.messages) {
       const item = element("li","");
-      const small = m.mine ? "You · " + stamp(m.time) + " · " + m.status : stamp(m.time);
+      const small = m.mine ? T`You · ${stamp(m.time)} · ${T(m.status)}` : stamp(m.time);
       item.append(element("small",small),element("p",m.body));
       entries.append(item);
     }
-    box.append(entries.childElementCount ? entries : element("small","No messages."));
+    box.append(entries.childElementCount ? entries : element("small",T`No messages.`));
     return box;
   }
 
@@ -2266,21 +2263,21 @@
     const access = Companion.channelAccess(slot), name = slotIdentity(slot);
     const header = recordHeader("channels",slotName(slot),slotLabel(slot),channelBadge(slot),"channel-" + slot.index + "-details");
     const actions = container("actions",
-      control("channelChat","Open chat",name,() => directoryChat("channels",slot.index,"channelChat"),"primary"),
-      control("editChannel","Edit channel",name,() => edit(slot)));
-    const box = container("recordContent", header, actions, element("h3","Access"));
-    const description = access === "Public" ? "This is the default Public channel. Anyone can join." :
-      access === "Hashtag" ? "Anyone who knows this exact hashtag can join. Changing the hashtag changes the key." :
-      "This channel uses a shared key. The name alone won’t let someone join.";
+      control("channelChat",T`Open chat`,name,() => directoryChat("channels",slot.index,"channelChat"),"primary"),
+      control("editChannel",T`Edit channel`,name,() => edit(slot)));
+    const box = container("recordContent", header, actions, element("h3",T`Access`));
+    const description = access === "Public" ? T`This is the default Public channel. Anyone can join.` :
+      access === "Hashtag" ? T`Anyone who knows this exact hashtag can join. Changing the hashtag changes the key.` :
+      T`This channel uses a shared key. The name alone won’t let someone join.`;
     box.append(element("p",description));
     const collision = sameName(slot.name,slot.index);
-    if (collision) box.append(element("p","Also named " + slot.name + " · " + slotLabel(collision) + ". Check the slot before sending.","warning"));
+    if (collision) box.append(element("p",T`Also named ${slot.name} · ${slotLabel(collision)}. Check the slot before sending.`,"warning"));
     const share = container("actions");
-    if (access === "Hashtag") share.append(control("copyHashtag","Copy hashtag",name,() => shareChannel(slot,true)));
-    if (access !== "Public") share.append(control("shareKey","Share key",name,() => shareChannel(slot,false)));
+    if (access === "Hashtag") share.append(control("copyHashtag",T`Copy hashtag`,name,() => shareChannel(slot,true)));
+    if (access !== "Public") share.append(control("shareKey",T`Share key`,name,() => shareChannel(slot,false)));
     if (share.childElementCount) box.append(share);
     box.append(container("actions maintenance",
-      control("removeGroup","Remove channel",name,() => removeChannel(slot),"link danger")));
+      control("removeGroup",T`Remove channel`,name,() => removeChannel(slot),"link danger")));
     return box;
   }
 
@@ -2290,10 +2287,10 @@
     const origin = hashtag ? "copyHashtag" : "shareKey";
     field.hidden = true;
     field.value = "";
-    field.setAttribute("aria-label",hashtag ? "Hashtag" : "Channel key");
-    $("sharingTitle").textContent = (hashtag ? "Copy hashtag" : "Share key") + " · " + slotIdentity(slot);
-    $("shareHelp").textContent = "Anyone with this key can read and send messages on this channel. Copy it only to share privately with someone you trust.";
-    $("closeSharing").textContent = "Cancel";
+    field.setAttribute("aria-label",hashtag ? T`Hashtag` : T`Channel key`);
+    $("sharingTitle").textContent = (hashtag ? T`Copy hashtag` : T`Share key`) + " · " + slotIdentity(slot);
+    $("shareHelp").textContent = T`Anyone with this key can read and send messages on this channel. Copy it only to share privately with someone you trust.`;
+    $("closeSharing").textContent = T`Cancel`;
     const current = link;
     dialog.onclose = () => {
       field.value = "";
@@ -2314,11 +2311,11 @@
         }
         if (link !== current || (!hashtag && !dialog.open)) return;
         if (dialog.open) dialog.close();
-        notice((hashtag ? "Hashtag" : "Key") + " copied for " + slotName(slot) + ".");
+        notice(T`${hashtag ? T`Hashtag` : T`Key`} copied for ${slotName(slot)}.`);
       } catch {
         if (link !== current || (!hashtag && !dialog.open)) return;
-        $("shareHelp").textContent = "Automatic copy is unavailable. Copy the selected text manually.";
-        $("closeSharing").textContent = "Done";
+        $("shareHelp").textContent = T`Automatic copy is unavailable. Copy the selected text manually.`;
+        $("closeSharing").textContent = T`Done`;
         copy.hidden = true;
         if (!dialog.open) dialog.showModal();
         field.value = value;
@@ -2333,12 +2330,12 @@
 
   async function removeChannel(slot) {
     const dialog = $("removeChannel"), keep = $("keepThread");
-    $("removeTitle").textContent = "Remove " + slotIdentity(slot) + "?";
+    $("removeTitle").textContent = T`Remove ${slotIdentity(slot)}?`;
     keep.checked = true;
     keep.onchange = () => {
       $("removeHint").textContent = keep.checked ?
-        "The slot will be freed. Messages stay in Archived threads on this browser. The draft stays in this tab." :
-        "This permanently deletes the messages and draft for this slot from this browser.";
+        T`The slot will be freed. Messages stay in Archived threads on this browser. The draft stays in this tab.` :
+        T`This permanently deletes the messages and draft for this slot from this browser.`;
     };
     keep.onchange();
     dialog.returnValue = "";
@@ -2353,7 +2350,7 @@
     await changeChannel(slot,cmd.clearChannel(slot.index),keep.checked);
     $("channels").classList.remove("showing");
     renderLists();
-    notice(slotName(slot) + " removed from slot " + slot.index + ".");
+    notice(T`${slotName(slot)} removed from slot ${slot.index}.`);
     focusControl("channel-" + selection.channels + "-details","newChannel");
   }
 
@@ -2368,19 +2365,19 @@
       chatOrigin = undefined;
     }
     const old = slots[index];
-    const label = old ? slotIdentity(old) : "Previous channel · Slot " + index;
+    const label = old ? slotIdentity(old) : T`Previous channel · Slot ${index}`;
     return keep ? archive.archiveChannel(index,label) : archive.forget(index);
   }
 
   async function readSlot(index) {
     const slot = await request(cmd.channel(index), 18);
-    if (slot.index !== index) throw Error("The radio returned a different slot. Reconnect and check your channels.");
+    if (slot.index !== index) throw Error(T`The radio returned a different slot. Reconnect and check your channels.`);
     return slot;
   }
 
   const changedText = (index, renamed) =>
-    "Another app " + (renamed ? "renamed" : "changed") + " the channel in slot " + index + ".";
-  const oldText = " Your text is with the old channel, under Archived threads.";
+    renamed ? T`Another app renamed the channel in slot ${index}.` : T`Another app changed the channel in slot ${index}.`;
+  const oldText = T` Your text is with the old channel, under Archived threads.`;
   // A text that is only in this thread: a draft, one being sent, or a message that may not have gone out.
   const holds = thread => !!thread && !!(thread.draft || thread.sending ||
     thread.messages.some(m => m.mine && ["Sending…","Send uncertain","Failed"].includes(m.status)));
@@ -2425,8 +2422,8 @@
   async function changeChannel(original, data, keep = true, expectedKey = "0".repeat(32)) {
     const index = original.index;
     const change = slots[index] === original && await checkSlot(index);
-    if (change) throw Error(change.text + " Nothing was saved. Check it and try again.");
-    if (slots[index] !== original) throw Error("The channel has changed. Reopen it to try again.");
+    if (change) throw Error(T`${change.text} Nothing was saved. Check it and try again.`);
+    if (slots[index] !== original) throw Error(T`The channel has changed. Reopen it to try again.`);
     let slot, saved;
     changing.add(index);
     try {
@@ -2440,7 +2437,7 @@
     await saved;
     if (slot.secret !== expectedKey) {
       renderLists();
-      throw Error("The radio did not apply the new key. Check the channel and try again.");
+      throw Error(T`The radio did not apply the new key. Check the channel and try again.`);
     }
   }
 
@@ -2453,7 +2450,7 @@
     const save = $("saveChannel"), replace = $("replaceChannel");
     let byKey = !!shared;
     notice();
-    $("slot").textContent = original ? "Edit " + slotName(original) : restore ? "Restore Public channel" : "Join a channel";
+    $("slot").textContent = original ? T`Edit ${slotName(original)}` : restore ? T`Restore Public channel` : T`Join a channel`;
     channelName.value = restore ? "Public" : original?.name || "";
     channelName.readOnly = restore;
     secret.value = "";
@@ -2476,8 +2473,8 @@
       let key = restore ? Companion.publicChannelKey : secret.value.trim().toLowerCase();
       let nameError = "", keyError = "";
       if (raw || submitting) {
-        if (!raw || raw === "#" || raw.includes("\0")) nameError = "Enter a channel name.";
-        else if (bytes > 31) nameError = "Shorten the name to 31 UTF-8 bytes or fewer.";
+        if (!raw || raw === "#" || raw.includes("\0")) nameError = T`Enter a channel name.`;
+        else if (bytes > 31) nameError = T`Shorten the name to 31 UTF-8 bytes or fewer.`;
         else if (!byKey && !restore) {
           try { key = Companion.hashtag(name); }
           catch (error) { nameError = error.message; }
@@ -2485,10 +2482,10 @@
       }
       if (byKey && !key && shared) key = original.secret;
       if (byKey && (key || submitting)) {
-        if (!/^[0-9a-f]{32}$/.test(key)) keyError = "Enter the 32 hex characters from the sender.";
-        else if (/^0+$/.test(key)) keyError = "A channel secret cannot be all zeros.";
+        if (!/^[0-9a-f]{32}$/.test(key)) keyError = T`Enter the 32 hex characters from the sender.`;
+        else if (/^0+$/.test(key)) keyError = T`A channel secret cannot be all zeros.`;
       }
-      $("byteCount").textContent = bytes + " of 31 UTF-8 bytes" + (name !== raw ? " · " + name : "");
+      $("byteCount").textContent = T`${bytes} of 31 UTF-8 bytes${name !== raw ? " · " + name : ""}`;
       $("nameError").textContent = nameError;
       $("keyError").textContent = keyError;
       channelName.setAttribute("aria-invalid",!!nameError);
@@ -2496,18 +2493,15 @@
       $("channelError").textContent = "";
       const duplicate = !nameError && !keyError && key && slots.find(s => s !== original && s.secret === key);
       const collision = sameName(name,original?.index);
-      $("collision").textContent = duplicate ? "Already joined · " + slotIdentity(duplicate) + "." :
-        collision ? "Another channel has this name · " + slotLabel(collision) + ". Use the slot to tell them apart." : "";
+      $("collision").textContent = duplicate ? T`Already joined · ${slotIdentity(duplicate)}.` :
+        collision ? T`Another channel has this name · ${slotLabel(collision)}. Use the slot to tell them apart.` : "";
       const changed = original && !duplicate && !nameError && !keyError && raw && key && key !== original.secret;
       $("identityChange").textContent = changed ?
-        "A different key means a different channel. " +
-        (freeSlot() ? "Add it in another slot to keep both. " : "All slots are full. ") +
-        "Replace frees slot " + original.index + " for " + name + " and archives " + slotName(original) +
-        " here. Its draft stays in this tab." : "";
+        T`A different key means a different channel. ${freeSlot() ? T`Add it in another slot to keep both. ` : T`All slots are full. `}Replace frees slot ${original.index} for ${name} and archives ${slotName(original)} here. Its draft stays in this tab.` : "";
       replace.hidden = !changed;
       save.disabled = !!changed && !freeSlot();
-      save.textContent = duplicate ? "Open existing channel" : changed ? "Add as new channel" :
-        original ? "Save channel" : restore ? "Restore Public" : "Join channel";
+      save.textContent = duplicate ? T`Open existing channel` : changed ? T`Add as new channel` :
+        original ? T`Save channel` : restore ? T`Restore Public` : T`Join channel`;
       return {name,key,duplicate,changed,invalid:nameError ? channelName : keyError ? secret : null};
     }
 
@@ -2515,13 +2509,13 @@
       byKey = useKey;
       $("byTag").setAttribute("aria-pressed",!byKey);
       $("byKey").setAttribute("aria-pressed",byKey);
-      $("nameLabel").textContent = byKey || restore ? "Channel name" : "Hashtag";
-      $("methodHelp").textContent = restore ? "Anyone can join this default channel. It will use slot " + freeSlot().index + "." :
-        byKey ? "Give the channel a name on this radio. A shared key determines who can join." :
-        "Anyone who knows the hashtag can join. We’ll add # if you leave it out. Capitalization matters.";
+      $("nameLabel").textContent = byKey || restore ? T`Channel name` : T`Hashtag`;
+      $("methodHelp").textContent = restore ? T`Anyone can join this default channel. It will use slot ${freeSlot().index}.` :
+        byKey ? T`Give the channel a name on this radio. A shared key determines who can join.` :
+        T`Anyone who knows the hashtag can join. We’ll add # if you leave it out. Capitalization matters.`;
       $("keyField").hidden = !byKey;
-      $("keyHelp").textContent = shared ? "Leave blank to keep the current key." : "Ask a channel member for the key.";
-      channelName.placeholder = byKey ? "Channel name" : "#ridge";
+      $("keyHelp").textContent = shared ? T`Leave blank to keep the current key.` : T`Ask a channel member for the key.`;
+      channelName.placeholder = byKey ? T`Channel name` : "#ridge";
       validate();
     }
     $("byTag").onclick = () => method(false);
@@ -2541,7 +2535,7 @@
       if (replacing && !changed) return;
       const slot = original && (!changed || replacing) ? original : freeSlot();
       if (!slot) {
-        $("channelError").textContent = "All slots are full. Remove a channel first.";
+        $("channelError").textContent = T`All slots are full. Remove a channel first.`;
         return;
       }
       dirtyDialogs.add(channelEditor);
@@ -2552,7 +2546,7 @@
         channelEditor.close();
         renderLists();
         viewRecord("channels",slot.index);
-        notice(name + (original && !changed ? " saved" : " joined") + " in slot " + slot.index + ".");
+        notice(T`${name}${original && !changed ? T` saved` : T` joined`} in slot ${slot.index}.`);
       } catch (error) {
         $("channelFields").disabled = false;
         $("channelError").textContent = error.message;
@@ -2575,7 +2569,7 @@
   }
 
   async function clearHistory() {
-    if (!await confirmAction("Clear all messages for this radio on this browser?", "Clear history")) return;
+    if (!await confirmAction(T`Clear all messages for this radio on this browser?`, T`Clear history`)) return;
     pending.clear();
     link.watching.clear();
     link.rx = new Companion.ReceptionTracker();
@@ -2584,15 +2578,15 @@
     renderChannels();
     renderChat();
     await saved;
-    if (!archive.store) throw Error("Cleared this tab only. Browser storage unavailable.");
-    return "Message history cleared.";
+    if (!archive.store) throw Error(T`Cleared this tab only. Browser storage unavailable.`);
+    return T`Message history cleared.`;
   }
 
   const resume = location.protocol === "http:" && performance.getEntriesByType("navigation")[0]?.type === "reload";
   if (resume) {
     $("login").hidden = true;
     main.hidden = false;
-    $("status").textContent = "Connecting…";
+    $("status").textContent = T`Connecting…`;
   }
   const claimed = tabs.claim().then(mine => {
     if (mine && resume) connect(false, true);

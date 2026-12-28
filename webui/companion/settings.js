@@ -4,29 +4,29 @@
 // Local stats arrive in three optional frames. Remote status combines them.
 function statusRows({remote, core = remote, radio = remote, packets = remote}) {
   const device = [], traffic = [];
-  const flags = core && ["Error flags", "0x" + core.errors.toString(16)];
-  if (remote?.mv) device.push(["Battery", (remote.mv/1000).toFixed(3) + " V"]);
+  const flags = core && [T`Error flags`, "0x" + core.errors.toString(16)];
+  if (remote?.mv) device.push([T`Battery`, (remote.mv/1000).toFixed(3) + " V"]);
   if (core) {
-    device.push(["Uptime", Math.floor(core.uptime/3600) + " h " + Math.floor(core.uptime/60)%60 + " min"],
-      ["TX queue", core.queue]);
+    device.push([T`Uptime`, T`${Math.floor(core.uptime/3600)} h ${Math.floor(core.uptime/60)%60} min`],
+      [T`TX queue`, core.queue]);
     if (!remote) device.push(flags);
   }
   if (radio) {
-    device.push(["Noise floor", radio.noise + " dBm"], ["Last RSSI", radio.rssi + " dBm"],
-      ["Last SNR", radio.snr + " dB"], ["TX airtime", radio.txAir + " s"]);
-    if (radio.rxAir !== undefined) device.push(["RX airtime", radio.rxAir + " s"]);
+    device.push([T`Noise floor`, radio.noise + " dBm"], [T`Last RSSI`, radio.rssi + " dBm"],
+      [T`Last SNR`, radio.snr + " dB"], [T`TX airtime`, radio.txAir + " s"]);
+    if (radio.rxAir !== undefined) device.push([T`RX airtime`, radio.rxAir + " s"]);
   }
-  if (packets) traffic.push(["Received", packets.received], ["Sent", packets.sent],
-    ["Flood RX / TX", packets.rxFlood + " / " + packets.txFlood],
-    ["Direct RX / TX", packets.rxDirect + " / " + packets.txDirect]);
+  if (packets) traffic.push([T`Received`, packets.received], [T("Sent"), packets.sent],
+    [T`Flood RX / TX`, packets.rxFlood + " / " + packets.txFlood],
+    [T`Direct RX / TX`, packets.rxDirect + " / " + packets.txDirect]);
   if (remote) {
     traffic.push(flags);
-    if (remote.directDups !== undefined) traffic.push(["Duplicates (flood / direct)",remote.floodDups + " / " + remote.directDups]);
-    if (remote.rxErrors !== undefined) traffic.push(["Receive errors",remote.rxErrors]);
-    if (remote.posted !== undefined) traffic.push(["Posts / pushes",remote.posted + " / " + remote.pushes]);
-    return [["Device and radio",device],["Packets",traffic]];
+    if (remote.directDups !== undefined) traffic.push([T`Duplicates (flood / direct)`,remote.floodDups + " / " + remote.directDups]);
+    if (remote.rxErrors !== undefined) traffic.push([T`Receive errors`,remote.rxErrors]);
+    if (remote.posted !== undefined) traffic.push([T`Posts / pushes`,remote.posted + " / " + remote.pushes]);
+    return [[T`Device and radio`,device],[T`Packets`,traffic]];
   }
-  if (packets) traffic.push(["Receive errors", packets.errors]);
+  if (packets) traffic.push([T`Receive errors`, packets.errors]);
   return device.concat(traffic);
 }
 
@@ -69,7 +69,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
       if (button.disabled || panel.hidden || !isCurrent()) return;
       if (saving) {
         result.className = "error";
-        result.textContent = "Wait for the current operation to finish, then try again.";
+        result.textContent = T`Wait for the current operation to finish, then try again.`;
         return;
       }
       saving = true;
@@ -77,7 +77,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
       button.disabled = true;
       notice();
       result.className = "";
-      result.textContent = "Working…";
+      result.textContent = T`Working…`;
       try {
         const message = await task();
         if (isCurrent()) result.textContent = message || "";
@@ -87,7 +87,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
           result.textContent = error.message;
         } else if (submit && id !== "danger") {
           // The panel starts empty after a reconnect, so this stays in the header.
-          notice(error.unsaved ? error.message : "The connection ended while saving. Check the settings.", true, true);
+          notice(error.unsaved ? error.message : T`The connection ended while saving. Check the settings.`, true, true);
         }
       } finally {
         saving = false;
@@ -108,18 +108,18 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     $("voltage").lastElementChild.textContent = mv ? (mv/1000).toFixed(2) + " V" : "";
     $("sync").hidden = !clock;
     // 0 mV means the board reports no battery.
-    const voltage = mv ? [["Battery", mv + " mV"]] : [];
+    const voltage = mv ? [[T`Battery`, mv + " mV"]] : [];
     readings($("details"), [
-      ["Model", device.model], ["Firmware", device.firmware || firmware], ["Build", device.build],
-      ["Protocol", version], ["Contact capacity", device.maxContacts], ["Channel slots", device.maxChannels],
+      [T`Model`, device.model], [T`Firmware`, device.firmware || firmware], [T`Build`, device.build],
+      [T`Protocol`, version], [T`Contact capacity`, device.maxContacts], [T`Channel slots`, device.maxChannels],
       ...voltage,
-      ["Storage", battery?.total ? battery.used + " of " + battery.total + " KB" : undefined],
-      ["Device time", clock ? new Date(clock.time*1000).toLocaleString() : undefined]
+      [T`Storage`, battery?.total ? T`${battery.used} of ${battery.total} KB` : undefined],
+      [T`Device time`, clock ? new Date(clock.time*1000).toLocaleString(T.locale) : undefined]
     ].filter(([,value]) => value !== undefined && value !== ""));
     const rows = statusRows({core, radio, packets});
     readings($("stats"), rows.length ? rows : voltage);
-    if (!battery && !core && !radio && !packets) return "Stats unavailable.";
-    return "Stats updated.";
+    if (!battery && !core && !radio && !packets) return T`Stats unavailable.`;
+    return T`Stats updated.`;
   }
 
   await refresh();
@@ -143,19 +143,19 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   bind("readSensors", async () => {
     const data = await request(cmd.telemetry(), 0x8b);
     readings($("sensors"), data.readings);
-    return data.readings.length ? "Sensors updated." : "No sensor readings.";
+    return data.readings.length ? T`Sensors updated.` : T`No sensor readings.`;
   });
   bind("refresh", refresh);
   bind("sync", async () => {
     await request(cmd.time(now()));
     await refresh();
-    return "Device time synced.";
+    return T`Device time synced.`;
   });
   $("reboot").hidden = $("danger").hidden = version < 14;
   bind("reboot", async () => {
-    if (await confirmAction("Reboot the radio and log out all sessions?", "Reboot")) {
+    if (await confirmAction(T`Reboot the radio and log out all sessions?`, T`Reboot`)) {
       await request(cmd.reboot());
-      return "Reboot requested.";
+      return T`Reboot requested.`;
     }
   });
   const resetButton = $("danger").querySelector("button");
@@ -163,22 +163,22 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   resetButton.disabled = true;
   $("confirmReset").oninput = () => resetButton.disabled = $("confirmReset").value !== "RESET";
   bind("danger", async () => {
-    if ($("confirmReset").value === "RESET" && await confirmAction("Erase everything on this radio? This cannot be undone.", "Factory reset")) {
+    if ($("confirmReset").value === "RESET" && await confirmAction(T`Erase everything on this radio? This cannot be undone.`, T`Factory reset`)) {
       $("confirmReset").value = "";
       await request(cmd.factoryReset());
-      return "Factory reset requested. Check the USB console.";
+      return T`Factory reset requested. Check the USB console.`;
     }
   });
 
   for (const id of ["name","lat","lon","freq","bw","sf","cr","power"]) $(id).value = self[id];
   function publicInfo() {
     $("node").textContent = self.name;
-    $("advertInfo").textContent = self.name + (version < 7 ? "" : self.policy ? " · Includes position" : " · No position");
+    $("advertInfo").textContent = self.name + (version < 7 ? "" : self.policy ? T` · Includes position` : T` · No position`);
   }
   publicInfo();
   for (const id of ["local","flood"]) bind(id, async () => {
     await request(cmd.advert(id === "flood"));
-    return "Advert sent.";
+    return T`Advert sent.`;
   });
 
   // Other clients can change these too. Each control: the last read values, a field, and the bits it owns.
@@ -218,7 +218,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     if (el.type === "checkbox") el.checked = value;
     else {
       // Only the telemetry modes have two bits.
-      if (controls[id][2] && value === 3 && !el.querySelector('[value="3"]')) el.add(new Option("Device value (3)",3));
+      if (controls[id][2] && value === 3 && !el.querySelector('[value="3"]')) el.add(new Option(T`Device value (3)`,3));
       el.value = value;
     }
   }
@@ -243,7 +243,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     try {
       fresh = await readAgain(sources);
     } catch {
-      throw Object.assign(Error("Could not read the current settings from the radio. Nothing was saved."), {unsaved:true});
+      throw Object.assign(Error(T`Could not read the current settings from the radio. Nothing was saved.`), {unsaved:true});
     }
     const next = {...fresh};
     for (const [id, value] of edits) {
@@ -261,18 +261,18 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     try {
       await readAgain(sources);
     } catch {
-      throw Error("Saved, but the radio did not return its settings.");
+      throw Error(T`Saved, but the radio did not return its settings.`);
     }
     const refused = edits.filter(([id,value]) => !same(id,value)).map(([id]) => label(id));
     for (const [id, value] of edits) if (chosen(id) === value) fill(id);
-    if (refused.length) throw Error("The radio did not take: " + refused.join(", ") + ". The page shows what the radio has.");
+    if (refused.length) throw Error(T`The radio did not take: ${refused.join(", ")}. The page shows what the radio has.`);
   }
   // The form checks what the user typed. This also covers values that another client set.
   function checkLimits(next, ...ids) {
     for (const id of ids) {
       const {min, max} = $(id), value = shown(id, next);
       if (value === "" || (value >= Number(min) && value <= Number(max))) continue;
-      throw Error(label(id) + " must be from " + min + " to " + max + ". The radio has " + value + ".");
+      throw Error(T`${label(id)} must be from ${min} to ${max}. The radio has ${value}.`);
     }
   }
   // CMD_SET_OTHER_PARAMS writes these fields in this order, up to the last one sent.
@@ -291,7 +291,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
       if (differs("lat","lon")) await request(cmd.position(next.lat,next.lon));
       await writeOther(next,differs);
     });
-    return "Public info saved.";
+    return T`Public info saved.`;
   });
 
   $("preset").value = "";
@@ -307,8 +307,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   $("pathMode").value = device.pathMode;
   $("repeatSettings").hidden = !repeat?.ranges.length;
   $("repeat").checked = !!device.repeat;
-  if (repeat) $("ranges").textContent = "Allowed frequencies in MHz · " +
-    repeat.ranges.map(([lo,hi]) => lo === hi ? lo : lo + "–" + hi).join(", ");
+  if (repeat) $("ranges").textContent = T`Allowed frequencies in MHz · ${repeat.ranges.map(([lo,hi]) => lo === hi ? lo : lo + "–" + hi).join(", ")}`;
   bind("radio", async () => {
     const ids = ["freq","bw","sf","cr","power"];
     if (device.repeat !== undefined) ids.push("repeat");
@@ -318,15 +317,15 @@ async function setupSettings({link, device, self, firmware, $, element, readings
       if (differs("freq","bw","sf","cr","repeat")) {
         checkLimits(next,"freq","bw","sf","cr");
         if (next.repeat && !repeat?.ranges.some(([lo,hi]) => next.freq >= lo && next.freq <= hi)) {
-          throw Error("Choose an allowed repeat frequency or turn off Client Repeat.");
+          throw Error(T`Choose an allowed repeat frequency or turn off Client Repeat.`);
         }
-        if (version >= 9 && next.repeat === undefined) throw Error("Radio didn’t report its repeat state.");
+        if (version >= 9 && next.repeat === undefined) throw Error(T`Radio didn’t report its repeat state.`);
         await request(cmd.radio(next.freq,next.bw,next.sf,next.cr,next.repeat));
       }
       if (differs("power")) await request(cmd.power(next.power));
       if (differs("pathMode")) await request(cmd.pathMode(next.pathMode));
     });
-    return "Radio saved.";
+    return T`Radio saved.`;
   });
   $("tuning").hidden = !tuning;
   if (tuning) {
@@ -338,7 +337,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
         checkLimits(next,"rx","airtime");
         await request(cmd.setTuning(next.rx,next.airtime));
       });
-      return "Tuning saved.";
+      return T`Tuning saved.`;
     });
   }
 
@@ -364,19 +363,19 @@ async function setupSettings({link, device, self, firmware, $, element, readings
       }
       await writeOther(next,differs);
     });
-    return "Contact settings saved.";
+    return T`Contact settings saved.`;
   });
   $("other").hidden = version < 5;
   const modes = ["base","location","environment"];
   for (const id of modes) {
-    $(id).replaceChildren(...["Deny","Selected contacts","Allow all"].map((name,n) => new Option(name,n)));
+    $(id).replaceChildren(...[T`Deny`,T`Selected contacts`,T`Allow all`].map((name,n) => new Option(name,n)));
     fill(id);
   }
   $("multi").parentElement.hidden = version < 7;
   fill("multi");
   bind("other", async () => {
     await save([...modes, ...(version >= 7 ? ["multi"] : [])], writeOther);
-    return "Preferences saved.";
+    return T`Preferences saved.`;
   });
 
   $("scope").hidden = !scope;
@@ -384,7 +383,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   $("scopeKey").value = scope?.key || "";
   bind("scope", async () => {
     await request(cmd.setScope($("scopeName").value.trim(), $("scopeKey").value.trim()));
-    return "Default scope saved.";
+    return T`Default scope saved.`;
   });
   $("override").hidden = version < 8;
   $("scopeMode").querySelector('[value="none"]').disabled = version < 12;
@@ -394,10 +393,10 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   $("scopeMode").onchange();
   bind("override", async () => {
     const mode = $("scopeMode").value, key = $("sessionKey").value.trim();
-    if (mode === "custom" && !key) throw Error("Enter a session key.");
-    if (mode === "none" && version < 12) throw Error("Unscoped sending is unavailable.");
+    if (mode === "custom" && !key) throw Error(T`Enter a session key.`);
+    if (mode === "none" && version < 12) throw Error(T`Unscoped sending is unavailable.`);
     await request(cmd.sessionScope(mode === "default" ? "" : mode === "custom" ? key : null));
-    return "Session scope applied.";
+    return T`Session scope applied.`;
   });
 
   $("bluetooth").hidden = device.pin === undefined;
@@ -409,7 +408,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     await request(cmd.pin(Number($("pin").value)));
     $("showPin").checked = false;
     $("showPin").onchange();
-    return "PIN saved. Reboot to apply.";
+    return T`PIN saved. Reboot to apply.`;
   });
   $("custom").hidden = !custom?.variables.size;
   $("variables").replaceChildren();
@@ -419,10 +418,10 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     const input = element("input", "");
     input.required = true;
     if (key === "gps") {
-      label.textContent = "GPS (0 off, 1 on)";
+      label.textContent = T`GPS (0 off, 1 on)`;
       input.pattern = "[01]";
     } else if (key === "gps_interval") {
-      label.textContent = "GPS interval (seconds)";
+      label.textContent = T`GPS interval (seconds)`;
       Object.assign(input, {type:"number", min:0, max:86400});
     }
     input.value = value;
@@ -442,15 +441,21 @@ async function setupSettings({link, device, self, firmware, $, element, readings
       if (current !== value) {
         input.value = current ?? "";
         input.disabled = current === undefined;
-        throw Error("The radio did not apply " + key + ".");
+        throw Error(T`The radio did not apply ${key}.`);
       }
     }
-    return "Variables saved.";
+    return T`Variables saved.`;
   });
 
   const loadDmc = version >= 14 ? await setupDmc({link, read, bind, $, element, readings, confirmAction, isCurrent}) : null;
   if (!isCurrent()) return;
 
+  $("language").replaceChildren(...Object.entries(T.languages).map(([id, name]) => new Option(name, id, false, id === T.language)));
+  $("language").onchange = () => {
+    // Without storage the choice would be gone after the reload.
+    try { localStorage.setItem("language", $("language").value); } catch { return notice(T`Browser storage unavailable.`, true); }
+    location.reload();
+  };
   $("endSession").onclick = () => $("logout").click();
   bind("clear", clearHistory);
   function jump(panel) {
@@ -458,7 +463,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     panel.querySelector("h3").focus({preventScroll:true});
   }
   $("sections").replaceChildren();
-  $("jump").replaceChildren(new Option("Jump to…", ""));
+  $("jump").replaceChildren(new Option(T`Jump to…`, ""));
   for (const panel of panels.children) {
     if (panel.hidden) continue;
     const title = panel.querySelector("h3");
@@ -556,13 +561,13 @@ function setupLocalConsole({link, $, element, confirmAction, isCurrent, fem}) {
         throw Error("Check frequency, bandwidth, SF and coding rate.");
       }
       if (command === "set web.enabled 0") {
-        return "Turn off the web page? This page stops working. Turn it on again from another app, or over USB or Bluetooth.";
+        return T`Turn off the web page? This page stops working. Turn it on again from another app, or over USB or Bluetooth.`;
       }
-      if (disconnect === "poweroff") return "Power off this radio and disconnect all sessions?";
-      if (disconnect === "reboot") return "Reboot this radio and disconnect all sessions?";
-      if (secret) return command.startsWith("get ") ? "Show the private reply on this screen?" : "Send this private command to your radio?";
+      if (disconnect === "poweroff") return T`Power off this radio and disconnect all sessions?`;
+      if (disconnect === "reboot") return T`Reboot this radio and disconnect all sessions?`;
+      if (secret) return command.startsWith("get ") ? T`Show the private reply on this screen?` : T`Send this private command to your radio?`;
       if (/^(set (radio |wifi\.)|wifi\.clear|ota update$|filter reset$)/.test(command)) {
-        return "Run “" + command + "” on this radio?";
+        return T`Run “${command}” on this radio?`;
       }
     },
     async send(line,secret,record) {
@@ -570,7 +575,7 @@ function setupLocalConsole({link, $, element, confirmAction, isCurrent, fem}) {
       try {
         const data = Companion.cmd.localCli(line);
         record();
-        cli.busy("Sending to this radio…");
+        cli.busy(T`Sending to this radio…`);
         const frame = await link.request(data,29);
         if (!isCurrent() || !frame) return;
         const body = frame.body.startsWith(tag) ? frame.body.slice(tag.length) : frame.body;

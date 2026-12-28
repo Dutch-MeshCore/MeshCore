@@ -2,6 +2,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+globalThis.T = require("../webui/companion/text.js");
 const {createHash, createHmac, createCipheriv} = require("node:crypto");
 const {publicChannelKey, byteLength, channelAccess, telemetryAccess, parse, cmd, hashtag, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
   aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat} = require("../webui/companion/protocol.js");

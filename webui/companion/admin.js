@@ -39,7 +39,7 @@ function remoteCommands(room) {
 function setupAdmin({link, $, element, readings, now, contacts, resolveHash, stamp, confirmAction}) {
   const {cmd} = Companion;
   const sessions = new Map();
-  const role = bits => ["Guest", "Read only", "Read/write", "Admin"][bits & 3];
+  const role = bits => [T`Guest`, T`Read only`, T`Read/write`, T`Admin`][bits & 3];
   const result = $("remoteResult");
   const panels = [...$("remotePanels").children];
   const panelButton = name => panels.find(button => button.dataset.panel === name);
@@ -61,14 +61,14 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
     active:() => !closed && !pending && current?.login?.admin,
     question(line,secret) {
       if (secret || /^(reboot|clkreboot|poweroff|shutdown|set (radio |repeat off|freq |wifi\.ssid )|tempradio |ota update|log erase|setperm )/.test(line)) {
-        return "Send " + (secret ? "this private command" : line) + " to " + $("remoteTarget").textContent + "?";
+        return T`Send ${secret ? T`this private command` : line} to ${$("remoteTarget").textContent}?`;
       }
     },
     send(line,secret,record) {
       const restart = /^(reboot|clkreboot|poweroff|shutdown)/.test(line);
       const token = nextToken();
       send(key => {
-        if (/^password /.test(line) && Companion.byteLength(line.slice(9)) > 15) throw Error("Password exceeds 15 UTF-8 bytes.");
+        if (/^password /.test(line) && Companion.byteLength(line.slice(9)) > 15) throw Error(T`Password exceeds 15 UTF-8 bytes.`);
         const data = cmd.cli(key.slice(0,12),now(),token + line);
         record();
         return data;
@@ -83,7 +83,7 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
 
   function select(contact) {
     $("admin").hidden = !contact;
-    if (contact) $("remoteTarget").textContent = (contact.name || "Remote node") + " · " + contact.key.slice(0,12);
+    if (contact) $("remoteTarget").textContent = (contact.name || T`Remote node`) + " · " + contact.key.slice(0,12);
     if (contact?.key === current?.key) return;
     current = null;
     $("remotePassword").value = "";
@@ -93,7 +93,7 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
     current = sessions.get(contact.key);
     cli.select(current,{
       table:remoteCommands(room), firmware:"remote firmware",
-      title:() => (room ? "Room Server" : "Repeater") + " · " + $("remoteTarget").textContent,
+      title:() => (room ? T`Room Server` : T`Repeater`) + " · " + $("remoteTarget").textContent,
       hide:line => room && /^set (repeat|flood)/.test(line),
       about:"ver / board / clock    Firmware, hardware and time",
       examples:["advert                 Send a flood advert", room ? "room.post <text>       Post a system message" :
@@ -118,7 +118,7 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
       $("reportRows").replaceChildren();
       return;
     }
-    $("access").textContent = (login.admin ? "Admin" : role(login.permissions)) + " · " + key.slice(0,12);
+    $("access").textContent = (login.admin ? T`Admin` : role(login.permissions)) + " · " + key.slice(0,12);
     for (const button of panels) {
       const name = button.dataset.panel;
       button.hidden = (room && name === "neighbors") || (name === "about" && (room || !(login.level >= 2))) ||
@@ -132,15 +132,13 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
       return;
     }
     const report = reports[panel];
-    const title = panel === "acl" ? "Access list" : panelButton(panel).textContent;
+    const title = panel === "acl" ? T`Access list` : panelButton(panel).textContent;
     $("reportName").textContent = title;
-    $("refreshRemote").setAttribute("aria-label","Refresh " + title.toLowerCase());
+    $("refreshRemote").setAttribute("aria-label",T`Refresh ${T.lower(title)}`);
     $("reportRows").replaceChildren();
     $("moreNeighbors").hidden = !report?.more;
-    $("reportTime").textContent = report ? "Updated " + stamp(report.time) +
-      (report.total !== undefined ? " · " + report.rows.length + " of " + report.total : "") +
-      (report.columns || report.rows.length ? "" : " · No entries") :
-      "Choose Refresh to request " + title.toLowerCase() + " from this node.";
+    $("reportTime").textContent = report ? T`Updated ${stamp(report.time)}${report.total !== undefined ? T` · ${report.rows.length} of ${report.total}` : ""}${report.columns || report.rows.length ? "" : T` · No entries`}` :
+      T`Choose Refresh to request ${T.lower(title)} from this node.`;
     if (!report) return;
     for (const [heading,rows] of report.columns || [["",report.rows]]) {
       const column = element("div","");
@@ -164,29 +162,29 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
 
   // Reserve one remote transaction across contacts without blocking local commands or message drains.
   async function exchange(contact, make, expected, token, progress) {
-    if (pending) throw Error("Wait for the current remote request to finish.");
-    if (closed) throw Error("Radio disconnected.");
+    if (pending) throw Error(T`Wait for the current remote request to finish.`);
+    if (closed) throw Error(T`Radio disconnected.`);
     const {key} = contact;
     const name = contact.name || key.slice(0,12);
     if ([...contacts.keys()].some(k => k !== key && k.startsWith(key.slice(0,12)))) {
-      throw Error("Two contacts share this key prefix. Cannot identify replies safely.");
+      throw Error(T`Two contacts share this key prefix. Cannot identify replies safely.`);
     }
     const data = make(key);
-    pending = {label:"Sending to " + name + "…"};
+    pending = {label:T`Sending to ${name}…`};
     try {
       progress?.(pending.label);
       draw();
       const sent = await link.request(data, expected === 0 ? 0 : 6);
-      if (closed) throw Error("Radio disconnected.");
+      if (closed) throw Error(T`Radio disconnected.`);
       if (expected != null && expected !== 0) {
         const minimum = sent.flood || contact.path === 255 ? 30 : 10 + (contact.path & 63)*2;
         const seconds = Math.min(180,Math.ceil(Math.max(sent.timeout/800, minimum)));
-        pending.label = "Waiting for " + name + " · up to " + seconds + " s";
+        pending.label = T`Waiting for ${name} · up to ${seconds} s`;
         progress?.(pending.label);
         draw();
         return await new Promise((resolve,reject) => {
           pending.reject = reject;
-          pending.timer = setTimeout(() => reject(Error("No reply after " + seconds + " s. Check the path and access, then try again.")), seconds*1000);
+          pending.timer = setTimeout(() => reject(Error(T`No reply after ${seconds} s. Check the path and access, then try again.`)), seconds*1000);
           pending.receive = frame => {
             if (token) {
               if (frame.type === 1 && frame.id === key.slice(0,12) && frame.body?.startsWith(token)) resolve(frame);
@@ -194,7 +192,7 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
               if (frame.code === expected && frame.tag === sent.ack) resolve(frame);
             } else if (frame.prefix === key.slice(0,12)) {
               if (frame.code === expected) resolve(frame);
-              else if (expected === 0x85 && frame.code === 0x86) reject(Error("Login rejected. Check the password and try again."));
+              else if (expected === 0x85 && frame.code === 0x86) reject(Error(T`Login rejected. Check the password and try again.`));
             }
           };
         });
@@ -231,14 +229,14 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
   async function fetchName(contact, progress) {
     const login = sessions.get(contact.key)?.login;
     if (login && (contact.type === 3 || !(login.level >= 2))) {
-      if (!login.admin) throw Error("This node requires an admin login to read its name.");
+      if (!login.admin) throw Error(T`This node requires an admin login to read its name.`);
       const token = nextToken();
       const frame = await exchange(contact, key =>
         cmd.cli(key.slice(0,12),now(),token + "get name"), "cli", token, progress);
-      if (!frame.body.startsWith(token + "> ")) throw Error("The node did not return a name.");
+      if (!frame.body.startsWith(token + "> ")) throw Error(T`The node did not return a name.`);
       return {name:frame.body.slice(token.length + 2)};
     }
-    if (contact.type !== 2) throw Error("Log in as an admin to fetch a room name.");
+    if (contact.type !== 2) throw Error(T`Log in as an admin to fetch a room name.`);
     const frame = await exchange(contact, login ? cmd.owner : () => cmd.anonOwner(contact), 0x8c, null, progress);
     return Companion.ownerInfo(frame.data,!login);
   }
@@ -259,7 +257,7 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
     session.reports = {};
     session.lines = [];
     session.history = [];
-    session.notice = "Login forgotten here. The node’s access list is unchanged.";
+    session.notice = T`Login forgotten here. The node’s access list is unchanged.`;
     if (current === session) cli.reset();
   });
 
@@ -276,14 +274,14 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
       if (panel === "telemetry") report.rows = frame.readings;
       if (panel === "about") {
         const {firmware,name,owner} = Companion.ownerInfo(frame.data);
-        report.rows = [["Firmware",firmware], ["Name",name], ["Owner info",owner || "None provided"]];
+        report.rows = [[T`Firmware`,firmware], [T`Name`,name], [T`Owner info`,owner || T`None provided`]];
       }
       if (panel === "acl") report.rows = Companion.acl(frame.data).map(row =>
         [resolveHash(row.prefix),role(row.permissions) + " (" + row.permissions + ")"]);
       if (panel === "neighbors") {
         const {rows,total} = Companion.neighbors(frame.data);
         report.total = total;
-        report.rows = previous.concat(rows.map(row => [resolveHash(row.prefix),row.snr + " dB · " + row.age + " s ago"]));
+        report.rows = previous.concat(rows.map(row => [resolveHash(row.prefix),T`${row.snr} dB · ${row.age} s ago`]));
         report.more = rows.length > 0 && report.rows.length < total;
       }
       session.reports[panel] = report;
@@ -303,7 +301,7 @@ function setupAdmin({link, $, element, readings, now, contacts, resolveHash, sta
     close() {
       if (closed) return;
       closed = true;
-      pending?.reject?.(Error("Radio disconnected."));
+      pending?.reject?.(Error(T`Radio disconnected.`));
       sessions.clear();
       select(null);
       $("reportRows").replaceChildren();

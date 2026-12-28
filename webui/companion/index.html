@@ -360,6 +360,7 @@ try {
       </div>
       <div class="panel" id="browser">
         <h3>Web Client</h3>
+        <label>Language<select id="language"></select></label>
         <button class="theme"></button>
         <p>This browser stores its own copy of your messages. Other apps get them too. Logging out keeps your history.</p>
         <p>If you forget the web password, retrieve it over USB or Bluetooth.</p>
@@ -526,6 +527,8 @@ try {
   <label class="check"><input id="mapBackground" type="checkbox">Background from openstreetmap.org</label>
   <small id="mapNote" role="status"></small>
 </dialog>
+<script src="words.js"></script>
+<script src="text.js"></script>
 <script src="protocol.js"></script>
 <!-- Keep admin and settings together for compression. App starts after all helpers load. -->
 <script src="console.js"></script>

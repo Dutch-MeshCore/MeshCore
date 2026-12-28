@@ -10,15 +10,15 @@ const Companion = (() => {
 
   function unhex(value, size) {
     if (value.length !== size * 2 || !/^[0-9a-f]+$/i.test(value)) {
-      throw Error("Enter " + size * 2 + " hexadecimal characters.");
+      throw Error(T`Enter ${size * 2} hexadecimal characters.`);
     }
     return Uint8Array.from(value.match(/../g), pair => parseInt(pair, 16));
   }
 
   function text(value, limit) {
     const data = encoder.encode(value);
-    if (!value.trim() || value.includes("\0")) throw Error("Enter nonempty text.");
-    if (data.length > limit) throw Error("Text exceeds " + limit + " UTF-8 bytes.");
+    if (!value.trim() || value.includes("\0")) throw Error(T`Enter nonempty text.`);
+    if (data.length > limit) throw Error(T`Text exceeds ${limit} UTF-8 bytes.`);
     return data;
   }
 
@@ -26,7 +26,7 @@ const Companion = (() => {
   const publicChannelKey = "8b3387e9c5cdea6ac9e5edbaa115cd72";
   const byteLength = value => encoder.encode(value).length;
   function hashtag(name) {
-    if (!/^#\S/.test(name)) throw Error("Enter a name after #.");
+    if (!/^#\S/.test(name)) throw Error(T`Enter a name after #.`);
     return hash(text(name, 31));
   }
 
@@ -158,20 +158,20 @@ const Companion = (() => {
 
   function scopeKey(key) {
     const value = unhex(key, 16);
-    if (!value.some(Boolean)) throw Error("A scope key cannot be all zeros.");
+    if (!value.some(Boolean)) throw Error(T`A scope key cannot be all zeros.`);
     return value;
   }
 
   // Cayenne LPP records use big-endian measurements and have no length field.
   function telemetry(data) {
     const formats = {
-      0:[1,"Input"], 1:[1,"Output"], 2:[-2,"Analog in",100], 3:[-2,"Analog out",100],
-      100:[4,"Sensor"], 101:[2,"Light",1,"lx"], 102:[1,"Presence"], 103:[-2,"Temperature",10,"°C"],
-      104:[1,"Humidity",2,"%"], 113:[-2,"Acceleration",1000,"g",3], 115:[2,"Pressure",10,"hPa"],
-      116:[2,"Voltage",100,"V"], 117:[2,"Current",1000,"A"], 118:[4,"Frequency",1,"Hz"],
-      120:[1,"Level",1,"%"], 121:[-2,"Altitude",1,"m"], 125:[2,"Concentration",1,"ppm"],
-      128:[2,"Power",1,"W"], 130:[4,"Distance",1000,"m"], 131:[4,"Energy",1000,"kWh"],
-      132:[2,"Direction",1,"°"], 133:[4,"Unix time"], 134:[-2,"Rotation",100,"°/s",3],
+      0:[1,T`Input`], 1:[1,T`Output`], 2:[-2,T`Analog in`,100], 3:[-2,T`Analog out`,100],
+      100:[4,T`Sensor`], 101:[2,T`Light`,1,"lx"], 102:[1,T`Presence`], 103:[-2,T`Temperature`,10,"°C"],
+      104:[1,T`Humidity`,2,"%"], 113:[-2,T`Acceleration`,1000,"g",3], 115:[2,T`Pressure`,10,"hPa"],
+      116:[2,T`Voltage`,100,"V"], 117:[2,T`Current`,1000,"A"], 118:[4,T`Frequency`,1,"Hz"],
+      120:[1,T`Level`,1,"%"], 121:[-2,T`Altitude`,1,"m"], 125:[2,T`Concentration`,1,"ppm"],
+      128:[2,T`Power`,1,"W"], 130:[4,T`Distance`,1000,"m"], 131:[4,T`Energy`,1000,"kWh"],
+      132:[2,T`Direction`,1,"°"], 133:[4,T`Unix time`], 134:[-2,T`Rotation`,100,"°/s",3],
       135:[1,"RGB",1,"",3], 136:[-3,"GPS",10000,"",3], 142:[1,"Switch"]
     };
     const readings = [];
@@ -210,7 +210,7 @@ const Companion = (() => {
       const field = new Uint8Array(32);
       field.set(text(name, 31));
       const key = unhex(secret, 16);
-      if (!key.some(Boolean)) throw Error("A channel secret cannot be all zeros.");
+      if (!key.some(Boolean)) throw Error(T`A channel secret cannot be all zeros.`);
       return bytes(32, index, field, key);
     },
     clearChannel: index => bytes(32, index, new Uint8Array(48)),
@@ -241,7 +241,7 @@ const Companion = (() => {
     anonOwner({key, path = 0, raw}) {
       // The repeater only accepts direct packets. Reverse hops, keeping each
       // multi-byte hash intact. Unknown keys use the radio's zero-hop slot.
-      if (path === 255) throw Error("Log in to the repeater or learn a direct path first.");
+      if (path === 255) throw Error(T`Log in to the repeater or learn a direct path first.`);
       const hashes = pathHashes(path, raw ? raw.subarray(36,100) : []);
       const reply = hashes.reverse().map(hash => unhex(hash,1 + (path >> 6)));
       return bytes(57, unhex(key,32), 2, hashes.length ? path : 0, ...reply);
@@ -251,7 +251,7 @@ const Companion = (() => {
     acl: (key, random = nonce()) => bytes(50, unhex(key,32), 5, 0, 0, random),
     localCli(command) {
       const data = text(command,175);
-      if (data.length < 2 || /[\r\n]/.test(command)) throw Error("Enter one command of at least two bytes.");
+      if (data.length < 2 || /[\r\n]/.test(command)) throw Error(T`Enter one command of at least two bytes.`);
       return bytes(66, data);
     },
     cli: (prefix, time, command) => bytes(2, 1, 0, word(time), unhex(prefix,6), text(command,160)),
@@ -286,12 +286,12 @@ const Companion = (() => {
       data[0] = 9;
       if (!raw) {
         const publicKey = unhex(key,32);
-        if (!publicKey.some(Boolean)) throw Error("A public key cannot be all zeros.");
+        if (!publicKey.some(Boolean)) throw Error(T`A public key cannot be all zeros.`);
         data.set(publicKey,1);
         data[35] = path;
       }
       if (!raw || type !== undefined) {
-        if (![1,2,3,4].includes(type)) throw Error("Choose a contact type.");
+        if (![1,2,3,4].includes(type)) throw Error(T`Choose a contact type.`);
         data[33] = type;
       }
       if (favorite !== undefined) data[34] = (data[34] & ~1) | (favorite ? 1 : 0);

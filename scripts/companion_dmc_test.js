@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+globalThis.T = require("../webui/companion/text.js");
 const {cmd} = require("../webui/companion/protocol.js");
 const {AirMeter, cliReply, patternOut, patternIn, filterRule, filterSummary} = require("../webui/companion/dmc.js");
 

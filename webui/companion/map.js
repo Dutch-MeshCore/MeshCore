@@ -15,7 +15,7 @@ const distanceText = km => km < 1 ? Math.round(km * 1000) + " m" : km < 9.95 ? k
 
 function distanceFrom(a, b) {
   const km = kilometers(a, b);
-  if (km < .001) return "Same position";
+  if (km < .001) return T`Same position`;
   const lat = radians(a.lat), end = radians(b.lat), turn = radians(b.lon - a.lon);
   const angle = Math.atan2(Math.sin(turn) * Math.cos(end), Math.cos(lat) * Math.sin(end) - Math.sin(lat) * Math.cos(end) * Math.cos(turn));
   return distanceText(km) + " " + ["N","NE","E","SE","S","SW","W","NW"][(Math.round(angle * 4 / Math.PI) + 8) % 8];

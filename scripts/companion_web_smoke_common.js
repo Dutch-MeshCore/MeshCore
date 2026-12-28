@@ -2,7 +2,7 @@
 "use strict";
 
 // Shared by companion_web_smoke_dmc.js, companion_web_smoke_clients.js,
-// companion_web_smoke_updates.js and companion_web_smoke_additions.js.
+// companion_web_smoke_updates.js, companion_web_smoke_additions.js and companion_web_smoke_languages.js.
 // Every case starts from a fresh page. BROWSER_CHANNEL works as in companion_web_smoke.js.
 // The first argument is the address of the mock. A second one runs only the cases with that
 // text in their name.
@@ -150,8 +150,8 @@ async function runCases(cases) {
       page.setDefaultTimeout(8000);
     };
     // Each context is a browser of its own.
-    const open = async () => {
-      const context = await browser.newContext({viewport:{width:1280, height:800}});
+    const open = async options => {
+      const context = await browser.newContext({viewport:{width:1280, height:800}, ...options});
       context.on("page", watch);
       contexts.push(context);
       return context.newPage();

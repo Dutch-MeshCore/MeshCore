@@ -24,6 +24,8 @@ MARKER = "// build-inputs-sha256: "
 FLAG = "DMC_COMPANION_WEB"
 ASSETS = {
     '<link rel="stylesheet" href="style.css">': ("style.css", "style"),
+    '<script src="words.js"></script>': ("words.js", "script"),
+    '<script src="text.js"></script>': ("text.js", "script"),
     '<script src="protocol.js"></script>': ("protocol.js", "script"),
     '<script src="history.js"></script>': ("history.js", "script"),
     '<script src="session.js"></script>': ("session.js", "script"),
@@ -147,7 +149,7 @@ def header(digest, gz, page, symbol="COMPANION_WEB_UI"):
 
 
 # Flash budget for the gzipped page; served from flash, so it costs no RAM.
-BUDGET = 64 * 1024
+BUDGET = 96 * 1024
 
 
 def generate_asset(output, digest, source, symbol, label, budget, check, emit):

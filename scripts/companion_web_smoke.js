@@ -339,7 +339,8 @@ async function localConsole(page, shot, viewport) {
   await page.click("[data-view=device]");
   await page.click("#sections button:text-is('Local Console')");
   const initial = await page.evaluate(() => window.localFrames);
-  assert.deepEqual(initial,["get radio.fem.rxgain"]);
+  // The filter, Wi-Fi, update and SNMP panels read their own, see companion_web_smoke_additions.js.
+  assert.deepEqual(initial.filter(line => !/^(filter|ota branch$|get (wifi|snmp|mac))/.test(line)),["get radio.fem.rxgain"]);
   await input.fill("get na");
   await input.press("Tab");
   assert.equal(await input.inputValue(),"get name");
@@ -1367,11 +1368,12 @@ async function test(browser) {
   await second.getByText("Browser storage unavailable.").waitFor();
   await second.getByText("Signal check").first().waitFor();
   // River's route has been reset. Inferred flood repeats cannot confirm a DM.
+  // The page sends it three times by itself, and then gives up.
   await second.click("#threads strong:text-is('River')");
   await second.fill("#body","Any news?");
   await second.press("#body","Enter");
   const unconfirmed = second.locator("#log .mine");
-  await unconfirmed.getByText(/Sent · no confirmation · heard 3 repeats \(inferred\)/).waitFor({timeout:15000});
+  await unconfirmed.getByText(/Sent · no confirmation · try 3 · heard \d+ repeats \(inferred\)/).waitFor({timeout:45000});
   assert.equal(await unconfirmed.locator(".resend").count(),0);
   await second.click("#threads strong:text-is('Public')");
   await second.fill("#body","x".repeat(147));

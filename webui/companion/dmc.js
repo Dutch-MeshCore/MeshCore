@@ -47,20 +47,20 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
   function ruleRow(kind, rule) {
     const name = patternIn(rule.pattern), row = element("li", ""), text = element("div", "", "grow");
     const parts = [];
-    if (kind !== "path") parts.push(rule.secs ? "Shows one per " + rule.secs + " s" : "Hides all",
-      ...(rule.share < 100 ? [rule.share + "% of the matches"] : []));
-    parts.push("Hidden: " + rule.hidden, ...(rule.passed ? ["Shown: " + rule.passed] : []));
+    if (kind !== "path") parts.push(rule.secs ? T`Shows one per ${rule.secs} s` : T`Hides all`,
+      ...(rule.share < 100 ? [T`${rule.share}% of the matches`] : []));
+    parts.push(T`Hidden: ${rule.hidden}`, ...(rule.passed ? [T`Shown: ${rule.passed}`] : []));
     text.append(element("code", name), element("small", parts.join(" · ")));
-    const remove = element("button", "Remove");
+    const remove = element("button", T`Remove`);
     remove.type = "button";
-    remove.setAttribute("aria-label", "Remove " + name);
+    remove.setAttribute("aria-label", T`Remove ${name}`);
     row.append(text, remove);
     row.className = "bar";
     remove.id = kind + "-remove-" + rule.pattern;
     return [row, () => bind(remove.id, async () => {
       await cli("filter " + kind + " remove " + rule.pattern);
       await loadRules(kind);
-      return "Rule removed.";
+      return T`Rule removed.`;
     })];
   }
 
@@ -80,7 +80,7 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
     list.replaceChildren(...rows.map(([row]) => row));
     // They need their place in the page first.
     for (const [, ready] of rows) ready();
-    if (!rows.length) list.append(element("li", "No rules.", "none"));
+    if (!rows.length) list.append(element("li", T`No rules.`, "none"));
     $(kind + "Form").hidden = rules.length >= RULES;
     $(kind + "Full").hidden = rules.length < RULES;
   }
@@ -92,7 +92,8 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
     $("filterOn").checked = on;
     $("filterMalformed").checked = / on$/.test(malformed);
     $("filterAge").value = age.match(/max (\d+)m/)?.[1] || "";
-    readings($("filterCounts"), counts.map(([name, count]) => ["Hidden by " + name.toLowerCase(), count]));
+    const labels = {Malformed:T`Hidden as broken`, Age:T`Hidden by age`, Path:T`Hidden by repeater`, Sender:T`Hidden by sender`, Text:T`Hidden by text`};
+    readings($("filterCounts"), counts.map(([name, count]) => [labels[name] || name, count]));
     for (const kind of ["sender", "text", "path"]) await loadRules(kind);
   }
 
@@ -104,34 +105,34 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
       await cli("filter age " + (age || "off"));
       await cli("filter " + ($("filterOn").checked ? "on" : "off"));
       await loadFilter();
-      return "Filter saved.";
+      return T`Filter saved.`;
     });
     bind("filterRefresh", async () => {
       await loadFilter();
-      return "Filter updated.";
+      return T`Filter updated.`;
     });
     for (const kind of ["sender", "text"]) bind(kind + "Form", async () => {
       const field = $(kind + "Pattern"), secs = $(kind + "Secs"), share = $(kind + "Share"), limit = Number(field.dataset.bytes);
       const pattern = patternOut(field.value);
-      if (!pattern) throw Error("Enter a name or text.");
-      if (Companion.byteLength(pattern) > limit) throw Error("Too long. The radio keeps up to " + limit + " bytes, and a space takes two.");
+      if (!pattern) throw Error(T`Enter a name or text.`);
+      if (Companion.byteLength(pattern) > limit) throw Error(T`Too long. The radio keeps up to ${limit} bytes, and a space takes two.`);
       await cli("filter " + kind + " add " + pattern + " " + (secs.value || 0) + " " + (share.value || 100));
       field.value = secs.value = share.value = "";
       await loadRules(kind);
-      return $("filterOn").checked ? "Rule added." : "Rule added. The filter itself is off.";
+      return $("filterOn").checked ? T`Rule added.` : T`Rule added. The filter itself is off.`;
     });
     bind("pathForm", async () => {
       const field = $("pathPattern");
       await cli("filter path add " + field.value.trim());
       field.value = "";
       await loadRules("path");
-      return $("filterOn").checked ? "Rule added." : "Rule added. The filter itself is off.";
+      return $("filterOn").checked ? T`Rule added.` : T`Rule added. The filter itself is off.`;
     });
     bind("filterReset", async () => {
-      if (!await confirmAction("Erase all filter settings and rules on this radio?", "Reset filter")) return;
+      if (!await confirmAction(T`Erase all filter settings and rules on this radio?`, T`Reset filter`)) return;
       await cli("filter reset");
       await loadFilter();
-      return "Filter reset.";
+      return T`Filter reset.`;
     });
   }
 
@@ -145,19 +146,19 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
     loaders.push(async () => {
       const status = await cli("get wifi.status"), ip = await cli("get wifi.ip");
       const names = await probe("get mac");
-      readings($("wifiState"), [["Status", status], ["Address", ip], ...(names ? [["Hardware address", names]] : [])]);
+      readings($("wifiState"), [[T`Status`, T(status)], [T`Address`, ip], ...(names ? [[T`Hardware address`, names]] : [])]);
     });
     bind("wifi", async () => {
       const name = $("wifiName").value, password = $("wifiPassword").value;
-      if (Companion.byteLength(name) > 32) throw Error("The network name can have up to 32 bytes.");
+      if (Companion.byteLength(name) > 32) throw Error(T`The network name can have up to 32 bytes.`);
       if (password && (Companion.byteLength(password) < 8 || Companion.byteLength(password) > 63)) {
-        throw Error("A Wi-Fi password has 8 to 63 characters.");
+        throw Error(T`A Wi-Fi password has 8 to 63 characters.`);
       }
-      if (name !== known && !await confirmAction("Use the network “" + name + "” after the next restart? This page then only works on that network.", "Save Wi-Fi")) return;
+      if (name !== known && !await confirmAction(T`Use the network “${name}” after the next restart? This page then only works on that network.`, T`Save Wi-Fi`)) return;
       await cli("set wifi.ssid " + name);
       if (password) await cli("set wifi.pwd " + password);
       $("wifiPassword").value = "";
-      return "Wi-Fi saved. Reboot to apply.";
+      return T`Wi-Fi saved. Reboot to apply.`;
     });
   }
 
@@ -167,21 +168,21 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
   if (branch !== undefined) {
     const show = text => {
       $("updateChannel").value = / \(build default\)$/.test(text) ? "default" : text;
-      $("updateDefault").textContent = "As built" + (/ \(build default\)$/.test(text) ? " (" + text.replace(/ \(.*/, "") + ")" : "");
+      $("updateDefault").textContent = T`As built${/ \(build default\)$/.test(text) ? " (" + text.replace(/ \(.*/, "") + ")" : ""}`;
     };
     show(branch);
     bind("updateSave", async () => {
       await cli("ota branch " + $("updateChannel").value);
       show(await cli("ota branch"));
-      return "Update channel saved.";
+      return T`Update channel saved.`;
     });
     bind("updateCheck", () => cli("ota check"));
     bind("updateNow", async () => {
-      if (!await confirmAction("Install the newest firmware? The radio restarts and is away for a few minutes.", "Install")) return;
+      if (!await confirmAction(T`Install the newest firmware? The radio restarts and is away for a few minutes.`, T`Install`)) return;
       const reply = await cli("ota update");
       // It starts three seconds after this reply. From then on the radio answers nothing until it restarts.
       if (/installing/.test(reply)) setTimeout(() => {
-        if (isCurrent()) link.update("Downloading and installing. The radio restarts when it is done.");
+        if (isCurrent()) link.update(T`Downloading and installing. The radio restarts when it is done.`);
       }, 4000);
       return reply;
     });
@@ -195,15 +196,15 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
     $("snmpCommunity").value = "";
     loaders.push(async () => {
       const status = await cli("get snmp.status");
-      readings($("snmpState"), [["Status", status]]);
+      readings($("snmpState"), [[T`Status`, status]]);
     });
     bind("snmp", async () => {
       const community = $("snmpCommunity").value;
-      if (/\s/.test(community)) throw Error("A community has no spaces.");
+      if (/\s/.test(community)) throw Error(T`A community has no spaces.`);
       if (community) await cli("set snmp.community " + community);
       await cli("set snmp " + ($("snmpOn").checked ? "on" : "off"));
       $("snmpCommunity").value = "";
-      return "SNMP saved.";
+      return T`SNMP saved.`;
     });
   }
 
