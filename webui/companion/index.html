@@ -40,6 +40,7 @@ try {
       <button data-view="device" data-icon="settings">Settings</button>
     </nav>
     <div id="connection">
+      <span id="air" hidden><span></span><i><b></b></i></span>
       <span id="voltage" data-icon="battery" hidden><span></span></span>
       <span id="status" role="status"></span>
       <button id="retry" hidden>Reconnect</button>
@@ -234,6 +235,52 @@ try {
         <button class="primary">Save contact settings</button>
         <output></output>
       </form>
+      <div class="panel" id="messageFilter">
+        <h3>Message Filter</h3>
+        <p>Hides junk and unwanted channel messages on this radio, for every connected app. Direct messages always come through.</p>
+        <form id="filterMain">
+          <label class="check"><input id="filterOn" type="checkbox">Filter on</label>
+          <label class="check"><input id="filterMalformed" type="checkbox">Hide broken messages</label>
+          <label>Hide messages older than (minutes)<input id="filterAge" type="number" min="1" max="10080" placeholder="No limit"></label>
+          <small>Also hides messages from that far in the future. Works once the radio has the right time.</small>
+          <button class="primary">Save filter</button>
+        </form>
+        <dl id="filterCounts"></dl>
+        <h4>Senders</h4>
+        <ul id="senderRules"></ul>
+        <small id="senderFull" hidden>All 8 places are in use. Remove a rule to add another.</small>
+        <form id="senderForm" autocomplete="off">
+          <label>Name<input id="senderPattern" data-bytes="15" required placeholder="Bot*" autocapitalize="none" spellcheck="false"></label>
+          <div class="pair">
+            <label>Show one per (seconds)<input id="senderSecs" type="number" min="0" max="65535" placeholder="Hide all"></label>
+            <label>Part of the matches (%)<input id="senderShare" type="number" min="1" max="100" placeholder="100"></label>
+          </div>
+          <small>The exact name, or the start of it with * at the end.</small>
+          <button>Add sender</button>
+        </form>
+        <h4>Text</h4>
+        <ul id="textRules"></ul>
+        <small id="textFull" hidden>All 8 places are in use. Remove a rule to add another.</small>
+        <form id="textForm" autocomplete="off">
+          <label>Text in the message<input id="textPattern" data-bytes="23" required placeholder="^!ping" autocapitalize="none" spellcheck="false"></label>
+          <div class="pair">
+            <label>Show one per (seconds)<input id="textSecs" type="number" min="0" max="65535" placeholder="Hide all"></label>
+            <label>Part of the matches (%)<input id="textShare" type="number" min="1" max="100" placeholder="100"></label>
+          </div>
+          <small>^ in front means at the start, $ at the end means at the end. Upper and lower case count.</small>
+          <button>Add text</button>
+        </form>
+        <h4>Repeaters</h4>
+        <ul id="pathRules"></ul>
+        <small id="pathFull" hidden>All 8 places are in use. Remove a rule to add another.</small>
+        <form id="pathForm" autocomplete="off">
+          <label>Start of the repeater ID<input id="pathPattern" required pattern="([0-9A-Fa-f]{2}){1,4}" maxlength="8" placeholder="A1B2" class="mono" autocapitalize="none" spellcheck="false"></label>
+          <small>2 to 8 hex characters. Hides everything that came through this repeater. Two characters match many repeaters.</small>
+          <button>Add repeater</button>
+        </form>
+        <div class="actions"><button id="filterRefresh" data-icon="refresh">Refresh</button><button id="filterReset" class="danger">Reset filter</button></div>
+        <output></output>
+      </div>
       <form class="panel" id="other">
         <h3>Telemetry &amp; ACKs</h3>
         <p>Allow telemetry requests from contacts. Base access is required for all replies. Set individual permissions in Contacts.</p>
@@ -266,6 +313,31 @@ try {
         <label class="check"><input id="showPin" type="checkbox">Show PIN</label>
         <small>Enter 100000 to 999999, or 0 for the board default. Applies after reboot on radios with Bluetooth.</small>
         <button class="primary">Save PIN</button>
+        <output></output>
+      </form>
+      <form class="panel" id="wifi" autocomplete="off">
+        <h3>Wi-Fi</h3>
+        <dl id="wifiState"></dl>
+        <label>Network name<input id="wifiName" required autocapitalize="none" spellcheck="false"></label>
+        <label>Password<input id="wifiPassword" type="password" autocomplete="new-password" placeholder="Leave blank to keep it"></label>
+        <small>The saved password is never shown.</small>
+        <button class="primary">Save Wi-Fi</button>
+        <output></output>
+      </form>
+      <div class="panel" id="firmwareUpdate">
+        <h3>Firmware Update</h3>
+        <label>Channel<select id="updateChannel"><option value="default" id="updateDefault">As built</option><option value="stable">stable</option><option value="dev">dev</option></select></label>
+        <small>The radio downloads the firmware itself, so it needs internet. Settings and contacts stay.</small>
+        <div class="actions"><button id="updateSave">Save channel</button><button id="updateCheck" data-icon="refresh">Check</button><button id="updateNow" class="primary">Install</button></div>
+        <output></output>
+      </div>
+      <form class="panel" id="snmp" autocomplete="off">
+        <h3>SNMP</h3>
+        <dl id="snmpState"></dl>
+        <label class="check"><input id="snmpOn" type="checkbox">Answer SNMP requests (read only)</label>
+        <label>Community<input id="snmpCommunity" type="password" maxlength="32" autocomplete="new-password" placeholder="Leave blank to keep it"></label>
+        <small>The saved community is never shown.</small>
+        <button class="primary">Save SNMP</button>
         <output></output>
       </form>
       <form class="panel" id="custom">
@@ -459,6 +531,7 @@ try {
 <script src="console.js"></script>
 <script src="admin.js"></script>
 <script src="settings.js"></script>
+<script src="dmc.js"></script>
 <script src="history.js"></script>
 <script src="session.js"></script>
 <script src="map.js"></script>

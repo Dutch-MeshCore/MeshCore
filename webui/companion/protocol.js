@@ -214,7 +214,7 @@ const Companion = (() => {
       return bytes(32, index, field, key);
     },
     clearChannel: index => bytes(32, index, new Uint8Array(48)),
-    direct: (prefix, time, body) => bytes(2, 0, 0, word(time), unhex(prefix, 6), text(body, 160)),
+    direct: (prefix, time, body, attempt = 0) => bytes(2, 0, attempt, word(time), unhex(prefix, 6), text(body, 160)),
     group: (index, time, body, sender) => bytes(3, 0, index, word(time), text(body, 158 - byteLength(sender))),
     advert: flood => bytes(7, Number(flood)),
     discover: (filter, tag, prefixOnly = false, since) =>
@@ -674,10 +674,7 @@ const Companion = (() => {
     }
     return rows;
   }
-  // MyMesh.cpp MESHCOMOD_PUB_KEY_PREFIX ("MESHCM"): the radio's own command chat, listed
-  // with the contacts but not stored.
-  const isMeshcomod = key => key.startsWith("4d455348434d");
   return {cmd, parse, hashtag, publicChannelKey, byteLength, channelAccess, telemetryAccess, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
-    aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat, isMeshcomod};
+    aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat};
 })();
 if (typeof module !== "undefined") module.exports = Companion;

@@ -1,0 +1,244 @@
+"use strict";
+
+// What a DMC companion has on top of the standard companion settings: the receive filter, Wi-Fi, updates and SNMP.
+// All of it goes through the command line of the radio, see docs/companion_filter_reference.md.
+
+// Without the mark that starts a reply. An answer that says no is an error.
+function cliReply(body) {
+  const text = body.replace(/^>\s?/, "").trim();
+  if (/^(err(or)?\b|failed$|unknown command|filter: (error|syntax error|command error))/i.test(text)) {
+    throw Error(text.replace(/^(filter: )?(syntax )?err(or)?[:,]?\s*/i, "") || text);
+  }
+  return text;
+}
+
+// The command line splits at spaces, so a space in a pattern goes as \s.
+const patternOut = text => text.trim().replace(/\s/g, "\\s");
+const patternIn = text => text.replace(/\\s/g, " ");
+
+// "> <secs> <prob> <hidden> <let through> <pattern>", or "> empty".
+function filterRule(text) {
+  const match = text.match(/^(\d+) (\d+) (\d+) (\d+) (.+)$/);
+  return match && {secs:Number(match[1]), share:Number(match[2]), hidden:Number(match[3]), passed:Number(match[4]), pattern:match[5]};
+}
+
+function filterSummary(text) {
+  const match = text.match(/^Filter (on|off): Hidden \[ (.*) \]/);
+  if (!match) return null;
+  return {on:match[1] === "on", counts:match[2].split(" | ").map(part => part.split(": "))};
+}
+
+// Returns what loads the panels. Settings calls it when the user opens them, so that they do not slow a connection down.
+async function setupDmc({link, read, bind, $, element, readings, confirmAction, isCurrent}) {
+  const {localCli} = Companion.cmd;
+  const cli = async line => cliReply((await link.request(localCli(line), 29)).body);
+  // undefined: this firmware does not have it.
+  const probe = async line => {
+    const reply = await read(localCli(line), 29);
+    try { return reply ? cliReply(reply.body) : undefined; } catch {}
+  };
+  const loaders = [];
+
+  // ---- Receive filter
+  const RULES = 8;
+  const filter = filterSummary(await probe("filter") || "");
+  $("messageFilter").hidden = !filter;
+
+  function ruleRow(kind, rule) {
+    const name = patternIn(rule.pattern), row = element("li", ""), text = element("div", "", "grow");
+    const parts = [];
+    if (kind !== "path") parts.push(rule.secs ? "Shows one per " + rule.secs + " s" : "Hides all",
+      ...(rule.share < 100 ? [rule.share + "% of the matches"] : []));
+    parts.push("Hidden: " + rule.hidden, ...(rule.passed ? ["Shown: " + rule.passed] : []));
+    text.append(element("code", name), element("small", parts.join(" · ")));
+    const remove = element("button", "Remove");
+    remove.type = "button";
+    remove.setAttribute("aria-label", "Remove " + name);
+    row.append(text, remove);
+    row.className = "bar";
+    remove.id = kind + "-remove-" + rule.pattern;
+    return [row, () => bind(remove.id, async () => {
+      await cli("filter " + kind + " remove " + rule.pattern);
+      await loadRules(kind);
+      return "Rule removed.";
+    })];
+  }
+
+  async function loadRules(kind) {
+    const rules = [];
+    if (kind === "path") {
+      const list = await cli("filter path list");
+      // With large numbers this one can be cut off, the list cannot.
+      const counts = new Map((await cli("filter stats path")).split(", ").map(part => part.split(": ")));
+      if (list !== "None") for (const pattern of list.split(",")) rules.push({pattern, hidden:Number(counts.get(pattern) || 0)});
+    } else for (let i = 1; i <= RULES; i++) {
+      const rule = filterRule(await cli("filter " + kind + " get " + i));
+      if (rule) rules.push(rule);
+    }
+    if (!isCurrent()) return;
+    const list = $(kind + "Rules"), rows = rules.map(rule => ruleRow(kind, rule));
+    list.replaceChildren(...rows.map(([row]) => row));
+    // They need their place in the page first.
+    for (const [, ready] of rows) ready();
+    if (!rows.length) list.append(element("li", "No rules.", "none"));
+    $(kind + "Form").hidden = rules.length >= RULES;
+    $(kind + "Full").hidden = rules.length < RULES;
+  }
+
+  async function loadFilter() {
+    const {on, counts} = filterSummary(await cli("filter"));
+    const malformed = await cli("filter malformed"), age = await cli("filter age");
+    if (!isCurrent()) return;
+    $("filterOn").checked = on;
+    $("filterMalformed").checked = / on$/.test(malformed);
+    $("filterAge").value = age.match(/max (\d+)m/)?.[1] || "";
+    readings($("filterCounts"), counts.map(([name, count]) => ["Hidden by " + name.toLowerCase(), count]));
+    for (const kind of ["sender", "text", "path"]) await loadRules(kind);
+  }
+
+  if (filter) {
+    loaders.push(loadFilter);
+    bind("filterMain", async () => {
+      const age = $("filterAge").value;
+      await cli("filter malformed " + ($("filterMalformed").checked ? "on" : "off"));
+      await cli("filter age " + (age || "off"));
+      await cli("filter " + ($("filterOn").checked ? "on" : "off"));
+      await loadFilter();
+      return "Filter saved.";
+    });
+    bind("filterRefresh", async () => {
+      await loadFilter();
+      return "Filter updated.";
+    });
+    for (const kind of ["sender", "text"]) bind(kind + "Form", async () => {
+      const field = $(kind + "Pattern"), secs = $(kind + "Secs"), share = $(kind + "Share"), limit = Number(field.dataset.bytes);
+      const pattern = patternOut(field.value);
+      if (!pattern) throw Error("Enter a name or text.");
+      if (Companion.byteLength(pattern) > limit) throw Error("Too long. The radio keeps up to " + limit + " bytes, and a space takes two.");
+      await cli("filter " + kind + " add " + pattern + " " + (secs.value || 0) + " " + (share.value || 100));
+      field.value = secs.value = share.value = "";
+      await loadRules(kind);
+      return $("filterOn").checked ? "Rule added." : "Rule added. The filter itself is off.";
+    });
+    bind("pathForm", async () => {
+      const field = $("pathPattern");
+      await cli("filter path add " + field.value.trim());
+      field.value = "";
+      await loadRules("path");
+      return $("filterOn").checked ? "Rule added." : "Rule added. The filter itself is off.";
+    });
+    bind("filterReset", async () => {
+      if (!await confirmAction("Erase all filter settings and rules on this radio?", "Reset filter")) return;
+      await cli("filter reset");
+      await loadFilter();
+      return "Filter reset.";
+    });
+  }
+
+  // ---- Wi-Fi
+  const ssid = await probe("get wifi.ssid");
+  $("wifi").hidden = ssid === undefined;
+  if (ssid !== undefined) {
+    const known = ssid === "(not set)" ? "" : ssid;
+    $("wifiName").value = known;
+    $("wifiPassword").value = "";
+    loaders.push(async () => {
+      const status = await cli("get wifi.status"), ip = await cli("get wifi.ip");
+      const names = await probe("get mac");
+      readings($("wifiState"), [["Status", status], ["Address", ip], ...(names ? [["Hardware address", names]] : [])]);
+    });
+    bind("wifi", async () => {
+      const name = $("wifiName").value, password = $("wifiPassword").value;
+      if (Companion.byteLength(name) > 32) throw Error("The network name can have up to 32 bytes.");
+      if (password && (Companion.byteLength(password) < 8 || Companion.byteLength(password) > 63)) {
+        throw Error("A Wi-Fi password has 8 to 63 characters.");
+      }
+      if (name !== known && !await confirmAction("Use the network “" + name + "” after the next restart? This page then only works on that network.", "Save Wi-Fi")) return;
+      await cli("set wifi.ssid " + name);
+      if (password) await cli("set wifi.pwd " + password);
+      $("wifiPassword").value = "";
+      return "Wi-Fi saved. Reboot to apply.";
+    });
+  }
+
+  // ---- Updates
+  const branch = await probe("ota branch");
+  $("firmwareUpdate").hidden = branch === undefined;
+  if (branch !== undefined) {
+    const show = text => {
+      $("updateChannel").value = / \(build default\)$/.test(text) ? "default" : text;
+      $("updateDefault").textContent = "As built" + (/ \(build default\)$/.test(text) ? " (" + text.replace(/ \(.*/, "") + ")" : "");
+    };
+    show(branch);
+    bind("updateSave", async () => {
+      await cli("ota branch " + $("updateChannel").value);
+      show(await cli("ota branch"));
+      return "Update channel saved.";
+    });
+    bind("updateCheck", () => cli("ota check"));
+    bind("updateNow", async () => {
+      if (!await confirmAction("Install the newest firmware? The radio restarts and is away for a few minutes.", "Install")) return;
+      const reply = await cli("ota update");
+      // It starts three seconds after this reply. From then on the radio answers nothing until it restarts.
+      if (/installing/.test(reply)) setTimeout(() => {
+        if (isCurrent()) link.update("Downloading and installing. The radio restarts when it is done.");
+      }, 4000);
+      return reply;
+    });
+  }
+
+  // ---- SNMP
+  const snmp = await probe("get snmp");
+  $("snmp").hidden = !/^(on|off)$/.test(snmp);
+  if (!$("snmp").hidden) {
+    $("snmpOn").checked = snmp === "on";
+    $("snmpCommunity").value = "";
+    loaders.push(async () => {
+      const status = await cli("get snmp.status");
+      readings($("snmpState"), [["Status", status]]);
+    });
+    bind("snmp", async () => {
+      const community = $("snmpCommunity").value;
+      if (/\s/.test(community)) throw Error("A community has no spaces.");
+      if (community) await cli("set snmp.community " + community);
+      await cli("set snmp " + ($("snmpOn").checked ? "on" : "off"));
+      $("snmpCommunity").value = "";
+      return "SNMP saved.";
+    });
+  }
+
+  let loaded = false;
+  return async () => {
+    if (loaded) return;
+    loaded = true;
+    try {
+      for (const load of loaders) await load();
+    } catch (error) {
+      loaded = false;
+      if (isCurrent()) throw error;
+    }
+  };
+}
+
+// How busy the air is: the part of the last minutes in which the radio sent a packet or heard one. The radio counts
+// whole seconds since its start, so a short time says nothing.
+class AirMeter {
+  constructor(span = 300000, least = 30000) {
+    Object.assign(this,{span, least, samples:[]});
+  }
+
+  // Returns {used, sent} in percent, or undefined as long as it cannot tell.
+  add({txAir, rxAir}, at) {
+    const last = this.samples.at(-1);
+    // The radio has restarted.
+    if (last && (txAir < last.txAir || rxAir < last.rxAir)) this.samples = [];
+    this.samples.push({txAir, rxAir, at});
+    while (this.samples.length > 2 && at - this.samples[1].at >= this.span) this.samples.shift();
+    const first = this.samples[0], time = (at - first.at) / 1000;
+    if (at - first.at < this.least) return;
+    const part = seconds => Math.min(100, Math.round(seconds / time * 100));
+    return {used:part(txAir + rxAir - first.txAir - first.rxAir), sent:part(txAir - first.txAir), minutes:Math.max(1, Math.round(time / 60))};
+  }
+}
+
+if (typeof module !== "undefined") module.exports = {AirMeter, cliReply, patternOut, patternIn, filterRule, filterSummary};

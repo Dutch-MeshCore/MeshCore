@@ -37,7 +37,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   const check = id => $(id).checked;
   const panels = $("panels");
   for (const panel of panels.children) {
-    if (panel.id === "localConsole") {
+    if (["localConsole","messageFilter","wifi","firmwareUpdate","snmp"].includes(panel.id)) {
       panel.hidden = version < 14;
       continue;
     }
@@ -448,6 +448,9 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     return "Variables saved.";
   });
 
+  const loadDmc = version >= 14 ? await setupDmc({link, read, bind, $, element, readings, confirmAction, isCurrent}) : null;
+  if (!isCurrent()) return;
+
   $("endSession").onclick = () => $("logout").click();
   bind("clear", clearHistory);
   function jump(panel) {
@@ -484,21 +487,23 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   panels.onscroll = highlight;
   panels.scrollTop = 0;
   $("sections").firstChild?.setAttribute("aria-current", "location");
+  return loadDmc;
 }
 
-// Only what MyMesh::handleCommand and the board answer. The Meshcomod chat and the USB
-// rescue console have commands of their own.
+// Only what MyMesh::handleCommand and the board answer. The USB rescue console has commands of its own.
 function localCommands(fem) {
   const table = [
     ["ver","Firmware version"], ["board","Board and hardware"], ["get freq","Frequency in MHz"],
     ["get mac","Wi-Fi and Bluetooth address"], ["get wifi.status","Wi-Fi connection"],
     ["get wifi.ip","Wi-Fi address"], ["set wifi.pwd ","Change Wi-Fi password"],
-    ["set wifi.clear","Erase Wi-Fi settings"], ["wifi.apply","Reconnect with the saved Wi-Fi"],
+    ["set wifi.clear","Erase Wi-Fi settings"],
     ["set pin ","Change Bluetooth PIN"],
     ["get snmp.status","SNMP agent state"], ["set snmp.community ","Change SNMP community"],
     ["get web.status","Web server state"], ["get web.enabled","Is the web server on"],
     ["set web.enabled 0","Turn the web server off"], ["set web.enabled 1","Turn the web server on"],
-    ["get ws.auth","Companion WebSocket access"],
+    ["ota check","Look for new firmware"], ["ota update","Install new firmware"],
+    ["ota status","State of the update"], ["ota branch","Update channel"],
+    ["ota branch stable","Use tested releases"], ["ota branch dev","Use test builds"], ["ota branch default","As built"],
     ["filter","Receive filter summary"], ["filter help","Receive filter help"],
     ["filter on","Enable the receive filter"], ["filter off","Disable the receive filter"],
     ["filter reset","Erase the filter settings"], ["filter stats","Hidden packet counts"],
@@ -508,9 +513,9 @@ function localCommands(fem) {
     ["filter malformed off","Keep malformed packets"], ["filter age ","Minutes, or off"],
     ["filter path list","Blocked path hashes"], ["filter path add ","Block a path hash"],
     ["filter path remove ","Unblock a path hash"], ["filter sender list","Blocked senders"],
-    ["filter sender add ","Block a sender"], ["filter sender remove ","Unblock a sender"],
+    ["filter sender add ","Block a sender"], ["filter sender remove ","Unblock a sender"], ["filter sender get ","One rule in full, 1 to 8"],
     ["filter text list","Blocked text"], ["filter text add ","Block a text"],
-    ["filter text remove ","Unblock a text"],
+    ["filter text remove ","Unblock a text"], ["filter text get ","One rule in full, 1 to 8"],
     ["reboot","Restart the radio"], ["poweroff","Power off"], ["shutdown","Power off"]
   ];
   // Not the radioKeys of the repeater console: that node runs other firmware.
@@ -556,7 +561,7 @@ function setupLocalConsole({link, $, element, confirmAction, isCurrent, fem}) {
       if (disconnect === "poweroff") return "Power off this radio and disconnect all sessions?";
       if (disconnect === "reboot") return "Reboot this radio and disconnect all sessions?";
       if (secret) return command.startsWith("get ") ? "Show the private reply on this screen?" : "Send this private command to your radio?";
-      if (/^(set (radio |wifi\.)|wifi\.(apply|clear)|filter reset$)/.test(command)) {
+      if (/^(set (radio |wifi\.)|wifi\.clear|ota update$|filter reset$)/.test(command)) {
         return "Run “" + command + "” on this radio?";
       }
     },

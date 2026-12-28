@@ -86,6 +86,10 @@ header h1 svg { color:var(--blue) }
 header .plain, nav button { color:var(--muted); border:0 }
 #connection { margin-left:auto; flex-wrap:wrap; gap:1.25rem; font-size:.875rem }
 #voltage { color:var(--muted); gap:.35rem }
+#air { color:var(--muted); display:grid; gap:.125rem; font-size:.75rem; min-width:3.75rem }
+#air i { height:.25rem; border-radius:2px; background:var(--rule); overflow:hidden }
+#air b { display:block; height:100%; background:var(--blue) }
+#air.busy b { background:var(--orange) }
 #status:before { content:""; display:inline-block; margin-right:.45rem; width:.75rem; height:.75rem; border-radius:50%; background:var(--orange) }
 #status.online:before { background:var(--good) }
 #connection:has(#retry:not([hidden])) #status:before { background:var(--danger) }
@@ -144,6 +148,8 @@ aside, #settingsIndex, .listing { background:var(--card); border-right:1px solid
 .empty svg { width:3rem; height:3rem; color:var(--blue); margin-bottom:1rem; stroke-width:1.4 }
 .empty p { max-width:22rem }
 .date { margin:1.25rem auto; gap:1rem }
+.new { color:var(--orange); scroll-margin-top:1rem }
+.new:after, .new:before { background:currentColor }
 .message {
   width:fit-content; max-width:82%; margin-bottom:.875rem; padding:.625rem .875rem;
   background:var(--card); border:1px solid var(--rule); border-radius:8px 8px 8px 2px;
@@ -389,6 +395,11 @@ dialog:not(#pathView) :is(button, select, .check, input:not([type=checkbox])) { 
   background:var(--hover); border-bottom:1px solid var(--rule); padding:.75rem 1rem;
   margin:-1rem -1rem 0; border-radius:4px .5rem 0 0;
 }
+.panel h4 { border-top:1px solid var(--rule); padding-top:1rem }
+.panel form > * + * { margin-top:.75rem }
+.panel ul { list-style:none; padding:0 }
+.panel li + li { margin-top:.5rem }
+.none { color:var(--muted) }
 .panel h3:focus { outline-offset:-3px }
 .pair, dl { display:grid; grid-template-columns:1fr 1fr; gap:.75rem }
 dl { gap:0; font-size:.9375rem }

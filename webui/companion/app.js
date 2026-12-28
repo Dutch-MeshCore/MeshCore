@@ -208,6 +208,9 @@
       this.tail = Promise.resolve();
       this.rx = new Companion.ReceptionTracker();
       this.watching = new Set();
+      // What is left to try for a direct message that is not confirmed yet. Not stored: after a reconnect nothing is
+      // sent again by itself.
+      this.tries = new Map();
       socket.onmessage = event => {
         if (link !== this) return;
         // A push can hold what somebody sent over the mesh. One that makes no sense must not end the connection.
@@ -352,14 +355,65 @@
       if (message.ack && message.status === "Sent") {
         const wait = message.ackUntil - Date.now();
         if (wait <= 0) return archive.status(message,"Sent · no confirmation");
-        pending.set(message.ack,message);
+        const {ack} = message;
+        pending.set(ack,message);
         setTimeout(() => {
-          if (link !== this || pending.get(message.ack) !== message) return;
-          pending.delete(message.ack);
+          if (link !== this || message.ack !== ack || message.status !== "Sent") return;
+          if (this.tries.get(message)?.length) return this.again(message);
+          this.settle(message);
           archive.status(message,"Sent · no confirmation");
           refreshDelivery(message);
         },wait);
       }
+    }
+
+    // An answer to any of the tries counts, so they all stay until one arrived or the last one had its time.
+    settle(message) {
+      this.tries.delete(message);
+      for (const [ack, waiting] of pending) if (waiting === message) pending.delete(ack);
+    }
+
+    // The next try: the same time and text with the next number, so that the other side shows the message once.
+    async again(message) {
+      const step = this.tries.get(message).shift();
+      const attempt = (message.attempt || 0) + 1;
+      try {
+        let contact = messageContact(message);
+        // Another message may have found a new path meanwhile. Then that one gets the try.
+        if (step === "reset" && contact && String(storedPath(contact)) === String(message.outPath)) {
+          await this.request(cmd.reset(contact.key));
+          await this.refreshContact(contact.key);
+          contact = messageContact(message);
+        }
+        if (message.status !== "Sent" || !archive.order.has(message)) return this.settle(message);
+        if (!contact) throw Error("Contact no longer available.");
+        const path = storedPath(contact);
+        const response = await this.request(cmd.direct(message.id,message.time,message.body,attempt), 6);
+        message.attempt = attempt;
+        message.outPath = path;
+        // Each try is a packet of its own.
+        delete message.packetHash;
+        this.sent(message,response);
+        await archive.save(message);
+      } catch (error) {
+        if (link !== this) return;
+        this.settle(message);
+        await archive.status(message,"Sent · no confirmation");
+      }
+      refreshDelivery(message);
+    }
+
+    // What the radio says about a direct message that it sends. Before the last try, wait as long as the radio expects
+    // the answer to take, with some room.
+    sent(message, response) {
+      message.sentAt = Date.now();
+      message.flood = response.flood;
+      if (response.flood) delete message.outPath;
+      if (message.outPath?.length !== 0 && Companion.cipherLength(message) <= 160) message.receptions ??= [];
+      message.ack = response.ack;
+      message.ackUntil = message.sentAt + (this.tries.get(message)?.length ? response.timeout * 1.2 + 1000 :
+        Math.max(10000,response.timeout * 2));
+      if (message.status === "Sent") this.track(message);
     }
 
     push(frame) {
@@ -378,8 +432,8 @@
       } else if (frame.code === 0x82) {
         const entry = pending.get(frame.ack);
         if (entry) {
+          this.settle(entry);
           archive.status(entry, "Confirmed");
-          pending.delete(frame.ack);
           refreshDelivery(entry);
         }
       } else if (frame.code === 0x8e) {
@@ -570,7 +624,7 @@
       }
       const ui = {link:this, $, element, readings, now, confirmAction, notice};
       this.admin = setupAdmin({...ui, contacts, resolveHash, stamp});
-      await setupSettings({...ui, device, self, firmware, clearHistory, isCurrent:() => link === this});
+      this.loadDmc = await setupSettings({...ui, device, self, firmware, clearHistory, isCurrent:() => link === this});
       if (link !== this) return;
       $("discover").hidden = device.version < 8;
       renderLists();
@@ -585,6 +639,29 @@
       document.querySelector("nav").hidden = false;
       show("chats");
       this.drain();
+      if (device.version >= 8) this.measureAir();
+    }
+
+    measureAir() {
+      const meter = new AirMeter();
+      const measure = async () => {
+        if (link !== this) return clearInterval(timer);
+        if (document.hidden || this.updating || this.receive) return;
+        try {
+          const air = meter.add(await this.request(cmd.stats(1), 24), Date.now());
+          if (!air || link !== this) return;
+          $("air").hidden = false;
+          $("air").title = "Air in use over the last " + countLabel(air.minutes,"minute") + ": " + air.used + "%. This radio sent " + air.sent + "%.";
+          $("air").firstElementChild.textContent = "Air " + air.used + "%";
+          $("air").querySelector("b").style.width = air.used + "%";
+          $("air").classList.toggle("busy",air.used >= 25);
+        } catch (error) {
+          // This firmware has no such numbers. Anything else ends the connection, which says so itself.
+          if (error.radio !== undefined) clearInterval(timer);
+        }
+      };
+      const timer = setInterval(measure,10000);
+      measure();
     }
   }
 
@@ -599,7 +676,7 @@
     $("localConsoleForm").replaceChildren();
     $("localConsoleForm").onsubmit = null;
     $("status").classList.remove("online");
-    $("voltage").hidden = true;
+    $("voltage").hidden = $("air").hidden = true;
     document.querySelector("nav").hidden = true;
     main.querySelectorAll("section").forEach(section => section.hidden = true);
     endScan();
@@ -789,6 +866,10 @@
     if (id === "chats") renderChat();
     if (id === "contacts") renderContacts();
     if (id === "channels") renderChannels();
+    if (id === "device") link?.loadDmc?.().catch(error => {
+      // A connection that ended says so itself, and may have more to say.
+      if (link?.socket.readyState === WebSocket.OPEN) notice(error.message,true);
+    });
   }
   for (const button of main.querySelectorAll("nav button")) {
     button.onclick = () => {
@@ -840,9 +921,7 @@
   const timeOnly = time => timeFormat.format(time*1000);
   const day = time => dateFormat.format(time*1000);
   const hops = path => countLabel(path & 63, "hop");
-  const {isMeshcomod} = Companion;
-  const route = contact => isMeshcomod(contact.key) ? "This radio" :
-    !storedPath(contact) ? "Unknown" : contact.path & 63 ? hops(contact.path) : "Direct";
+  const route = contact => !storedPath(contact) ? "Unknown" : contact.path & 63 ? hops(contact.path) : "Direct";
   function badge(type) {
     const channel = type === "channel";
     const name = channel ? "Channel" : types[type] || types[0];
@@ -918,6 +997,7 @@
   }
 
   function openChat(id, origin, manage = false) {
+    if (active !== id) firstNew = undefined;
     active = id;
     chatOrigin = origin;
     $("back").setAttribute("aria-label",origin ? "Back to " + origin.page : "All chats");
@@ -958,7 +1038,7 @@
     const typed = typeof active === "number" && input.value.slice(0,input.selectionEnd).match(/(?:^|\s)(@\[?([^\]@]*))$/);
     if (!typed) return;
     const writers = archive.chat(active).messages.filter(m => senderEnd(m) > 0).map(m => m.body.slice(0,senderEnd(m))).reverse();
-    const people = [...contacts.values()].filter(c => c.type === 1 && !isMeshcomod(c.key)).sort(byName).map(contactNameOf);
+    const people = [...contacts.values()].filter(c => c.type === 1).sort(byName).map(contactNameOf);
     const found = [...new Set([...writers,...people])].filter(name => name !== self.name && !/[\]\r\n]/.test(name) &&
       name.toLowerCase().startsWith(typed[2].toLowerCase())).slice(0,6);
     for (const name of found) box.append(action(name,() => tag(name,input.selectionEnd - typed[1].length)));
@@ -982,14 +1062,13 @@
     const split = message.body.indexOf(": ");
     if (group && split <= 0) return;
     const matches = [...contacts.values()].filter(c => group ?
-      !isMeshcomod(c.key) && c.name === message.body.slice(0,split) : prefix(c) === message.id);
+      c.name === message.body.slice(0,split) : prefix(c) === message.id);
     if (matches.length === 1) return matches[0];
   }
 
   function hashNames(hash) {
-    // No hop can be Meshcomod: it is not a node.
     const matches = [self,...contacts.values(),...discovered.values()]
-      .filter(c => c.key.startsWith(hash) && !isMeshcomod(c.key));
+      .filter(c => c.key.startsWith(hash));
     const names = matches.map(contactNameOf);
     return names.length > 1 ? "Ambiguous · " + names.join(" / ") : names[0];
   }
@@ -1124,7 +1203,7 @@
     dialog.scrollTop = 0;
   }
 
-  let pathMessage;
+  let pathMessage, firstNew;
   function refreshPath(message) {
     if (pathMessage === message && $("pathView").open) {
       renderReceptions(message,$("pathInfo").querySelector(".received"));
@@ -1139,6 +1218,7 @@
     const {status,receptions:repeats,id} = message;
     meta.replaceChildren(timeOnly(message.time) + " · " + status);
     let retry = status === "Failed" || status === "Send uncertain";
+    if (message.attempt) meta.append(" · try " + (message.attempt + 1));
     if (repeats?.length) {
       const label = "heard " + countLabel(repeats.length, "repeat");
       const button = element("button",label + (typeof id === "string" ? " (inferred)" : ""),"inline path");
@@ -1206,9 +1286,7 @@
       const actions = $("chatActions");
       const focus = [...actions.children].indexOf(document.activeElement);
       actions.replaceChildren();
-      // Meshcomod messages never went over the air: no star, path or SNR.
-      const own = !group && isMeshcomod(active);
-      if (contact && !own) actions.append(starButton(contact));
+      if (contact) actions.append(starButton(contact));
       if (contact?.type === 3) actions.append(action(admin ? "Chat" : "Manage",() => {
         roomChat = admin;
         renderChat();
@@ -1219,7 +1297,10 @@
       if (focus >= 0) actions.children[focus]?.focus({preventScroll:true});
       if (admin) return renderThreads();
       const thread = archive.chat(active);
-      if (!$("chats").hidden && !document.hidden) archive.markRead(thread);
+      const looking = !$("chats").hidden && !document.hidden;
+      const fresh = looking && thread.unread ? thread.messages.find(m => m.unread).seq : undefined;
+      if (fresh) firstNew = fresh;
+      if (looking) archive.markRead(thread);
       const today = day(now());
       let date;
       for (const message of thread.messages) {
@@ -1228,6 +1309,7 @@
           log.append(element("div", sent === today ? "Today" : sent, "date"));
           date = sent;
         }
+        if (message.seq === firstNew) log.append(element("div", "New", "date new"));
         const row = element("div", "", message.mine ? "message mine" : "message");
         row.dataset.seq = message.seq;
         const split = senderEnd(message);
@@ -1236,14 +1318,14 @@
         row.append(messageText(split > 0 ? message.body.slice(split+2) : message.body));
         const meta = element("small",timeOnly(message.time));
         if (message.status) delivery(meta,message);
-        if (message.path !== undefined && !own) {
+        if (message.path !== undefined) {
           const path = element("button",pathLabel(message),"inline path");
           path.title = "View message path";
           path.setAttribute("aria-haspopup","dialog");
           path.onclick = () => viewPath(message,group ? sender : contact?.name);
           meta.append(" · ",path);
         }
-        if (message.snr != null && !own) meta.append(" · SNR " + message.snr + " dB");
+        if (message.snr != null) meta.append(" · SNR " + message.snr + " dB");
         if (split > 0 && target) meta.append(" · ",mention(sender,"reply","Reply"));
         row.append(meta);
         log.append(row);
@@ -1255,6 +1337,9 @@
       log.append(container("empty", icon("chats"), element("h2", "Choose a chat"), element("p", "Select a channel or contact to read and send messages.")));
     }
     log.scrollTop = !scroll || nearEnd ? log.scrollHeight : previous;
+    // More new messages than fit: start at the first one.
+    const line = log.querySelector(".new");
+    if (line && !scroll && line.offsetTop - log.offsetTop < log.scrollTop) line.scrollIntoView({block:"start"});
     renderThreads();
   }
 
@@ -1331,9 +1416,9 @@
     if (group) message.fromName = self.name;
     else {
       const contact = messageContact(message);
-      // The radio answers its own chat itself, so no repeater can be heard.
-      if (contact) message.outPath = isMeshcomod(contact.key) ? [] : storedPath(contact);
+      if (contact) message.outPath = storedPath(contact);
     }
+    firstNew = undefined;
     append(message);
     if (resend) {
       $("log").scrollTop = $("log").scrollHeight;
@@ -1342,17 +1427,16 @@
     try {
       const response = await request(data, group ? 0 : 6);
       if (!archive.order.has(message)) return;
+      // Over a known path: twice, then forget it and flood twice. Without one: three floods.
+      if (!group) link.tries.set(message,message.outPath && !response.flood ? ["same","reset","same"] : ["same","same"]);
+      if (response.flood) delete message.outPath;
       message.sentAt = Date.now();
-      if (!group) {
-        message.flood = response.flood;
-        if (response.flood) delete message.outPath;
-        message.ack = response.ack;
-        message.ackUntil = message.sentAt + Math.max(10000,response.timeout * 2);
-      }
       // logRxRaw caps the entire push at 176 bytes, including the header.
       if (message.outPath?.length !== 0 && Companion.cipherLength(message) <= 160) message.receptions = [];
-      archive.status(message,"Sent");
-      link.track(message);
+      message.status = "Sent";
+      if (group) link.track(message);
+      else link.sent(message,response);
+      archive.save(message);
     } catch (error) {
       archive.status(message,error.radio != null || error.disabled ? "Failed" : "Send uncertain");
       // There is no Resend under Archived threads, so say where the message is.
@@ -1369,7 +1453,6 @@
     }
   }
 
-  const storedCount = () => [...contacts.keys()].filter(key => !isMeshcomod(key)).length;
   const updating = new Set();
   async function changeContact(key, make) {
     if (updating.has(key)) throw Error("Wait for the contact update to finish.");
@@ -1391,7 +1474,7 @@
       if (data) {
         // Promoted slots bypass the normal capacity check. The next boot
         // loads all saved records into the regular table, which must fit.
-        if (!latest?.type && (latest || current.promoted.size) && device.maxContacts && storedCount() >= device.maxContacts) {
+        if (!latest?.type && (latest || current.promoted.size) && device.maxContacts && contacts.size >= device.maxContacts) {
           throw Error("Contact storage full. Remove a contact to make space.");
         }
         await current.request(data);
@@ -1759,26 +1842,21 @@
   function contactDetails(contact, saved) {
     const {key} = contact, name = contactNameOf(contact), id = "contact-" + key;
     const header = recordHeader("contacts", name, types[contact.type] || types[0], badge(contact.type), id + "-open");
-    const own = isMeshcomod(key);
     const box = container("recordContent", header);
     const actions = container("actions");
     if (saved) {
-      if (!own) header.lastChild.append(starButton(contact,"record"));
+      header.lastChild.append(starButton(contact,"record"));
       if (contact.type !== 2) actions.append(control("contactChat","Chat",name,() =>
         directoryChat("contacts",prefix(contact),"contactChat"),"primary"));
       if (managed(contact)) actions.append(control("manageContact","Manage",name,() =>
         directoryChat("contacts",prefix(contact),"manageContact",true),contact.type === 2 ? "primary" : ""));
-      if (!own) {
-        const edit = control("editContact","Edit contact",name,() => editContact(contact));
-        edit.setAttribute("aria-haspopup","dialog");
-        actions.append(edit);
-      }
+      const edit = control("editContact","Edit contact",name,() => editContact(contact));
+      edit.setAttribute("aria-haspopup","dialog");
+      actions.append(edit);
     } else actions.append(control("addHeard","Add contact",name,() => addHeard(contact),"primary"));
     box.append(actions,element("h3","Identity"),element("small","Public key"),element("code",key));
     if (contact.lat || contact.lon) box.append(element("small", "Position · " + contact.lat + ", " + contact.lon + fromHere(contact)));
     if (hasPosition(contact)) box.append(container("actions", control("showOnMap","Show on map",name,() => openMap(key)), mapAnchor(contact)));
-    // Meshcomod is a chat only: nothing to route, permit, share or remove.
-    if (own) return box;
     box.append(element("small","Last advert · " + (contact.advert ? stamp(contact.advert) : "Unknown")));
     if (!saved) return box;
 
@@ -1858,12 +1936,10 @@
     const saved = all.filter(matches), heard = found.filter(matches);
     const count = saved.length + heard.length;
     const filtered = filter || query;
-    // Meshcomod is listed with the saved contacts but is not one.
-    const stored = saved.filter(c => !isMeshcomod(c.key)).length;
-    $("resultCount").textContent = filtered ? countLabel(count, "result") : countLabel(stored, "saved contact");
+    $("resultCount").textContent = filtered ? countLabel(count, "result") : countLabel(saved.length, "saved contact");
     $("heardHeading").hidden = !heard.length;
     $("heardHeading").textContent = "Newly heard · " + heard.length;
-    $("noContacts").hidden = !!(filtered ? count : stored + heard.length);
+    $("noContacts").hidden = !!(filtered ? count : saved.length + heard.length);
     $("noContacts").firstElementChild.textContent = query ? "No matches. Try a shorter name or key prefix." :
       filter === "fav" ? "Star a saved contact to see it here." :
       "No contacts yet. Add a public key" + (device.version >= 8 ? " or discover nearby devices." : " or wait for an advert.");
@@ -1882,14 +1958,13 @@
         const key = contact.key, id = "contact-" + key, name = contactNameOf(contact);
         const ageText = age(contact.advert);
         const label = name + " · " + (types[contact.type] || types[0]) + " · " + prefix(contact);
-        const own = isMeshcomod(key);
-        const row = entry(id,label,badge(contact.type),name,own ? route(contact) :
+        const row = entry(id,label,badge(contact.type),name,
           route(contact) + (by === "near" ? fromHere(contact) || " · No distance" : " · " + ageText),
           {label:"Contact info",fn:() => viewRecord("contacts",key)}, key === selection.contacts);
         if (contact.advert) row.querySelector("small").title = "Last advert · " + stamp(contact.advert);
         const manage = contact.type === 2;
         if (contacts.has(key)) {
-          if (!own) row.append(starButton(contact,"list"));
+          row.append(starButton(contact,"list"));
           row.append(control(id + "-chat",manage ? "Manage" : "Chat",label,
             () => directoryChat("contacts",prefix(contact),id + "-chat",manage),"link"));
         } else row.append(control(id + "-add","Add contact",label,() => addHeard(contact),"link"));
@@ -1912,7 +1987,7 @@
     link.title = "Opens openstreetmap.org, which then sees this position";
     return link;
   }
-  const located = () => [...contacts.values(),...discovered.values()].filter(c => !isMeshcomod(c.key));
+  const located = () => [...contacts.values(),...discovered.values()];
   const map = createMap($("mapView"), $("mapTiles"), () => {
     const points = located().filter(hasPosition).map(c => ({key:c.key, name:contactNameOf(c), type:c.type,
       lat:c.lat, lon:c.lon, saved:contacts.has(c.key), first:favorite(c)}));

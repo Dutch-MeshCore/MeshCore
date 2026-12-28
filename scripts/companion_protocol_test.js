@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 const {createHash, createHmac, createCipheriv} = require("node:crypto");
 const {publicChannelKey, byteLength, channelAccess, telemetryAccess, parse, cmd, hashtag, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
-  aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat, isMeshcomod} = require("../webui/companion/protocol.js");
+  aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat} = require("../webui/companion/protocol.js");
 const frame = hex => Uint8Array.from(Buffer.from(hex.replace(/ /g, ""), "hex"));
 const key = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 const prefix = "000102030405";
@@ -22,16 +22,6 @@ const raw = frame("03 " + key + " 02 01 42 12345678" + "00".repeat(60) + " 52696
 assert.deepEqual(parse(raw), {code:3, key, type:2, flags:1, path:66, name:"Ridge", advert:time,
   lat:47.5, lon:-122.25, modified:1, raw});
 assert.deepEqual(cmd.add(parse(raw)), frame("09" + Buffer.from(raw.slice(1)).toString("hex")));
-
-// MyMesh.cpp:341-352, the chat "Meshcomod": sent with every contact list, but not stored.
-const meshcomod = "4d455348434d" + "00".repeat(26);
-assert(isMeshcomod(meshcomod));
-assert(isMeshcomod(meshcomod.slice(0,12)));
-assert(!isMeshcomod(key));
-assert(!isMeshcomod("4d455348434c" + "00".repeat(26)));
-const own = parse(frame("03 " + meshcomod + " 01 00 ff " + "00".repeat(64) + " 4d657368636f6d6f64" + "00".repeat(23)
-  + " 00000000 00000000 00000000 00000000"));
-assert.deepEqual([own.name,own.type,own.flags,own.path,own.advert],["Meshcomod",1,0,255,0]);
 
 // Companion MyMesh.cpp:820-839, 2050-2057 and the repeater and sensor control handlers.
 assert.deepEqual(cmd.discover(4,time), frame("37 80 04 78563412"));

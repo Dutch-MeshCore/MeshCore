@@ -3,7 +3,7 @@
 
 const http = require("node:http");
 
-// What the page does differently on meshcomod. Needs its own mock, so that it can run beside
+// What the page does differently on a DMC companion. Needs its own mock, so that it can run beside
 // the other browser tests:
 //   python scripts/companion_web_mock.py --port 8081 --ws-port 8766 --interval 1
 process.env.MOCK_URL ??= "http://127.0.0.1:8081";
@@ -12,19 +12,18 @@ const {
   runCases
 } = require("./companion_web_smoke_common.js");
 
-const meshcomod = "4d455348434d" + "00".repeat(26);
-
 // The commands MyMesh::handleCommand and the V4 board answer, without secret reads.
 const suggested = [
   "ver", "board", "get freq", "get mac", "get wifi.status", "get wifi.ip", "set wifi.pwd ",
-  "set wifi.clear", "wifi.apply", "set pin ", "get snmp.status", "set snmp.community ",
-  "get web.status", "get web.enabled", "set web.enabled 0", "set web.enabled 1", "get ws.auth",
+  "set wifi.clear", "set pin ", "get snmp.status", "set snmp.community ",
+  "get web.status", "get web.enabled", "set web.enabled 0", "set web.enabled 1", "ota check", "ota update", "ota status", "ota branch",
+  "ota branch stable", "ota branch dev", "ota branch default",
   "filter", "filter help", "filter on", "filter off", "filter reset", "filter stats",
   "filter stats malformed", "filter stats age", "filter stats path", "filter stats sender",
   "filter stats text", "filter malformed on", "filter malformed off", "filter age ",
   "filter path list", "filter path add ", "filter path remove ", "filter sender list",
-  "filter sender add ", "filter sender remove ", "filter text list", "filter text add ",
-  "filter text remove ", "reboot", "poweroff", "shutdown",
+  "filter sender add ", "filter sender remove ", "filter sender get ", "filter text list", "filter text add ",
+  "filter text remove ", "filter text get ", "reboot", "poweroff", "shutdown",
   "get name", "set name ", "get radio", "set radio ", "get tx", "set tx ", "get af", "set af ",
   "get dutycycle", "set dutycycle ", "get cad", "set cad on", "set cad off",
   "get radio.rxgain", "set radio.rxgain on", "set radio.rxgain off", "get rxdelay", "set rxdelay ",
@@ -69,13 +68,13 @@ const cases = {
   async "console suggests what the radio answers"(page) {
     await login(page);
     await page.click("[data-view=device]");
-    assert.deepEqual(await localLines(page), ["get radio.fem.rxgain"]);
+    assert.equal((await localLines(page))[0], "get radio.fem.rxgain");
     await page.evaluate(() => window.fem = true);
     assert.deepEqual((await table(page)).sort(), [...suggested, ...frontEnd].sort());
     await page.fill("#localCommand", "get radio.fem");
     await page.locator("#localSuggestions").getByText("get radio.fem.rxgain", {exact:true}).waitFor();
     for (const gone of ["memory", "gps", "fan", "stats-radio", "web.password", "set ui.", "set txd",
-        "set buzzer", "set adc", "set ble.name", "set int.", "set agc", "set direct"]) {
+        "wifi.apply", "ws.auth", "set buzzer", "set adc", "set ble.name", "set int.", "set agc", "set direct"]) {
       await page.fill("#localCommand", gone);
       assert(await page.isHidden("#localSuggestions"), gone);
     }
@@ -87,11 +86,11 @@ const cases = {
     await run(page, "get web.status");
     await page.locator("#localTranscript").getByText(/^web=on http:.* browsers=1 free=\d+ block=\d+ lowest=\d+$/).waitFor();
     await run(page, "set web.enabled 2");
-    await page.locator("#localTranscript .error").getByText("ERR: use 0 or 1", {exact:true}).waitFor();
+    await page.locator("#localTranscript .error").getByText("ERR: use 0, 1, on or off", {exact:true}).waitFor();
     // Not suggested. Whoever types one of these learns why it does not work.
     const refused = page.locator("#localTranscript .error").getByText("ERR: only over USB or Bluetooth", {exact:true});
     let count = 0;
-    for (const line of ["set ws.auth ticket", "get web.password", "set web.password new-secret", "web.password reset"]) {
+    for (const line of ["get web.password", "set web.password new-secret", "web.password reset"]) {
       await run(page, line);
       if (line.includes("password")) await page.click("#approve");
       await refused.nth(count++).waitFor();
@@ -103,8 +102,8 @@ const cases = {
     await page.locator("#question").getByText("Turn off the web page? This page stops working. " +
       "Turn it on again from another app, or over USB or Bluetooth.", {exact:true}).waitFor();
     await page.keyboard.press("Escape");
-    await run(page, "wifi.apply");
-    await page.locator("#question").filter({hasText:"wifi.apply"}).waitFor();
+    await run(page, "ota update");
+    await page.locator("#question").filter({hasText:"ota update"}).waitFor();
     await page.keyboard.press("Escape");
     await page.fill("#localCommand", "set wifi.c");
     await page.press("#localCommand", "Tab");
@@ -178,63 +177,6 @@ const cases = {
     await page.keyboard.press("Escape");
   },
 
-  async "Meshcomod is a chat only"(page) {
-    await login(page);
-    await page.click("[data-view=contacts]");
-    await page.locator("#resultCount").getByText("4 saved contacts").waitFor();
-    const row = page.locator("#contact-" + meshcomod);
-    assert.equal(await row.locator(".favorite").count(), 0);
-    await row.locator(".summary").click();
-    await page.locator("#contactsTitle").getByText("Meshcomod").waitFor();
-    for (const id of ["editContact", "removeContact", "clearPath", "advertPath", "broadcastContact",
-        "permit-0", "savePermissions", "telemetrySettings", "record-star-" + meshcomod]) {
-      assert.equal(await page.locator("#" + id).count(), 0, id);
-    }
-    assert.doesNotMatch(await page.textContent("#contactInfo"), /Routing|Telemetry|Last advert/);
-    await page.click("#contactChat");
-    assert.equal(await page.locator("#chatActions .favorite").count(), 0);
-    await page.fill("#body", "help");
-    await page.press("#body", "Enter");
-    await page.locator("#log .mine").getByText(/Confirmed/).waitFor();
-    await page.locator("#log .message:not(.mine)").filter({hasText:"wifi scan"}).first().waitFor();
-    // A second round of pushes, for the live message check below.
-    await page.waitForTimeout(1500);
-    assert.doesNotMatch(await page.textContent("#log"), /repeat|SNR|Direct|path/i);
-    assert.equal(await page.locator("#log .path, #log .resend").count(), 0);
-    assert.deepEqual(await page.evaluate(() => window.unsolicited), []);
-  },
-
-  async "Meshcomod alone is no saved contact"(page) {
-    await page.addInitScript(() => window.rewrite = data => {
-      // No stored contact and no advert, only the chat of the radio itself.
-      if (data[0] === 3 && data[1] !== 0x4d || data[0] === 0x80 || data[0] === 0x8a) return false;
-    });
-    await login(page);
-    await page.click("[data-view=contacts]");
-    await page.locator("#noContacts").getByText("No contacts yet").waitFor();
-    assert.equal(await page.textContent("#resultCount"), "0 saved contacts");
-    // A query finds it, so the empty text goes. A query without a match brings its own.
-    await page.fill("#contactSearch", "mesh");
-    assert(await page.isHidden("#noContacts"));
-    await page.fill("#contactSearch", "zzz");
-    await page.locator("#noContacts").getByText("No matches").waitFor();
-    await page.fill("#contactSearch", "");
-    await page.click("#contact-" + meshcomod + "-chat");
-    await page.locator("#title").getByText("Meshcomod").waitFor();
-    assert(await page.isVisible("#compose"));
-  },
-
-  async "Meshcomod names no hop"(page) {
-    await page.addInitScript(() => window.rewrite = data => {
-      // River's first hop gets the first byte of the Meshcomod key.
-      if (data[0] === 3 && data[1] === 1) data[36] = 0x4d;
-    });
-    await login(page);
-    await page.click("[data-view=contacts]");
-    await page.locator("#contact-" + "01".repeat(32) + " .summary").click();
-    await page.locator("#contactInfo").getByText("Outbound path · Unknown · 4d → Unknown · 34").waitFor();
-  },
-
   async "session scope covers every app"(page) {
     await login(page);
     await page.click("[data-view=device]");
@@ -275,12 +217,11 @@ const cases = {
   },
 
   async "mock answers like the firmware"(page) {
-    const bytes = meshcomod.match(/../g).map(pair => parseInt(pair, 16));
     const local = ["get web.password", "SET web.password abcdefgh", "set  web.password", "web.password reset",
-      "web.password", "set ws.auth ticket", "set ws.auth"];
+      "web.password"];
     const lines = ["memory", "gps", "set txdelay 1", ...local, "set web.enabled", "set web.enabled 2",
       "xx|get web.enabled", "xx|get tx"];
-    const [[info], [unknown], [lookup], [low], rows, ...replies] = await ask(page, [[22, 3], [200], [30, ...bytes],
+    const [[info], [unknown], [lookup], [low], rows, ...replies] = await ask(page, [[22, 3], [200], [30, ...Array(32).fill(0x4d)],
       // 200 MHz, 62.5 kHz, SF8, CR5
       [11, 0x40, 0x0d, 0x03, 0, 0x24, 0xf4, 0, 0, 8, 5], [4], ...lines.map(cli)]);
     assert.equal(info[1], 27);
@@ -288,11 +229,10 @@ const cases = {
     assert.deepEqual(lookup, [1, 2]);
     assert.deepEqual(low, [1, 6]);
     const contacts = rows.filter(row => row[0] === 3).map(row => Buffer.from(row.slice(1, 33)).toString("hex"));
-    assert.equal(contacts.length, rows[0][1] + 1);
-    assert.equal(contacts.at(-1), meshcomod);
+    assert.equal(contacts.length, rows[0][1]);
     assert.deepEqual(replies.map(([row]) => row[0]), lines.map(() => 29));
     assert.deepEqual(replies.map(answerOf), ["Unknown command", "Unknown command", "Error: unsupported",
-      ...local.map(() => "ERR: only over USB or Bluetooth"), "ERR: use 0 or 1", "ERR: use 0 or 1", "xx|> 1", "xx|> 17"]);
+      ...local.map(() => "ERR: only over USB or Bluetooth"), "ERR: use 0, 1, on or off", "ERR: use 0, 1, on or off", "xx|> 1", "xx|> 17"]);
   },
 
   async "the HTTP answers are those of the firmware"() {
@@ -397,7 +337,7 @@ const cases = {
       "set dutycycle ":"50", "set rxdelay ":"0", "set multi.acks ":"1", "set wifi.ssid ":"Trail",
       "set wifi.pwd ":"secret-pass", "set pin ":"123456", "set tz.offset ":"1", "set snmp.community ":"public",
       "filter age ":"60", "filter path add ":"a1", "filter path remove ":"a1", "filter sender add ":"Bob",
-      "filter sender remove ":"Bob", "filter text add ":"spam", "filter text remove ":"spam"};
+      "filter sender remove ":"Bob", "filter sender get ":"1", "filter text get ":"8", "filter text add ":"spam", "filter text remove ":"spam"};
     const lines = table.filter(line => !["reboot", "poweroff", "shutdown"].includes(line)).map(line => {
       if (!line.endsWith(" ")) return line;
       assert(line in values, "No test value for " + line);
@@ -407,10 +347,10 @@ const cases = {
     const off = "set web.enabled 0";
     assert.equal(lines.splice(lines.indexOf(off), 1)[0], off);
     const replies = (await ask(page, lines.map(cli))).map(answerOf);
-    const web = {"get web.enabled":"> 1", "set web.enabled 1":"OK", "get ws.auth":"> open",
+    const web = {"get web.enabled":"> 1", "set web.enabled 1":"> web.enabled is now 1",
       "get web.status":"> web=on http://127.0.0.1 browsers=1 free=91816 block=40960 lowest=30000"};
     for (const [line, reply] of Object.entries(web)) assert.equal(replies[lines.indexOf(line)], reply);
-    assert.deepEqual((await ask(page, [cli(off)])).map(answerOf), ["OK"]);
+    assert.deepEqual((await ask(page, [cli(off)])).map(answerOf), ["> web.enabled is now 0"]);
     await assert.rejects(fetch(url));
     await radio({web:true});
     assert.equal(replies[lines.indexOf("filter path add a1")], "> Filter: path A1 added");
@@ -611,7 +551,7 @@ const cases = {
     await page.selectOption("#order", "name");
     assert.deepEqual(await heard(), ["alpha old","Bravo new","Charlie ahead","Delta nowhere"]);
     // Camp is a favorite.
-    assert.deepEqual(await saved(), ["Camp","Meshcomod","River","Summit","Weather Station"]);
+    assert.deepEqual(await saved(), ["Camp","River","Summit","Weather Station"]);
     await page.selectOption("#order", "near");
     assert.deepEqual(await heard(), ["alpha old","Charlie ahead","Bravo new","Delta nowhere"]);
     assert.match(await page.locator("#heard li").filter({hasText:"alpha old"}).locator("small").textContent(), / · 1\.1 km N$/);
@@ -708,7 +648,6 @@ const cases = {
     await until(async () => (await names()).includes("Summit"), "the names on the map");
     for (const name of ["Camp","Summit","Trailhead"]) assert((await names()).includes(name), name);
     assert(!(await names()).includes("Weather Station"));
-    assert(!(await names()).includes("Meshcomod"));
     assert.match(await page.textContent("#mapCount"), /^\d contacts on the map · 1 without a position$/);
 
     // A click on a dot tells who it is. A drag moves the map and chooses nothing.

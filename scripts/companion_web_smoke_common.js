@@ -1,8 +1,8 @@
 // Ported from agessaman/MeshCore (https://github.com/agessaman/MeshCore), observer-firmware-dev 28a57bb2, MIT License.
 "use strict";
 
-// Shared by companion_web_smoke_meshcomod.js, companion_web_smoke_clients.js and
-// companion_web_smoke_updates.js.
+// Shared by companion_web_smoke_dmc.js, companion_web_smoke_clients.js,
+// companion_web_smoke_updates.js and companion_web_smoke_additions.js.
 // Every case starts from a fresh page. BROWSER_CHANNEL works as in companion_web_smoke.js.
 // The first argument is the address of the mock. A second one runs only the cases with that
 // text in their name.
@@ -19,6 +19,7 @@ function tap() {
   window.WebSocket = class extends WebSocket {
     constructor(...args) {
       super(...args);
+      (window.sockets ??= []).push(this);
       this.addEventListener("message", event => {
         if (event.rewritten) return;
         const data = new Uint8Array(event.data);
@@ -134,7 +135,10 @@ async function runCases(cases) {
   const browser = await chromium.launch({channel:process.env.BROWSER_CHANNEL || "chrome"});
   let failed = 0;
   const only = process.argv[3];
-  const chosen = Object.entries(cases).filter(([name]) => !only || name.includes(only));
+  // SHARD=1/2 runs every second case, so that two mocks can share the work. It keeps the order.
+  const [part, parts] = (process.env.SHARD || "1/1").split("/").map(Number);
+  const chosen = Object.entries(cases).filter(([name]) => !only || name.includes(only))
+    .filter((_, i) => i % parts === part - 1);
   for (const [name, body] of chosen) {
     const errors = [], contexts = [];
     const watch = page => {

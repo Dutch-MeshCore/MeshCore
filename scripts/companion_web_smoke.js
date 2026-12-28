@@ -1094,10 +1094,10 @@ async function test(browser) {
   assert.equal(await page.getAttribute("html", "data-theme"), "light");
   await click("header .theme");
   const threads = page.locator("#threads");
-  assert.deepEqual(await threads.locator("h3").allTextContents(), ["Channels2","Contacts5"]);
-  assert.deepEqual(await threads.locator("strong").allTextContents(), ["#ridge","Public","Camp","River","Meshcomod","Summit","Weather Station"]);
+  assert.deepEqual(await threads.locator("h3").allTextContents(), ["Channels2","Contacts4"]);
+  assert.deepEqual(await threads.locator("strong").allTextContents(), ["#ridge","Public","Camp","River","Summit","Weather Station"]);
   assert.deepEqual(await threads.locator(".badge").allTextContents(),
-    ["Channel","Channel","Room Server","Companion","Companion","Repeater","Sensor"]);
+    ["Channel","Channel","Room Server","Companion","Repeater","Sensor"]);
   assert.equal(await page.textContent("#unread"), "4");
   await see("River: Radio check");
   await see("Camp is open.");

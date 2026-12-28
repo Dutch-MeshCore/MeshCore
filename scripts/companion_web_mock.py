@@ -38,17 +38,6 @@ INVALID = bytes([1, 6])
 # Command codes this mock knows. Any other code gets "unsupported command", as on the radio.
 COMMANDS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 26, 27, 29, 30, 31, 32,
             37, 38, 39, 40, 41, 42, 43, 50, 51, 54, 55, 56, 57, 58, 59, 60, 61, 63, 64, 66}
-# Meshcomod's own chat: sent after the stored contacts, but not stored (MyMesh::getMeshcomodContact).
-MESHCOMOD = b"MESHCM" + bytes(26)
-MESHCOMOD_CONTACT = struct.pack("<32sBBB64s32sIiiI", MESHCOMOD, 1, 0, 255, bytes(64), b"Meshcomod", 0, 0, 0, 0)
-# With the same text as the radio, but a fixed password. The radio sends it only to the client that asked, this mock
-# keeps it in the history of all.
-OTA_START = "Started: http://192.168.4.1/update\nOn Wi-Fi: http://127.0.0.1/update\nUser: ota\nPassword: abcd2345"
-HELP = ("help\nstatus\nota start\nota check\nota update\nota url <https://...bin>\nota netdiag\n"
-        "ota status\nwifi scan\nwifi use <n>\nwifi set ssid <v>\nwifi set pwd <v>\nwifi status\n"
-        "wifi on\nwifi off\nwifi apply\nwifi clear\ntcp on\ntcp off\ntcp status\nble on\n"
-        "ble off\nble status\nget ws.auth\nset ws.auth <open|ticket>\nget web.status\nset web.enabled <0|1>\n"
-        "get web.password\nset web.password <new>\nweb.password reset\nmac")
 ONLY_LOCAL = "ERR: only over USB or Bluetooth"
 # CompanionWebServer.cpp and CompanionWebRequestLimit.h.
 MAX_BODY, MAX_REQUEST, MAX_FIRST_LINE, MAX_HEADERS, MAX_FIELDS = 512, 3072, 128, 40, 4
@@ -170,6 +159,11 @@ class Radio:
                          "wifi.enabled": "1", "tz.offset": "1.0", "snmp": "off"}
         self.web = True  # web.enabled, see Mock.set_web
         self.on_web = None
+        self.ota = ""
+        self.air = [18, 92]  # seconds sent and received
+        # What happens to the next direct messages: False for one that nobody confirms.
+        self.confirms = []
+        self.estimate = 3000
         self.reset_filter()
         self.name = b"Trailhead"
         self.power = 17
@@ -349,6 +343,11 @@ class Radio:
             return f"> Filter: path {prefix} " + ("added" if arg == "add" else "removed")
         if sub not in ("sender", "text"):
             return "> Filter: command error"
+        if arg == "get":
+            if len(args) < 2 or args[1] not in "12345678":
+                return "> Filter: error <rule> range is 1-8"
+            row = [*rules[sub].items()][int(args[1])-1:][:1]
+            return f"> {row[0][1][0]} {row[0][1][1]} 0 0 {row[0][0]}" if row else "> empty"
         if arg == "list":
             return ",".join(
                 pattern + (f" throttle {secs}s" if secs else " block") + (f" {prob}%" if prob < 100 else "")
@@ -370,17 +369,15 @@ class Radio:
         """MyMesh::handleWebCommand for a browser. None: another command."""
         words = re.split(r"[ \t]+", line.strip(" \t"))
         verb, key = (words[0].lower(), words[1].lower() if len(words) > 1 else "")
-        if verb == "web.password" or verb in ("get", "set") and key == "web.password" or (verb, key) == ("set", "ws.auth"):
+        if verb == "web.password" or verb in ("get", "set") and key == "web.password":
             return ONLY_LOCAL
-        if (verb, key) == ("get", "ws.auth"):
-            return "> open"
         if (verb, key) == ("get", "web.enabled"):
             return f"> {int(self.web)}"
         if (verb, key) == ("set", "web.enabled"):
-            if words[2:] not in (["0"], ["1"]):
-                return "ERR: use 0 or 1"
-            self.on_web(words[2] == "1")
-            return "OK"
+            if words[2:] not in (["0"], ["1"], ["on"], ["off"]):
+                return "ERR: use 0, 1, on or off"
+            self.on_web(words[2] in ("1", "on"))
+            return f"> web.enabled is now {int(self.web)}"
         if (verb, key) == ("get", "web.status"):
             where = "on http://127.0.0.1" if self.web else "off"
             return f"> web={where} browsers={len(self.clients)} free=91816 block=40960 lowest=30000"
@@ -416,11 +413,14 @@ class Radio:
             "ver": "1.0 mock-dmc-filter (Build: 3 Dec 2026)", "board": "ESP32 Mock",
             "get name": "> " + self.name.decode(errors="replace"), "get tx": f"> {self.power}",
             "get freq": f"> {freq / 1000:g}", "get radio": f"> {freq / 1000:g},{bw / 1000:g},{sf},{cr}",
-            "get mac": "> wifi=AA:BB:CC:DD:EE:01 ble=AA:BB:CC:DD:EE:02",
+            "get mac": "> wifi AA:BB:CC:DD:EE:01, ble AA:BB:CC:DD:EE:02",
             "get wifi.status": "> connected", "get wifi.ip": "> 127.0.0.1", "get wifi.pwd": "> mock-wifi-secret",
             "get path.hash.mode": f"> {self.path_mode}",
             "get snmp.status": "> off", "get snmp.community": "> mock-community",
-            "set wifi.clear": "> wifi config cleared", "wifi.apply": "OK",
+            "set wifi.clear": "> wifi config cleared (reboot to apply)",
+            "ota": "> ota [ check | update | status | branch [stable|dev|default] ]", "ota status": "> idle",
+            "ota check": "> update available: v1.19.0.2 (abc1234)",
+            "ota update": "> update available: v1.19.0.2 (abc1234); installing, reboots when done",
         }
         if line in replies:
             return replies[line]
@@ -438,11 +438,23 @@ class Radio:
                 return "Error, must be -9 to 22"
             self.power = dbm
             return "OK"
+        if line == "ota branch":
+            return f"> {self.ota or 'stable'}" + ("" if self.ota else " (build default)")
+        if line.startswith("ota branch "):
+            if line[11:] not in ("stable", "dev", "default"):
+                return "Error: use ota branch stable|dev|default"
+            self.ota = "" if line[11:] == "default" else line[11:]
+            return f"> OTA channel is now {self.ota or 'stable'}"
+        if line.startswith("set snmp "):
+            if value not in ("on", "off"):
+                return "Error: use set snmp on|off"
+            self.settings["snmp"] = value
+            return f"> snmp is now {value}"
         if line.startswith("set wifi.pwd "):
-            return "> wifi.pwd updated, reconnecting"
+            return "> wifi.pwd updated (reboot to apply)"
         if line.startswith("set wifi.ssid "):
             self.settings["wifi.ssid"] = line[14:]
-            return f"> wifi.ssid is now {line[14:]} (set wifi.pwd too)"
+            return f"> wifi.ssid is now {line[14:]} (set wifi.pwd too, then reboot)"
         if line.startswith("set pin "):
             return f"> pin is now {int(value):06d}" if value.isdecimal() else "> pin is now 000000"
         if line.startswith("set snmp.community "):
@@ -456,8 +468,6 @@ class Radio:
         code, arg = data[0], data[1:]
         if code == 66 and len(arg) >= 2:
             return self.local_cli(arg)
-        if code == 2 and data[7:13] == MESHCOMOD[:6]:
-            return self.meshcomod(data[3:7], data[13:].decode(errors="replace"), writer)
         if code == 22 and len(arg) == 1:
             return [struct.pack("<4BI12s40s20sBB", 13, 27, 32, len(self.slots), self.pin,
                                 b"3 Dec 2026", b"ESP32 Mock", b"1.0 mock", self.repeat, self.path_mode)]
@@ -467,7 +477,7 @@ class Radio:
                     bytes([self.multi, self.policy, self.telemetry, self.manual]) + self.params + self.name]
         if code == 4:
             rows = [row for key, row in self.people.items() if key not in self.anon_slots]
-            return [struct.pack("<BI", 2, len(rows)), *(bytes([3]) + row for row in rows + [MESHCOMOD_CONTACT]),
+            return [struct.pack("<BI", 2, len(rows)), *(bytes([3]) + row for row in rows),
                     struct.pack("<BI", 4, now())]
         if code == 10:
             return [self.next_message(self.clients[writer])]
@@ -526,8 +536,9 @@ class Radio:
             self.sequence += 1
             ack = self.sequence
             self.echoes(data, self.people[key])
-            asyncio.get_running_loop().call_later(0.6, send_frame, writer, struct.pack("<BII", 130, ack, 600))
-            return [struct.pack("<BBII", 6, int(self.people[key][34] == 255), ack, 3000)]
+            if not self.confirms or self.confirms.pop(0):
+                asyncio.get_running_loop().call_later(0.6, send_frame, writer, struct.pack("<BII", 130, ack, 600))
+            return [struct.pack("<BBII", 6, int(self.people[key][34] == 255), ack, self.estimate)]
         if code == 3 and len(data) >= 7 and data[2] < len(self.slots):
             self.echoes(data)
             return [OK]
@@ -539,7 +550,7 @@ class Radio:
             if arg[0] == 0:
                 return [struct.pack("<BBHIHB", 24, 0, 3910, int(time.monotonic() - self.start), 0, 0)]
             if arg[0] == 1:
-                return [struct.pack("<BBhbbII", 24, 1, -117, -92, -11, 18, 92)]
+                return [struct.pack("<BBhbbII", 24, 1, -117, -92, -11, *self.air)]
             if arg[0] == 2:
                 return [struct.pack("<BB7I", 24, 2, 64, 17, 9, 8, 52, 12, 1)]
             return [INVALID]
@@ -643,18 +654,6 @@ class Radio:
         elif code != 7 or arg not in (bytes([0]), bytes([1])):
             return [INVALID if code in COMMANDS else UNSUPPORTED]
         return [OK]
-
-    def meshcomod(self, timestamp, text, writer):
-        """Accepted and confirmed at once. Replies go into the history, one frame per 160 bytes."""
-        reply = self.web_command(text) or (
-            "wifi mac: AA:BB:CC:DD:EE:01\nble mac: AA:BB:CC:DD:EE:02" if text == "mac" else
-            OTA_START if text == "ota start" else HELP)
-        while reply:
-            take = len(reply) if len(reply) <= 160 else reply.rfind("\n", 0, 160) + 1
-            self.store(message(MESHCOMOD, reply[:take], path=255))
-            reply = reply[take:]
-        self.broadcast(WAITING, but=writer)
-        return [struct.pack("<BB4sI", 6, 0, timestamp, 1), bytes([130]) + timestamp + bytes(4), WAITING]
 
     def announce(self, writer):
         if writer not in self.clients or self.updating:
@@ -854,6 +853,16 @@ class Mock:
             self.resume()  # the update failed
         if "web" in order:
             self.set_web(order["web"])  # over USB
+        if "confirms" in order:
+            self.radio.confirms = order["confirms"]
+            self.radio.estimate = order.get("estimate", 3000)
+        if "air" in order:
+            self.radio.air = order["air"]
+        if "store" in order:
+            # Messages of the first contact, all at once.
+            for body in order["store"]:
+                self.radio.store(message(next(iter(self.radio.people)), body))
+            self.radio.broadcast(WAITING)
         if "update_page" in order:
             self.update_page = order["update_page"]
         if order.get("ws") is False:
