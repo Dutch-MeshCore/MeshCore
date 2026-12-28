@@ -552,6 +552,30 @@ TEST_F(ClientsTest, ChangedSlotIsRefusedUntilReadAgain) {
   EXPECT_EQ(Texts{ OK_ }, ask(tcp, toChannel(1, 'X')));
 }
 
+// A browser asks for the samples of the last 24 hours in pages, while others are connected.
+TEST(ClientsThreeTest, SamplesGoToWhoAsked) {
+  Link browser, other, app;
+  Companion c { true, { &browser, &other, &app } };
+  CompanionReading r = {};
+  for (int i = 1; i <= 20; i++) { r.battery_mv = i; c.samples.add(i * CompanionSamples::PERIOD, r); }
+  for (Link* l : { &browser, &other, &app }) l->connect();
+  for (int i = 0; i < 4; i++) c.loop();
+
+  browser.in = { Bytes("\x38\xD0\0\0\0\0", 6), Bytes("\x38\xD0\x08\0\0\0", 6) };
+  other.in = { Bytes("\x38\xD0\x10\0\0\0", 6) };
+  app.in = { Bytes("\x38\xD0\0", 3) };
+  for (int i = 0; i < 12; i++) c.loop();
+
+  ASSERT_EQ(2u, browser.got.size());
+  EXPECT_EQ(162u, browser.got[0].size());
+  EXPECT_EQ(0u, numAt(browser.got[0], 13));
+  EXPECT_EQ(8u, numAt(browser.got[1], 13));
+  ASSERT_EQ(1u, other.got.size());
+  EXPECT_EQ(16u, numAt(other.got[0], 13));
+  EXPECT_EQ(4, other.got[0][17]);
+  EXPECT_EQ(std::vector<Bytes>{ "\x01\x06" }, app.got);
+}
+
 TEST(ClientsThreeTest, ReadMessagesOfAChangedSlotGo) {
   Link a, b, late;
   Companion m(true, { &a, &b, &late });

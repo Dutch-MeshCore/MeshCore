@@ -24,6 +24,7 @@
 
 #include "CompanionFilter.h"
 #include "CompanionNet.h"
+#include "CompanionSamples.h"
 #include "CompanionTempRadio.h"
 #include "MeshcomodPrefs.h"
 #include "DataStore.h"
@@ -149,12 +150,17 @@ protected:
   bool dmcMayRepeat() const;
   CompanionTempRadio _temp_radio;
 
-  // DMC web client (CompanionWeb.cpp)
+  // DMC web client (CompanionWeb.cpp), and the last 24 hours for its graphs (CompanionSamplesHook.cpp)
 #ifdef DMC_COMPANION_WEB
+  void dmcSampleLoop();
+  bool dmcSendSamples(size_t len);   // false: not a question for samples
+  CompanionSamples _samples;
   bool dmcWebCommand(const char* command, uint32_t sender_timestamp, char* reply);
   bool dmcSetWebLogin(bool on);
   void dmcWebHold(bool on);
 #else
+  void dmcSampleLoop() { }
+  bool dmcSendSamples(size_t len) { return false; }
   bool dmcWebCommand(const char* command, uint32_t sender_timestamp, char* reply) { return false; }
   void dmcWebHold(bool on) { }
 #endif
