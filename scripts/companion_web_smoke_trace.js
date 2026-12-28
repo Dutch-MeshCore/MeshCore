@@ -5,7 +5,7 @@
 //   python scripts/companion_web_mock.py --port 8089 --ws-port 8774 --interval 1000
 process.env.MOCK_URL ??= "http://127.0.0.1:8089";
 const {
-  assert, url, login, radio, until, chat, shorten, freshRadio, runCases
+  assert, url, login, radio, until, showSilent, shorten, freshRadio, runCases
 } = require("./companion_web_smoke_common.js");
 
 const RIVER = "01".repeat(32), SUMMIT = "02".repeat(32), CAMP = "03".repeat(32), RIDGE = "a5719eec38106b43".repeat(4);
@@ -55,6 +55,14 @@ const openLog = async page => {
   await page.locator("#packetLog").waitFor();
 };
 const packetRow = (page, i) => page.locator("#packetRows button").nth(i);
+
+const manage = async (page, name, password) => {
+  await showSilent(page);
+  await page.click(`#threads strong:text-is('${name}')`);
+  await page.fill("#remotePassword", password);
+  await page.press("#remotePassword", "Enter");
+  await page.locator("#remoteTools").waitFor();
+};
 
 const cases = {
   async "a path by hand"(page) {
@@ -481,6 +489,114 @@ const cases = {
     assert(await page.isHidden("#packetLog"));
     // In memory only.
     assert(!await page.evaluate(() => JSON.stringify(localStorage)).then(text => text.includes(GROUP.slice(6))));
+  },
+
+  async "removing a neighbor of a repeater"(page) {
+    await enter(page);
+    await manage(page, "Summit", "admin");
+    await page.click("[data-panel=neighbors]");
+    await page.click("#refreshRemote");
+    await page.locator("#reportTime").getByText(/10 of 12/).waitFor();
+    const rows = page.locator("#reportRows dd");
+    await page.getByRole("button", {name:"Remove 070707070707"}).click();
+    await page.locator("dialog[open]").getByText("Remove 070707070707 from the neighbors of this node? It comes back when the node hears it again.", {exact:true}).waitFor();
+    await page.locator("dialog[open]").getByRole("button", {name:"Cancel"}).click();
+    assert.equal(await rows.count(), 10);
+    await page.getByRole("button", {name:"Remove 070707070707"}).click();
+    await page.locator("dialog[open]").getByRole("button", {name:"Remove"}).click();
+    await page.locator("#remoteResult").getByText("Removed 070707070707.", {exact:true}).waitFor();
+    assert.equal(await rows.count(), 9);
+    const [line] = (await frames(page, 2)).slice(-1);
+    assert.match(Buffer.from(line.slice(13)).toString(), /^..\|neighbor\.remove 070707070707$/);
+    // The rest comes without a gap.
+    await page.click("#moreNeighbors");
+    await page.locator("#reportTime").getByText(/11 of 11/).waitFor();
+    await fits(page);
+    await page.click("#refreshRemote");
+    await page.locator("#reportTime").getByText(/10 of 11/).waitFor();
+    assert.equal(await page.getByText("070707070707").count(), 0);
+    // A node that refuses.
+    await radio({remote:{[SUMMIT]:"ERR: bad pubkey"}});
+    await page.getByRole("button", {name:"Remove 080808080808"}).click();
+    await page.locator("dialog[open]").getByRole("button", {name:"Remove"}).click();
+    await page.locator("#remoteResult.error").getByText("The node did not remove it: ERR: bad pubkey", {exact:true}).waitFor();
+    assert.equal(await rows.count(), 10);
+    await radio({remote:{[SUMMIT]:null}});
+  },
+
+  async "a repeater as a guest sees it"(page) {
+    await enter(page);
+    await manage(page, "Summit", "admin");
+    await page.click("[data-panel=telemetry]");
+    await page.click("#refreshRemote");
+    await page.locator("#reportRows").getByText("45 %").waitFor();
+    // The zeros at the end of the last block are no readings.
+    assert.equal(await page.locator("#reportRows dd").count(), 3);
+    await page.click("[data-panel=acl]");
+    await page.click("#asGuest");
+    assert.match(await page.textContent("#access"), /^What a guest sees/);
+    assert.deepEqual(await page.locator("#remotePanels button:visible").allTextContents(), ["Status", "Telemetry", "Neighbors", "About"]);
+    await page.click("[data-panel=telemetry]");
+    await page.locator("#reportTime").getByText(/^Choose Refresh/).waitFor();
+    await page.click("#refreshRemote");
+    await page.locator("#reportRows").getByText("21.5 °C").waitFor();
+    assert.equal(await page.locator("#reportRows dd").count(), 2);
+    const asked = (await frames(page, 50)).at(-1);
+    assert.equal(Buffer.from(asked.slice(1, 38)).toString("hex"), SUMMIT + "03ff000000");
+    await page.click("[data-panel=neighbors]");
+    await page.click("#refreshRemote");
+    await page.locator("#reportTime").getByText(/10 of 12/).waitFor();
+    assert.equal(await page.getByRole("button", {name:/^Remove/}).count(), 0);
+    await fits(page);
+    await page.click("#asGuest");
+    assert.match(await page.textContent("#access"), /^Admin/);
+    assert.equal(await page.getByRole("button", {name:/^Remove/}).count(), 10);
+    // The answer for the admin is still there.
+    await page.click("[data-panel=telemetry]");
+    await page.locator("#reportRows").getByText("45 %").waitFor();
+    // No new login, which would take the rights of this radio away.
+    assert.equal((await frames(page, 26)).length, 1);
+    await page.click("#remoteLogout");
+    await page.fill("#remotePassword", "guest");
+    await page.press("#remotePassword", "Enter");
+    await page.locator("#remoteTools").waitFor();
+    assert(await page.isHidden("#asGuest"));
+  },
+
+  async "the last answers of a node"(page) {
+    await enter(page);
+    await manage(page, "Summit", "admin");
+    await page.click("#refreshRemote");
+    await page.locator("#reportTime").getByText(/^Updated .* · Just now$/).waitFor();
+    await page.click("[data-panel=telemetry]");
+    await page.click("#refreshRemote");
+    await page.locator("#reportRows").getByText("45 %").waitFor();
+    // Two hours later, on a page that opens again.
+    await page.evaluate(() => {
+      const kept = JSON.parse(localStorage.getItem("nodeReports"));
+      for (const node of Object.values(kept)) for (const report of Object.values(node)) report.time -= 7200;
+      localStorage.setItem("nodeReports", JSON.stringify(kept));
+    });
+    assert(!await page.evaluate(() => JSON.stringify(localStorage)).then(text => /password|admin/.test(text)));
+    await page.goto(url);
+    await login(page);
+    await manage(page, "Summit", "admin");
+    await page.locator("#reportTime").getByText(/^Updated .* · 2h ago$/).waitFor();
+    await page.locator("#reportRows").getByText("4.085 V").waitFor();
+    await page.click("[data-panel=telemetry]");
+    await page.locator("#reportRows").getByText("45 %").waitFor();
+    // It stays while the node is asked again.
+    await page.click("#refreshRemote");
+    assert.equal(await page.locator("#reportRows dd").count(), 3);
+    await page.locator("#reportTime").getByText(/Just now$/).waitFor();
+
+    await page.click("[data-view=device]");
+    await page.click("#clear");
+    await page.locator("dialog[open]").getByText(/The last answers of repeaters and rooms go too\./).waitFor();
+    await page.locator("dialog[open]").getByRole("button", {name:"Clear history"}).click();
+    await until(() => page.evaluate(() => localStorage.getItem("nodeReports") === null), "no reports kept");
+    await page.click("[data-view=chats]");
+    assert.equal(await page.locator("#reportRows dd").count(), 0);
   }
 };
 

@@ -187,7 +187,8 @@ const Companion = (() => {
       135:[1,"RGB",1,"",3], 136:[-3,"GPS",10000,"",3], 142:[1,"Switch"]
     };
     const readings = [];
-    for (let i = 0; i < data.length;) {
+    // A block of the cipher is filled up with zeros.
+    for (let i = 0; i < data.length && data.subarray(i).some(Boolean);) {
       const channel = data[i], type = data[i+1];
       const [width, name, scale = 1, unit = "", count = 1] = formats[type] || [];
       const size = Math.abs(width);
@@ -251,6 +252,8 @@ const Companion = (() => {
     logout: key => bytes(29, unhex(key,32)),
     status: key => bytes(27, unhex(key,32)),
     remoteTelemetry: key => bytes(39, 0, 0, 0, unhex(key,32)),
+    // With the mask that a guest gets (handleRequest of the repeater), and random bytes so that no two are the same.
+    guestTelemetry: (key, random = nonce()) => bytes(50, unhex(key,32), 3, 255, 0, 0, 0, random),
     owner: key => bytes(50, unhex(key,32), 7),
     anonOwner({key, path = 0, raw}) {
       // The repeater only accepts direct packets. Reverse hops, keeping each
@@ -473,7 +476,7 @@ const Companion = (() => {
       }
       case 0x8b:
         need(8);
-        return {code, prefix:hex(b.slice(2,8)), readings:telemetry(b.slice(8))};
+        return {code, prefix:hex(b.slice(2,8)), readings:telemetry(b.slice(8)), data:b.slice(8)};
       default: return {code};
     }
   }
@@ -717,7 +720,7 @@ const Companion = (() => {
     }
     return rows;
   }
-  return {cmd, parse, hex, pathHashes, hashtag, regionKey, publicChannelKey, byteLength, channelAccess, telemetryAccess, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
+  return {cmd, parse, hex, telemetry, pathHashes, hashtag, regionKey, publicChannelKey, byteLength, channelAccess, telemetryAccess, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
     aesDecrypt, hmac, transportCode, cipherLength, repeatWindow, recordRepeat};
 })();
 if (typeof module !== "undefined") module.exports = Companion;

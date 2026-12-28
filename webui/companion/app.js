@@ -14,7 +14,7 @@
   // waiting: why the radio is away. "restart", or "update" for one that another client started.
   let worked = false, waiting = "", waitingSince, goodbye = "";
   const clientId = createClientId();
-  const options = new ChatOptions(), regions = new KnownRegions();
+  const options = new ChatOptions(), regions = new KnownRegions(), keptReports = new KeptReports();
 
   function element(tag, text, style = "") {
     const el = document.createElement(tag);
@@ -724,7 +724,7 @@
         }
       }
       const ui = {link:this, $, element, readings, now, confirmAction, notice, contacts};
-      this.admin = setupAdmin({...ui, resolveHash, stamp});
+      this.admin = setupAdmin({...ui, resolveHash, stamp, age, kept:keptReports});
       this.loadDmc = await setupSettings({...ui, device, self, firmware, clearHistory, isCurrent:() => link === this});
       if (link !== this) return;
       this.loadOverview = setupOverview({...ui, device, self, firmware, isCurrent:() => link === this});
@@ -3009,11 +3009,12 @@
   }
 
   async function clearHistory() {
-    if (!await confirmAction(T`Clear all messages for this radio on this browser? Chat settings, blocked senders and quick messages stay.`, T`Clear history`)) return;
+    if (!await confirmAction(T`Clear all messages for this radio on this browser? The last answers of repeaters and rooms go too. Chat settings, blocked senders and quick messages stay.`, T`Clear history`)) return;
     pending.clear();
     link.watching.clear();
     link.rx = new Companion.ReceptionTracker();
     link.rx.synced();
+    link.admin.forgetReports();
     const saved = archive.clear();
     renderChannels();
     renderChat();

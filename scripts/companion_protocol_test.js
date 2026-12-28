@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 globalThis.T = require("../webui/companion/text.js");
 const {createHash, createHmac, createCipheriv} = require("node:crypto");
 const {publicChannelKey, byteLength, channelAccess, telemetryAccess, parse, cmd, hashtag, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
-  aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat, regionKey} = require("../webui/companion/protocol.js");
+  aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat, regionKey, telemetry} = require("../webui/companion/protocol.js");
 const frame = hex => Uint8Array.from(Buffer.from(hex.replace(/ /g, ""), "hex"));
 const key = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 const prefix = "000102030405";
@@ -220,7 +220,8 @@ assert.deepEqual(parse(frame("18 02 01000000 02000000 03000000 04000000 05000000
 });
 assert.deepEqual(cmd.telemetry(), frame("27 00 00 00"));
 assert.deepEqual(parse(frame("8b 00 000102030405 00 74 0187 01 67 ffec 02 88 002710 ffd8f0 000064 03 ee 11")), {
-  code:139, prefix, readings:[["Voltage · 0","3.91 V"],["Temperature · 1","-2 °C"],["GPS · 2","1, -1, 1 m"],["Raw LPP","03ee11"]]
+  code:139, prefix, readings:[["Voltage · 0","3.91 V"],["Temperature · 1","-2 °C"],["GPS · 2","1, -1, 1 m"],["Raw LPP","03ee11"]],
+  data:frame("00 74 0187 01 67 ffec 02 88 002710 ffd8f0 000064 03 ee 11")
 });
 for (const bad of ["09","0c","0d","16 00000000 82 01","17 01","18 00","18 01","18 02","19","1a 00","1c 01","8b"]) {
   assert.throws(() => parse(frame(bad)), /length/);
@@ -236,6 +237,8 @@ assert.equal(parse(frame("85 02 " + prefix + " 78563412 00 01")).admin,false);
 assert.deepEqual(parse(frame("86 00 " + prefix)), {code:134,prefix,data:frame("")});
 assert.deepEqual(cmd.status(key),frame("1b " + key));
 assert.deepEqual(cmd.remoteTelemetry(key),frame("27 00 00 00 " + key));
+assert.deepEqual(cmd.guestTelemetry(key,Uint8Array.of(1,2,3,4)),frame("32 " + key + " 03 ff 000000 01020304"));
+assert.deepEqual(telemetry(frame("00 74 0187 01 67 00d7 00 00 00 00 00")), [["Voltage · 0","3.91 V"],["Temperature · 1","21.5 °C"]]);
 assert.deepEqual(cmd.cli(prefix,time,"az|get tx"),frame("02 01 00 78563412 " + prefix + " 617a7c676574207478"));
 assert.deepEqual(parse(frame("10 f3 0000 " + prefix + " ff 01 78563412 617a7c3e203137")),
   {code:16,snr:-3.25,id:prefix,path:255,type:1,time,sender:null,body:"az|> 17"});

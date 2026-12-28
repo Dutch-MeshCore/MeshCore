@@ -132,6 +132,16 @@ The list is only in the memory of this page. Nothing is drawn while it is not in
 A region has a name when the page knows it, else it says "another region". The radio only reports packets that it
 received, not the ones that it sent, and none over 173 bytes.
 
+### Managing a repeater
+
+These come with the tools that you get after a login on a repeater or room server.
+
+| Function | What it does |
+| --- | --- |
+| Last answers | Status and telemetry stay in this browser, for the last 40 nodes. After a login the page shows them with their age, until you choose Refresh. Passwords are never kept. "Clear message history on this browser" removes the answers, and so does "Log out of node" for that node. |
+| Remove, at a neighbor | Only for an admin of a repeater. The neighbor comes back when the repeater hears it again. |
+| View as guest | Only for an admin of a repeater. Shows the parts that a guest gets, with the telemetry that a guest gets. "Back to admin" goes back. Your login on the repeater does not change. |
+
 ### Chat settings
 
 The gear above a chat opens its settings. The browser keeps them, per channel key or contact, and the

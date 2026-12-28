@@ -100,6 +100,8 @@ class Remote:
         self.role = None
         self.values = {"name": "Camp" if room else "Summit", "radio": "915.125,62.5,8,5", "tx": "17",
                        "advert.interval": "120", "flood.max": "10", "repeat": "on"}
+        self.refusal = None  # what "neighbor.remove" answers instead, as from a node that cannot do it
+        self.neighbors = [struct.pack("<6sIb", bytes([i])*6, 30*i, 8-i*3) for i in range(1, 13)]
 
     def cli(self, command):
         if command == "ver":
@@ -108,6 +110,16 @@ class Remote:
             return "OK - Advert sent"
         if command in ("reboot", "timeout"):
             return None
+        if command.startswith("neighbor.remove "):
+            if self.refusal:
+                return self.refusal
+            # CommonCLI::handleCommand and Utils::fromHex: only an odd number of digits is an error.
+            digits = command[16:]
+            if len(digits) % 2:
+                return "ERR: bad pubkey"
+            prefix = bytes.fromhex(digits)
+            self.neighbors = [row for row in self.neighbors if not row.startswith(prefix)]
+            return "OK"
         if command.startswith("password "):
             self.password = command[9:].encode()
             return "password now: " + command[9:]
@@ -139,14 +151,18 @@ class Remote:
             extra = struct.pack("<HH", 123, 420) if self.room else struct.pack("<II", 4506, 12)
             return bytes([0x87, 0]) + prefix + common + extra
         if code == 39:
-            return bytes([0x8b, 0]) + prefix + bytes.fromhex("00 74 0198 01 67 00d7 01 68 5a")
+            return bytes([0x8b, 0]) + prefix + pad(bytes.fromhex("00 74 0198 01 67 00d7 01 68 5a"))
+        if arg[:1] == b"\x03" and len(arg) == 9:
+            # Guests get the battery and the temperature of the chip only: the second byte is what may not be asked.
+            sensors = "" if self.role == 0 or arg[1] == 0xff else "01 68 5a"
+            return header + pad(bytes.fromhex("00 74 0198 01 67 00d7" + sensors))
         if not self.room and arg == b"\x07":
             return header + pad(b"Mock 1.0\n" + owner)
         if arg[:3] == bytes([5, 0, 0]) and self.role == 3:
             return header + pad(bytes([99])*6 + bytes([3]) + (b"" if self.room else bytes([1])*7))
         if not self.room and arg[:2] == bytes([6, 0]) and len(arg) == 11 and arg[5:7] == bytes([0, 6]):
             offset = int.from_bytes(arg[3:5], "little")
-            entries = [struct.pack("<6sIb", bytes([i])*6, 30*i, 8-i*3) for i in range(1, 13)]
+            entries = self.neighbors
             rows = entries[offset:offset+arg[2]]
             return header + pad(struct.pack("<HH", len(entries), len(rows)) + b"".join(rows))
         return None
@@ -1129,6 +1145,8 @@ class Mock:
             for key, paths in order["found"].items():
                 self.radio.found[bytes.fromhex(key)] = paths and tuple(map(bytes.fromhex, paths))
             self.radio.estimate = order.get("estimate", 3000)
+        for key, refusal in order.get("remote", {}).items():
+            self.radio.remotes[bytes.fromhex(key)].refusal = refusal
         if "traced" in order:
             self.radio.traced, self.radio.trace_estimate = order["traced"], order.get("estimate")
         if "tempradio" in order:
