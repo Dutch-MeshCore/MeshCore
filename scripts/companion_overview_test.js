@@ -13,7 +13,7 @@ const all = overviewRows({core:{mv:4100, uptime:3900, errors:2, queue:1}, radio:
   packets:{received:300, sent:20, rxFlood:290, txFlood:5, rxDirect:10, txDirect:15, errors:4}, battery:{mv:4123, used:80, total:1400},
   clock:{time:1798480000}, contacts:12, maxContacts:350, web:"web=on http://192.0.2.1 name=dmc-companion.local browsers=2 free=235520 block=1 lowest=1",
   wifi:"connected", ip:"192.0.2.1", duty:"10.0% (auto)", air:{used:14, sent:1}, forged:17, key:0,
-  sampler:{opened:{received:9, sent:2}, heard:{repeaters:() => 3, senders:() => [["Anna", 5]]}},
+  sampler:{opened:{received:9, sent:2}, heard:{since:0, repeaters:() => 3, senders:() => [["Anna", 5]]}},
   filter:{on:true, counts:[["Malformed", "3"], ["Age", "0"], ["Path", "0"], ["Sender", "41"], ["Text", "0"]]}});
 assert.deepEqual(all.tiles, [["Battery", "4.12 V"], ["On for", "1 h 5 min"], ["Air in use", "14%"], ["Noise floor", "-117 dBm"]]);
 assert.deepEqual(all.signal, [["Last signal", "-88 dBm · SNR 6.25 dB"], ["This radio sent", "1% of the time"],

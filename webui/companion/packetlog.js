@@ -1,6 +1,6 @@
 "use strict";
 
-// The last packets that the radio heard, in the memory of this page only.
+// The last packets that the radio heard while this page was open. See kept.js for how they stay.
 
 // Packet.h, PAYLOAD_TYPE_.
 const typeName = type => ({0:T`Request`, 1:T`Answer`, 2:T`Direct message`, 3:T`Confirmation`, 4:T`Advert`, 5:T`Channel message`,
@@ -38,7 +38,7 @@ function readPacket(push) {
 }
 
 class PacketLog {
-  constructor(most = 200) {
+  constructor(most = 500) {
     this.most = most;
     this.clear();
   }
@@ -46,8 +46,20 @@ class PacketLog {
   // Cheap: a packet is only read when somebody looks at it.
   add(push, at) {
     if (this.packets.length === this.most) this.packets.shift();
-    this.packets.push({push, at});
+    this.packets.push({push, at, text:packBytes(push)});
     this.fresh++;
+  }
+
+  save() {
+    return this.packets.map(({at, text}) => [at, text]);
+  }
+
+  load(list) {
+    this.packets = list.slice(-this.most).map(([at, text]) => {
+      if (!Number.isFinite(at)) throw Error("No time");
+      return {push:unpackBytes(text), at, text};
+    });
+    this.update();
   }
 
   // From now on the list has what came in meanwhile.
@@ -70,10 +82,12 @@ class PacketLog {
   }
 }
 
-// Also switches between the parts of the Status page. channelOf(hash) and nameOf(hash) give names.
-function setupPacketLog({$, element, readings, nameOf, channelOf, regions, pathList}) {
+// The Packets page. channelOf(hash) and nameOf(hash) give names.
+function setupPacketLog({$, element, readings, nameOf, channelOf, regions, pathList, changed, cleared}) {
   const log = new PacketLog(), list = $("packetRows"), pick = $("packetType"), pause = $("packetPause"), dialog = $("packetView");
   const clock = new Intl.DateTimeFormat(T.locale, {hour:"2-digit", minute:"2-digit", second:"2-digit"});
+  const today = new Date().toDateString(), day = new Intl.DateTimeFormat(T.locale, {day:"numeric", month:"short"});
+  const clockOf = at => (new Date(at).toDateString() === today ? "" : day.format(at) + " ") + clock.format(at);
   const paused = () => pause.getAttribute("aria-pressed") === "true";
   const visible = () => !document.hidden && list.getClientRects().length > 0;
   // Nothing moves under somebody who reads: not when the list is scrolled, and not under the mouse or the focus.
@@ -92,7 +106,7 @@ function setupPacketLog({$, element, readings, nameOf, channelOf, regions, pathL
     if (packet.row) return packet.row;
     const button = element("button", ""), top = element("span", "", "line"), text = element("small", "");
     const who = packet.name || packet.channel && channelOf(packet.channel);
-    top.append(element("time", clock.format(packet.at)), element("strong", kind(packet)), element("small", who || ""),
+    top.append(element("time", clockOf(packet.at)), element("strong", kind(packet)), element("small", who || ""),
       element("span", packet.snr + " dB · " + packet.rssi + " dBm", "strength"));
     const hops = packet.hashes.map(named).join(" → ") || !packet.direct && !packet.broken && T`No repeaters`;
     text.textContent = [...(packet.broken ? [] : [routeOf(packet), regionOf(packet), hops]), T`${packet.size} bytes`].filter(Boolean).join(" · ");
@@ -159,28 +173,24 @@ function setupPacketLog({$, element, readings, nameOf, channelOf, regions, pathL
     pause.textContent = paused() ? T`Continue` : T`Pause`;
     draw();
   };
-  $("packetClear").onclick = () => {
-    log.clear();
-    draw(true);
-  };
-  const parts = [...$("overviewParts").children];
-  for (const button of parts) button.onclick = () => {
-    for (const other of parts) {
-      other.setAttribute("aria-pressed", other === button);
-      $(other.dataset.part).hidden = other !== button;
-    }
-    $("overviewRefresh").hidden = button.dataset.part === "packetLog";
-    // Names and regions can be known by now.
-    for (const packet of log.seen) delete packet.row;
-    draw(true);
-  };
+  $("packetClear").onclick = () => cleared();
 
   return {
     add(push) {
       log.add(push, Date.now());
+      changed();
       if (!timer && visible()) later();
     },
-    draw:() => draw(),
+    // The page opens. Names and regions can be known by now.
+    open() {
+      for (const packet of log.seen) delete packet.row;
+      draw(true);
+    },
+    save:() => log.save(),
+    load(list) {
+      log.load(list);
+      draw(true);
+    },
     clear() {
       log.clear();
       draw(true);

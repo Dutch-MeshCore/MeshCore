@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 globalThis.T = require("../webui/companion/text.js");
 globalThis.Companion = require("../webui/companion/protocol.js");
+Object.assign(globalThis, require("../webui/companion/kept.js"));
 const {readPacket, PacketLog, typeName} = require("../webui/companion/packetlog.js");
 const push = hex => Uint8Array.from(Buffer.from(hex.replace(/ /g, ""), "hex"));
 const key = "a5719eec38106b43".repeat(4);

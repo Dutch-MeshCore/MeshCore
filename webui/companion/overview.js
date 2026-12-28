@@ -73,6 +73,7 @@ function setupOverview({link, sampler, device, self, firmware, contacts, $, elem
         tile.append(element("small", label), element("strong", value));
         return tile;
       }));
+      $("sendersSince").textContent = T`Since ${new Date(sampler.heard.since).toLocaleString(T.locale, {day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"})}`;
       for (const [name, rows] of Object.entries(lists)) {
         readings($(name + "Now"), rows);
         $(name + "Now").parentElement.hidden = !rows.length;
@@ -94,7 +95,7 @@ function setupOverview({link, sampler, device, self, firmware, contacts, $, elem
     clearInterval(timer);
     timer = setInterval(() => {
       if (!isCurrent() || $("overview").hidden) return clearInterval(timer);
-      if (!document.hidden && !link.updating && !$("overviewNow").hidden) load().catch(() => clearInterval(timer));
+      if (!document.hidden && !link.updating) load().catch(() => clearInterval(timer));
     }, 10000);
     await load(true);
   };

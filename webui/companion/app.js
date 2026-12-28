@@ -35,7 +35,7 @@
   }
 
   const paths = {
-    pulse:"M2 12h5l3-8 4 16 3-8h5",
+    pulse:"M2 12h5l3-8 4 16 3-8h5", feed:"M4 5h16M4 10h16M4 15h10M4 20h6",
     dish:"M4 5a10 10 0 0 0 14 14L4 5Zm6 12-3 5h10M11 12l4-4m-1 0a1 1 0 1 1 2 0 1 1 0 1 1-2 0m1-5a5 5 0 0 1 5 5m-5-8a8 8 0 0 1 8 8",
     chats:"M4 4h13v11H9l-5 4V4Zm16 4h1v13l-5-3h-4",
     people:"M12 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM1 21v-1a7 6 0 0 1 14 0v1m1-17a4 4 0 0 1 0 8m2 3q5 1 5 6",
@@ -536,7 +536,11 @@
       } else if (frame.code === 0x90) {
         notice(T`Contact storage full. Remove a contact to make space.`, true);
       } else if ([0x80,0x81,0x8a,0x8f].includes(frame.code)) {
-        if (frame.code === 0x8a) discovered.set(frame.key, frame);
+        if (frame.code === 0x8a) {
+          discovered.delete(frame.key);
+          discovered.set(frame.key, frame);
+          heardStore.changed();
+        }
         this.refreshContact(frame.key).catch(error => notice(error.message, true));
       } else this.admin?.receive(frame);
     }
@@ -658,8 +662,8 @@
           if (thread.archived) Object.assign(copy,{archived:true,label:thread.label});
         }
       } else {
-        discovered.clear();
-        packetLog.clear();
+        sampler = new Sampler(key);
+        heardStore.open(key);
         resetDirectories();
         active = undefined;
         slots = [];
@@ -747,7 +751,6 @@
       this.loadDmc = await setupSettings({...ui, device, self, firmware, clearHistory, isCurrent:() => link === this, app:{contacts, checkSlots, addChannel,
         channels:() => slots.filter(channelUsed), freeSlots:() => slots.filter(slot => !channelUsed(slot)).length}});
       if (link !== this) return;
-      if (sampler?.key !== self.key) sampler = new Sampler(self.key);
       this.loadOverview = setupOverview({...ui, sampler, device, self, firmware, isCurrent:() => link === this});
       $("discover").hidden = device.version < 8;
       renderLists();
@@ -1005,7 +1008,7 @@
     if (id === "chats") renderChat();
     if (id === "contacts") renderContacts();
     if (id === "channels") renderChannels();
-    if (id === "overview") packetLog.draw();
+    if (id === "packetLog") packetLog.open();
     if (id === "map") showMap();
     const load = {device:link?.loadDmc, overview:link?.loadOverview}[id];
     load?.().catch(error => {
@@ -2060,8 +2063,18 @@
 
   const tracer = setupTrace(routeTools);
   $("overviewTrace").onclick = () => tracer.open(undefined,undefined,1 + (device.pathMode || 0));
-  const packetLog = setupPacketLog({$, element, readings, nameOf:hashNames, regions, pathList,
+  const packetLog = setupPacketLog({$, element, readings, nameOf:hashNames, regions, pathList, changed:() => heardStore.changed(), cleared:() => heardStore.clear("packets"),
     channelOf:hash => slots.filter(slot => channelUsed(slot) && slot.tag.startsWith(hash)).map(slotName).join(" / ")});
+  const heardStore = new Kept({packets:packetLog, heard:{
+    save:() => sampler.heard.save(), load:value => sampler.heard.load(value), clear() { if (sampler) sampler.heard = new Heard(sampler.key); }
+  }, found:{
+    save:() => [...discovered.values()].slice(-200).map(frame => packBytes(frame.raw)),
+    // "Newly heard" is for a week, by the clock of this radio: that of the node can be wrong.
+    load:list => list.map(text => parse(unpackBytes(text).buffer)).forEach(frame => { if (now() - frame.modified < 7 * 86400) discovered.set(frame.key,frame); }),
+    clear:() => discovered.clear()
+  }});
+  addEventListener("pagehide", () => heardStore.flush());
+  document.addEventListener("visibilitychange", () => { if (document.hidden) heardStore.flush(); });
   // Its path has no repeaters, or it answered the last scan.
   const hearsUs = contact => storedPath(contact)?.length === 0 || lastScan?.results.has(contact.key);
 
@@ -3184,14 +3197,16 @@
   }
 
   async function clearHistory() {
-    if (!await confirmAction(T`Clear all messages and graphs of this radio on this browser? The last answers of repeaters and rooms go too. Chat settings, blocked senders and quick messages stay.`, T`Clear history`)) return;
+    if (!await confirmAction(T`Clear all messages, packets, newly heard nodes and graphs of this radio on this browser? The last answers of repeaters and rooms go too. Chat settings, blocked senders and quick messages stay.`, T`Clear history`)) return;
     pending.clear();
     link.watching.clear();
     link.rx = new Companion.ReceptionTracker();
     link.rx.synced();
     link.admin.forgetReports();
     sampler.samples.clear();
+    heardStore.clear();
     const saved = archive.clear();
+    renderContacts();
     renderChannels();
     renderChat();
     await saved;

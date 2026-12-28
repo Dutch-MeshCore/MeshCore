@@ -93,7 +93,7 @@ header .plain, nav button { color:var(--muted); border:0 }
 #status:before { content:""; display:inline-block; margin-right:.45rem; width:.75rem; height:.75rem; border-radius:50%; background:var(--orange) }
 #status.online:before { background:var(--good) }
 #connection:has(#retry:not([hidden])) #status:before { background:var(--danger) }
-nav { align-self:stretch; gap:0 }
+nav { align-self:stretch; gap:0; white-space:nowrap }
 nav button { padding:0 1rem; height:100%; border-radius:0 }
 nav [aria-current] { color:var(--ink); background:var(--hover); box-shadow:inset 0 -2px var(--blue) }
 .count { min-width:1.375rem; padding:.125rem .4rem; border-radius:999px; font-weight:650; font-size:.75rem; text-align:center }
@@ -501,13 +501,13 @@ dialog:not(#pathView) :is(button, select, .check, input:not([type=checkbox])) { 
 #sections [aria-current] { background:var(--tint); color:var(--blue) }
 #overview { overflow:auto; padding:1.5rem max(1rem, (100% - 60rem)/2) 3rem }
 #overview .bar { margin-bottom:1rem }
-#overview:has(#packetLog:not([hidden])) { display:flex; flex-direction:column; overflow:hidden; padding-bottom:0 }
-#packetLog { flex:1; min-height:0; display:flex; flex-direction:column; gap:.5rem }
+#packetLog { display:flex; flex-direction:column; gap:.5rem; padding:1.5rem max(1rem, (100% - 60rem)/2) 0 }
 #packetLog .actions { margin:0 }
 #packetRows { flex:1; min-height:8rem; overflow:auto; overflow-anchor:none; border-top:1px solid var(--rule) }
 #packetRows button { display:block; width:100%; padding:.5rem .25rem; border:0; border-bottom:1px solid var(--rule); border-radius:0; text-align:left; font-weight:400 }
 #packetRows .line { flex-wrap:wrap; gap:0 .75rem }
-#packetRows .line small { overflow-wrap:anywhere }
+#packetRows .line small { flex:none; max-width:100%; overflow-wrap:anywhere }
+#packetRows time { margin:0 }
 #packetRows time, .strength { font:.875rem var(--mono); color:var(--muted) }
 .strength { margin-left:auto }
 #packetRows button > small { overflow-wrap:anywhere }
@@ -582,6 +582,10 @@ fieldset { border:none; padding:0 }
 fieldset .pair { gap:0 .5rem }
 label + small, .pair + small { margin-top:.375rem !important }
 output { display:block; font-size:.9375rem; color:var(--good) }
+@media (min-width:56.01rem) and (max-width:84rem) {
+  nav button { padding:0 .625rem }
+  nav svg { display:none }
+}
 @media (max-width:70rem) {
   header { padding:0 .75rem }
   header h1 { margin-right:0; max-width:19% }
@@ -623,7 +627,9 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   nav [aria-current] { color:var(--blue); box-shadow:inset 0 2px var(--blue) }
   nav .count { position:absolute; top:.25rem; left:calc(50% + .25rem); min-width:1.125rem; padding:.0625rem .25rem; font-size:.625rem; line-height:1.1 }
   #map { padding:.5rem .75rem }
-  #mapTitle { display:none }
+  #mapTitle, #packetLog h2 { display:none }
+  #packetLog { padding-top:.75rem }
+  #packetType { flex:1; min-width:0 }
   #mapSource { flex:1; max-width:none }
   #mapInfo { top:auto; bottom:.5rem; width:auto; right:.5rem; padding:.375rem .625rem }
   #mapInfo a, #mapInfo button { min-height:2.25rem }

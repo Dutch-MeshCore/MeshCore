@@ -50,8 +50,7 @@ const links = page => page.locator("#traceRows tbody tr").evaluateAll(rows => ro
 const GROUP = "88f5a1" + "14" + "3412" + "0000" + "43" + "a57102026ba1" + "d9" + "beef" + "00".repeat(16);
 const ADVERT = "88f5a1" + "11" + "00" + "6ba1".padEnd(64, "0") + "78563412" + "00".repeat(64) + "82" + Buffer.from("Harbour").toString("hex");
 const openLog = async page => {
-  await page.click("[data-view=overview]");
-  await page.locator("#overviewParts").getByText("Packet log", {exact:true}).click();
+  await page.click("[data-view=packetLog]");
   await page.locator("#packetLog").waitFor();
 };
 const packetRow = (page, i) => page.locator("#packetRows button").nth(i);
@@ -391,6 +390,52 @@ const cases = {
     assert.equal(await page.locator("#packetRows button").count(), 0);
   },
 
+  async "what was heard stays when the page loads again"(page) {
+    await enter(page);
+    await hearRidge(page);
+    await radio({push:GROUP});
+    // A node with a clock from 1970, heard now.
+    await radio({push:"8a" + CAMP.replaceAll("03", "0c") + "020000" + "00".repeat(64) + Buffer.from("Quarry").toString("hex").padEnd(64, "0") +
+      "00".repeat(12) + Buffer.from(Uint32Array.of(Date.now() / 1000).buffer).toString("hex")});
+    await radio({push:ADVERT});
+    await openLog(page);
+    await until(async () => await page.locator("#packetRows button").count() === 2, "2 packets");
+    const rows = await page.locator("#packetRows").innerText();
+    const again = async () => {
+      await page.reload();
+      await page.locator("#status").getByText("Connected", {exact:true}).waitFor();
+    };
+    await again();
+    await openLog(page);
+    // Ridge was heard long ago, so its name is gone.
+    assert.equal(await page.locator("#packetRows").innerText(), rows.replace("Ridge a571", "a571"));
+    await page.click("[data-view=overview]");
+    await page.locator("#sendersNow").getByText("Harbour", {exact:true}).waitFor();
+    assert.match(await page.textContent("#sendersSince"), /^Since .*\d\d:\d\d/);
+    // A node that was heard and is no contact.
+    await page.click("[data-view=contacts]");
+    await page.locator("#heard strong").getByText("Quarry", {exact:true}).waitFor();
+    assert.equal(await page.locator("#heard strong").getByText("Ridge", {exact:true}).count(), 0);
+
+    // New packets come on top of the old ones.
+    await radio({push:"8807a6c1"});
+    await openLog(page);
+    await until(async () => await page.locator("#packetRows button").count() === 3, "3 packets");
+    // What is cleared stays away.
+    await page.click("#packetClear");
+    await again();
+    await openLog(page);
+    await page.getByText("Nothing heard yet.", {exact:true}).waitFor();
+    await page.click("[data-view=device]");
+    await page.click("#clear");
+    await page.click("#approve");
+    await page.getByText("Message history cleared.", {exact:true}).waitFor();
+    await again();
+    await page.click("[data-view=contacts]");
+    await page.locator("#people strong").first().waitFor();
+    assert.equal(await page.locator("#heard strong").getByText("Quarry", {exact:true}).count(), 0);
+  },
+
   async "all fields of a packet"(page) {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {origin:url});
     await enter(page);
@@ -461,19 +506,19 @@ const cases = {
     await page.locator("#packetType").focus();
     await until(async () => await count() === 36, "36 packets");
 
-    // 200 at most, the newest first.
-    await heard(36, 210);
-    await until(async () => await page.evaluate(() => document.querySelector("#packetRows button")) && await count() === 200 &&
-      await page.isHidden("#packetNew"), "200 packets");
-    // The list has 200 rows before the last packets are in it.
+    // 500 at most, the newest first.
+    await heard(36, 510);
+    await until(async () => await page.evaluate(() => document.querySelector("#packetRows button")) && await count() === 500 &&
+      await page.isHidden("#packetNew"), "500 packets");
+    // The list has 500 rows before the last packets are in it.
     await until(async () => {
       await packetRow(page, 0).click();
-      if (await page.textContent("#packetRaw") === "0d00" + (209).toString(16).padStart(8, "0")) return true;
+      if (await page.textContent("#packetRaw") === "0d00" + (509).toString(16).padStart(8, "0")) return true;
       await page.click("#packetView .close");
       await page.hover("#packetClear");
       await page.locator("#packetType").focus();
     }, "the last packet on top");
-    assert.equal(await count(), 200);
+    assert.equal(await count(), 500);
   },
 
   async "a packet log out of view"(page) {
@@ -488,14 +533,14 @@ const cases = {
     await radio({push:GROUP});
     await page.waitForTimeout(800);
     assert.equal(await page.evaluate(() => window.changed), 0);
-    await page.click("[data-view=overview]");
+    await openLog(page);
     await packetRow(page, 0).getByText("Channel message", {exact:true}).waitFor();
-    // The numbers of the overview do not follow while the log is in view.
-    await page.locator("#overviewParts").getByText("Overview", {exact:true}).click();
+    // It is live while somebody looks.
+    await radio({push:ADVERT});
+    await packetRow(page, 0).getByText("Harbour", {exact:true}).waitFor();
+    await page.click("[data-view=overview]");
     await page.locator("#tiles").waitFor();
     assert(await page.isHidden("#packetLog"));
-    // In memory only.
-    assert(!await page.evaluate(() => JSON.stringify(localStorage)).then(text => text.includes(GROUP.slice(6))));
   },
 
   async "the neighbors of a repeater on the map"(page) {

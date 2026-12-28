@@ -210,10 +210,21 @@ class Sampler {
   }
 }
 
-// Who is on the air, from the packets that the radio passes on. Only while the page is open.
+// Who is on the air, from the packets that the radio passes on while the page is open.
 class Heard {
   constructor(self) {
-    Object.assign(this, {self, near:new Map(), counts:new Map(), known:new Set(), kinds:Object.fromEntries(PACKET_KINDS.map(name => [name, 0]))});
+    Object.assign(this, {self, since:Date.now(), near:new Map(), counts:new Map(), known:new Set(), kinds:Object.fromEntries(PACKET_KINDS.map(name => [name, 0]))});
+  }
+
+  save() {
+    return {since:this.since, near:[...this.near], counts:[...this.counts]};
+  }
+
+  // After a day the count starts again, else the busiest of long ago would stay on top.
+  load({since, near, counts}, now = Date.now()) {
+    if (![since, ...near.map(row => row[1]), ...counts.map(row => row[1])].every(Number.isFinite)) throw Error("No number");
+    this.near = new Map(near);
+    if (now - since < 864e5) Object.assign(this, {since, counts:new Map(counts)});
   }
 
   count(name) {

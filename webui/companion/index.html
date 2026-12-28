@@ -45,6 +45,7 @@ try {
       <button data-view="channels" data-icon="hash">Channels</button>
       <button data-view="map" data-icon="pin">Map</button>
       <button data-view="overview" data-icon="pulse">Status</button>
+      <button data-view="packetLog" data-icon="feed">Packets</button>
       <button data-view="device" data-icon="settings">Settings</button>
     </nav>
     <div id="connection">
@@ -210,11 +211,6 @@ try {
       <button id="overviewTrace" aria-haspopup="dialog">Trace</button>
       <button id="overviewRefresh" data-icon="refresh">Refresh</button>
     </div>
-    <div id="overviewParts" class="parts" role="group" aria-label="Parts of the Status page">
-      <button data-part="overviewNow" aria-pressed="true">Overview</button>
-      <button data-part="packetLog" aria-pressed="false">Packet log</button>
-    </div>
-    <div id="overviewNow">
     <div id="tiles"></div>
     <div id="groups">
       <div class="panel"><h3>Signal</h3><small id="overviewRadio"></small><dl id="signalNow"></dl></div>
@@ -222,7 +218,7 @@ try {
       <div class="panel"><h3>Network</h3><dl id="networkNow"></dl></div>
       <div class="panel"><h3>Device</h3><dl id="deviceNow"></dl></div>
       <div class="panel"><h3>Filter</h3><dl id="filterNow"></dl></div>
-      <div class="panel"><h3>Busiest senders</h3><small>Since this page opened</small><dl id="sendersNow"></dl></div>
+      <div class="panel"><h3>Busiest senders</h3><small id="sendersSince"></small><dl id="sendersNow"></dl></div>
     </div>
     <div id="history">
       <div class="bar"><h3>History</h3><div id="graphRange" role="group" aria-label="History"></div></div>
@@ -232,18 +228,18 @@ try {
       <div id="graphs"></div>
       <button id="graphClear">Clear graphs</button>
     </div>
-    </div>
-    <div id="packetLog" hidden>
+  </section>
+  <section id="packetLog" hidden>
       <div class="actions">
+        <h2 class="grow">Packets</h2>
         <select id="packetType" aria-label="Type of packet"><option value="">All types</option></select>
         <button id="packetPause" aria-pressed="false">Pause</button>
         <button id="packetClear">Clear</button>
         <button id="packetNew" hidden></button>
       </div>
-      <small>The last 200 packets that this radio heard. They are gone when you close this page.</small>
+      <small>The last 500 packets that this radio heard while this page was open. This browser keeps them.</small>
       <p id="packetNone" class="none"></p>
       <div id="packetRows"></div>
-    </div>
   </section>
   <section id="device" hidden>
     <div id="settingsIndex">
@@ -912,6 +908,7 @@ try {
 <script src="path.js"></script>
 <script src="trace.js"></script>
 <script src="packetlog.js"></script>
+<script src="kept.js"></script>
 <script src="reports.js"></script>
 <script src="app.js"></script>
 </body>
