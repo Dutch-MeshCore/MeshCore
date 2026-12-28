@@ -198,6 +198,8 @@ const cases = {
     await page.locator("#question").filter({hasText:"Camp"}).waitFor();
     await page.keyboard.press("Escape");
     assert(!(await localLines(page)).includes("set wifi.ssid Camp"));
+    // For a network that only lets in devices it knows.
+    assert.match(await page.locator("#wifiState").innerText(), /MAC address, Wi-Fi\s+AA:BB:CC:DD:EE:01\s+MAC address, Bluetooth\s+AA:BB:CC:DD:EE:02/);
 
     assert.equal(await page.inputValue("#updateChannel"), "default");
     await page.selectOption("#updateChannel", "dev");

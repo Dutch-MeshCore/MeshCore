@@ -296,7 +296,9 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
     loaders.push(async () => {
       const status = await cli("get wifi.status"), ip = await cli("get wifi.ip");
       const names = await probe("get mac");
-      readings($("wifiState"), [[T`Status`, T(status)], [T`Address`, ip], ...(names ? [[T`Hardware address`, names]] : [])]);
+      const mac = /^wifi (\S+), ble (\S+)$/.exec(names) || [];
+      readings($("wifiState"), [[T`Status`, T(status)], [T`Address`, ip], [T`MAC address, Wi-Fi`, mac[1]], [T`MAC address, Bluetooth`, mac[2]]]
+        .filter(([, value]) => value));
     });
     bind("wifi", async () => {
       const name = $("wifiName").value, password = $("wifiPassword").value;
