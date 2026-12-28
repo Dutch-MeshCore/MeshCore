@@ -89,6 +89,8 @@ struct Companion {
   uint32_t sign_len = 0;
   uint8_t scope[16] = {};
   bool unscoped = false;
+  uint8_t path_hash = 0;                  // bytes per hop, 0 = saved_path_hash
+  uint8_t saved_path_hash = 1;
   uint8_t cmd[MAX_FRAME_SIZE + 1] = {};
   int queue_len = 0;
   Frame queue[QUEUE];
@@ -100,6 +102,7 @@ struct Companion {
   bool screen_handles = false;
   std::vector<uint32_t> screen_got;       // tags of answers for the screen
   std::vector<int> shown;                 // unread counts given to the display
+  std::vector<int> hashes;                // path hash size of each command that went out
 
   explicit Companion(bool with_layer, std::vector<Link*> links) : layer(with_layer) {
     for (Link* l : links) {
@@ -122,13 +125,13 @@ struct Companion {
     app_ver = s.app_ver;
     iter = s.list_steps; iter_started = s.listing; iter_since = s.list_since; iter_lastmod = s.list_lastmod;
     sign_data = s.sign_data; sign_len = s.sign_len;
-    memcpy(scope, s.scope, 16); unscoped = s.unscoped;
+    memcpy(scope, s.scope, 16); unscoped = s.unscoped; path_hash = s.path_hash;
   }
   void store(CompanionClientState& s) {
     s.app_ver = app_ver;
     s.listing = iter_started; s.list_since = iter_since; s.list_lastmod = iter_lastmod;
     s.sign_data = sign_data; s.sign_len = sign_len;
-    memcpy(s.scope, scope, 16); s.unscoped = unscoped;
+    memcpy(s.scope, scope, 16); s.unscoped = unscoped; s.path_hash = path_hash;
   }
   void run() { checkSerialInterface(); }
   void refuse() { w(Bytes("\x01\x02")); }
@@ -167,7 +170,9 @@ struct Companion {
     for (size_t i = 0; i < contacts.size(); i++) if (contacts[i] == c) return (int)i;
     return -1;
   }
+  int pathHashSize() const { return path_hash ? path_hash : saved_path_hash; }
   void sent(uint32_t tag, const Bytes& f) {
+    hashes.push_back(pathHashSize());
     if (on_sent) on_sent(f, tag);
     w(Bytes("\x06\x00", 2) + num(tag) + Bytes(1, unscoped ? 1 : (char)scope[0]));
   }
@@ -216,6 +221,10 @@ struct Companion {
         freeSignBuffer(sign_data); sign_data = nullptr;
         break;
       case 54: memset(scope, cmd[2], 16); unscoped = cmd[1] == 1; w(ok); break;
+      case 61:
+        if (cmd[1] == 0 && cmd[2] < 3) { saved_path_hash = cmd[2] + 1; w(ok); }
+        else w(cmd[1] == 1 && companionPathHash(cmd[2], path_hash) ? ok : Bytes("\x01\x06"));
+        break;
       case 2: sent(cmd[1] == 0 ? ++last_ack : 0, f); break;
       case 26: clearPending(); memcpy(&pending_login, &cmd[1], 4); sent(pending_login, f); break;
       case 27: clearPending(); memcpy(&pending_status, &cmd[1], 4); sent(newTag(), f); break;

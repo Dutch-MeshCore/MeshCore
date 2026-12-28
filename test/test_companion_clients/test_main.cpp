@@ -83,6 +83,47 @@ TEST_F(ClientsTest, ScopeBelongsToAClientAndTheLastOneAppliesInBetween) {
   EXPECT_EQ(1, ask(phone, binary('r'))[0][6]);           // stays with the door
 }
 
+static Bytes hashSize(char size) { return Bytes("\x3D\x01") + Bytes(1, size); }
+
+TEST_F(ClientsTest, PathHashSizeIsOnlyForTheConnectionThatSetIt) {
+  EXPECT_EQ(Texts{ OK_ }, ask(phone, hashSize(2)));
+  c.hashes.clear();
+  ask(phone, binary('r')); ask(tcp, binary('r')); ask(phone, text('a', 0, "hello"));
+  ask(phone, withKey(26, 'r')); ask(phone, withKey(27, 'r'));   // login and status
+  EXPECT_EQ((std::vector<int>{ 3, 1, 3, 3, 3 }), c.hashes);
+  EXPECT_EQ(1, c.pathHashSize());                        // between commands, unlike the scope
+
+  ask(tcp, hashSize(1)); ask(tcp, binary('r')); ask(phone, binary('r'));
+  EXPECT_EQ(2, c.hashes[5]);
+  EXPECT_EQ(3, c.hashes[6]);
+}
+
+TEST_F(ClientsTest, PathHashSizeGoesBackToThatOfTheRadio) {
+  ask(phone, hashSize(0));
+  ask(tcp, Bytes("\x3D\0\x01", 3));                      // the saved one: 2 bytes
+  c.hashes.clear();
+  ask(phone, binary('r')); ask(tcp, binary('r'));
+  EXPECT_EQ(Texts{ OK_ }, ask(phone, hashSize('\xFF')));
+  ask(phone, binary('r'));
+  EXPECT_EQ((std::vector<int>{ 1, 2, 2 }), c.hashes);
+}
+
+TEST_F(ClientsTest, PathHashSizeEndsWithTheConnection) {
+  ask(phone, hashSize(2)); ask(tcp, hashSize(1));
+  reconnect(phone);
+  c.hashes.clear();
+  ask(phone, binary('r')); ask(tcp, binary('r'));
+  EXPECT_EQ((std::vector<int>{ 1, 2 }), c.hashes);
+}
+
+TEST_F(ClientsTest, WrongPathHashSizeChangesNothing) {
+  ask(phone, hashSize(1));
+  for (int size : { 3, 4, 127, 128, 254 }) EXPECT_EQ(Texts{ "\x01\x06" }, ask(phone, hashSize((char)size))) << size;
+  c.hashes.clear();
+  ask(phone, binary('r'));
+  EXPECT_EQ(std::vector<int>{ 2 }, c.hashes);
+}
+
 // ---- messages ------------------------------------------------------------------
 
 TEST_F(ClientsTest, EveryClientReadsAMessageInItsOwnFormat) {

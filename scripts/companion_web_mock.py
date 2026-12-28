@@ -186,6 +186,8 @@ class Radio:
         self.clock_offset = -30
         self.start = time.monotonic()
         self.path_mode = 0
+        self.path_sizes = {}  # writer to the size of command 61, 1
+        self.temp = None  # tempradio: the text of the settings and the time it ends
         self.pin = 0
         self.multi, self.policy, self.telemetry = 0, 0, 1
         self.tuning = struct.pack("<II", 0, 1000)
@@ -541,6 +543,8 @@ class Radio:
             return "Error: unsupported"
         if line.split(" ")[0] == "filter":
             return self.filter(line.split()[1:])
+        if line == "get tempradio" or line.startswith("tempradio "):
+            return self.temp_radio(line)
         if line.startswith("set radio "):
             try:
                 freq, bw, sf, cr = line[10:].split(",")
@@ -550,6 +554,7 @@ class Radio:
             except ValueError:
                 return "Error, invalid radio params"
             self.params = struct.pack("<IIBB", round(freq * 1000), round(bw * 1000), sf, cr)
+            self.temp = None
             return "OK - reboot to apply"
         if line.startswith("set path.hash.mode "):
             if value not in ("0", "1", "2"):
@@ -617,6 +622,24 @@ class Radio:
             self.settings[key] = value
             return f"OK - LoRa FEM RX gain {value}" if key == "radio.fem.rxgain" else "OK"
         return "Unknown command"
+
+    def temp_radio(self, line):
+        """CompanionTempRadio.h, but applied at once. Command 1 and `get radio` keep the saved settings."""
+        left = self.temp[1] - time.monotonic() if self.temp else 0
+        if line == "get tempradio":
+            return f"> {self.temp[0]} {math.ceil(left / 60)}" if left > 0 else "> off"
+        if line == "tempradio off":
+            self.temp = None
+            return "OK"
+        try:
+            freq, bw, sf, cr, minutes = line[10:].split(",")
+            freq, bw, sf, cr, minutes = float(freq), float(bw), int(sf), int(cr), int(minutes)
+            if not (150 <= freq <= 2500 and 7 <= bw <= 500 and 5 <= sf <= 12 and 5 <= cr <= 8 and 1 <= minutes <= 10080):
+                raise ValueError
+        except ValueError:
+            return "Error, invalid params"
+        self.temp = f"{round(freq, 3):.7g},{round(bw, 3):.7g},{sf},{cr}", time.monotonic() + minutes * 60
+        return f"OK - temp params for {minutes} mins"
 
     def command(self, data, writer):
         code, arg = data[0], data[1:]
@@ -776,6 +799,8 @@ class Radio:
             self.auto = arg if len(arg) == 2 else arg + self.auto[1:]
         elif code == 61 and len(arg) == 2 and not arg[0] and arg[1] < 3:
             self.path_mode = arg[1]
+        elif code == 61 and len(arg) >= 2 and arg[0] == 1 and arg[1] in (0, 1, 2, 255):
+            self.path_sizes[writer] = arg[1]
         elif code == 63 and len(arg) in (0, 47):
             if arg and (not arg[0] or arg[30]):
                 return [INVALID]
@@ -798,6 +823,7 @@ class Radio:
             if not (300000 <= freq <= 2500000 and 7000 <= bw <= 500000 and 5 <= sf <= 12 and 5 <= cr <= 8):
                 return [INVALID]
             self.params, self.repeat = arg[:10], arg[10]
+            self.temp = None
         elif code == 12 and len(arg) == 1:
             self.power = struct.unpack("b", arg)[0]
         elif code == 6 and len(arg) == 4:
@@ -933,6 +959,7 @@ class Mock:
     def leave(self, writer):
         self.owners.pop(writer, None)
         self.radio.clients.pop(writer, None)
+        self.radio.path_sizes.pop(writer, None)
         if not self.owners and self.pushes:
             self.pushes.cancel()
             self.pushes = None
@@ -944,6 +971,7 @@ class Mock:
         """
         self.radio.start = time.monotonic()
         self.radio.restarting = self.radio.updating = False
+        self.radio.temp = None
         self.sessions.clear()
         self.tickets.clear()
         for writer in list(self.owners):

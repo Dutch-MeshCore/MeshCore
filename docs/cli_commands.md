@@ -13,6 +13,7 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 - [Packet Filter](#packet-filter-repeater-only)
 - [Fleet Jobs](#fleet-jobs-repeater-only)
 - [Companion Receive Filter](#companion-receive-filter-companion-only)
+- [Companion Temporary Radio Settings](#companion-temporary-radio-settings-companion-only)
 - [Companion SNMP, OTA and MAC](#companion-snmp-ota-and-mac-companion-only)
 - [Configuration](#configuration)
   - [Radio](#radio)
@@ -742,6 +743,28 @@ Find more information in [companion_filter_reference.md](companion_filter_refere
 - `filter stats forged|key|allow`: in the same formats as the repeater filter
 
 **Note:** Malformed, age, path and forged filtering *drop* a packet: with repeat enabled it is not repeated either. Sender, text and key rules only *hide* it: it is still repeated for others.
+
+---
+
+## Companion Temporary Radio Settings (Companion Only)
+
+The DMC companion firmware can use other radio settings for a while, as a repeater does. Sent through the app's command console, USB serial or remote CLI. They are only in RAM: the saved settings do not change, and a restart gives the normal ones.
+
+**Usage:**
+- `tempradio <freq>,<bw>,<sf>,<cr>,<minutes>`: `OK - temp params for <minutes> mins`, or `Error, invalid params`. Applied two seconds later, so that the reply gets out
+- `tempradio off`: back to the saved settings at once, `OK`. Also `OK` when no temporary settings are in use
+- `get tempradio`: `> off`, or `> 869.618,62.5,8,8 42` with the minutes left, rounded up
+
+**Parameters:**
+- `freq`: Frequency in MHz (150-2500)
+- `bw`: Bandwidth in kHz (7-500)
+- `sf`: Spreading factor (5-12)
+- `cr`: Coding rate (5-8)
+- `minutes`: 1-10080 (a week)
+
+**Note:** Messages on the normal settings are missed in that time. A second `tempradio` replaces the first. Saving new radio settings, in an app or with `set radio`, ends it and puts the saved settings on the radio.
+
+**Note:** An automatic duty cycle follows the frequency in use. `get radio`, `get dutycycle`, `get af` and the settings in an app stay those of the saved frequency. A companion that repeats only does so on the frequencies where an app can turn that on.
 
 ---
 

@@ -79,6 +79,7 @@ duty-cycle auto   src/helpers/CommonRadioPrefs.{cpp,h}, src/helpers/CommonCLI.{c
                   examples/companion_radio/{MyMesh.cpp,NodePrefs.h}, examples/simple_sensor/SensorMesh.cpp
 gps default on    src/helpers/CommonCLI.{cpp,h}, examples/companion_radio/{MyMesh.cpp,NodePrefs.h},
                   variants/sensecap_solar/platformio.ini, docs/cli_commands.md
+companion temp radio  examples/companion_radio/MyMesh.{cpp,h}, docs/cli_commands.md
 companion clients examples/companion_radio/{MyMesh.{cpp,h},main.cpp},
                   src/helpers/wifi/SerialWifiInterface.{cpp,h},
                   src/helpers/ethernet/{SerialEthernetInterface,ch390/CH390EthernetInterface}.{cpp,h}

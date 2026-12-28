@@ -24,6 +24,7 @@
 
 #include "CompanionFilter.h"
 #include "CompanionNet.h"
+#include "CompanionTempRadio.h"
 #include "MeshcomodPrefs.h"
 #include "DataStore.h"
 #include <helpers/CompanionNodePrefs.h>
@@ -141,6 +142,12 @@ protected:
   // DMC companion network extras: SNMP, OTA, MAC (CompanionNet.cpp)
   bool dmcNetCommand(const char* command, uint32_t sender_timestamp, char* reply);
   CompanionNetPrefs _cnet;
+
+  // DMC temporary radio settings (CompanionTempRadioHook.cpp)
+  void dmcTempRadioLoop();
+  float dmcRadioFreq() const;
+  bool dmcMayRepeat() const;
+  CompanionTempRadio _temp_radio;
 
   // DMC web client (CompanionWeb.cpp)
 #ifdef DMC_COMPANION_WEB
@@ -307,11 +314,16 @@ private:
   int dmcTakeMessage(uint8_t frame[]);
   void dmcMatchResponse(const ContactInfo& contact, uint32_t tag, uint8_t len);
   void dmcMatchDiscovery(uint8_t type, const uint8_t* extra, uint8_t len);
+  uint8_t send_path_hash = 0;                             // bytes per hop in floods, 0 = _prefs.path_hash_mode
+  bool dmcSetPathHash(size_t len);
+  uint8_t dmcPathHashSize() const { return send_path_hash ? send_path_hash : _prefs.path_hash_mode + 1; }
 #else
   bool dmcServeClients() { return false; }
   bool dmcStoreMessage(const uint8_t frame[], int len) { return false; }
   void dmcMatchResponse(const ContactInfo& contact, uint32_t tag, uint8_t len) { }
   void dmcMatchDiscovery(uint8_t type, const uint8_t* extra, uint8_t len) { }
+  bool dmcSetPathHash(size_t len) { return false; }
+  uint8_t dmcPathHashSize() const { return _prefs.path_hash_mode + 1; }
 #endif
 
   struct AckTableEntry {
