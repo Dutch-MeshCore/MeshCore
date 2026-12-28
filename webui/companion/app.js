@@ -8,7 +8,7 @@
   const now = () => Math.floor(Date.now() / 1000);
   const stamp = time => new Date(time * 1000).toLocaleString(T.locale, {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"});
   const contacts = new Map(), discovered = new Map(), pending = new Map();
-  let slots = [], self, archive, device, firmware, active, link, reconnect, delay = 1, generation = 0;
+  let slots = [], self, archive, sampler, device, firmware, active, link, reconnect, delay = 1, generation = 0;
   let roomChat = false;
   // worked: this radio accepted a WebSocket before, so a refusal now is not the last word.
   // waiting: why the radio is away. "restart", or "update" for one that another client started.
@@ -232,6 +232,7 @@
         const pushed = new Uint8Array(event.data)[0] >= 128;
         try {
           const frame = parse(event.data);
+          if (frame.code === 0x88) sampler?.heard.hear(new Uint8Array(event.data),Date.now(),contacts.values());
           if (frame.line !== undefined) return this.update(frame.line);
           if (this.updating) this.update();
           this.watch();
@@ -318,6 +319,7 @@
     request(data, ...expected) {
       return this.queue(async () => {
         const reply = await this.exchange(data,...expected);
+        if (reply?.code === 24) sampler?.see(reply,Date.now());
         // The region of the radio and the one of this page, as Settings reads and changes them.
         if (reply?.code === 28) this.region = reply;
         if (data[0] === 63) this.region = parse(Uint8Array.of(28,...data.subarray(1)).buffer);
@@ -605,6 +607,7 @@
           }
           this.rx.match(message,self,slots,Date.now());
           if (message.body === undefined) continue;
+          if (this.rx.live) sampler?.heard.said(message);
           if (message.type === 1 && typeof message.id === "string") {
             this.admin.receive(message);
             continue;
@@ -744,7 +747,8 @@
       this.loadDmc = await setupSettings({...ui, device, self, firmware, clearHistory, isCurrent:() => link === this, app:{contacts, checkSlots, addChannel,
         channels:() => slots.filter(channelUsed), freeSlots:() => slots.filter(slot => !channelUsed(slot)).length}});
       if (link !== this) return;
-      this.loadOverview = setupOverview({...ui, device, self, firmware, isCurrent:() => link === this});
+      if (sampler?.key !== self.key) sampler = new Sampler(self.key);
+      this.loadOverview = setupOverview({...ui, sampler, device, self, firmware, isCurrent:() => link === this});
       $("discover").hidden = device.version < 8;
       renderLists();
       this.ready = true;
@@ -758,7 +762,10 @@
       document.querySelector("nav").hidden = false;
       show("chats");
       this.drain();
-      if (device.version >= 8) this.measureAir();
+      if (device.version >= 8) {
+        this.measureAir();
+        followRadio({link:this, device, sampler, isCurrent:() => link === this});
+      }
     }
 
     measureAir() {
@@ -3177,12 +3184,13 @@
   }
 
   async function clearHistory() {
-    if (!await confirmAction(T`Clear all messages for this radio on this browser? The last answers of repeaters and rooms go too. Chat settings, blocked senders and quick messages stay.`, T`Clear history`)) return;
+    if (!await confirmAction(T`Clear all messages and graphs of this radio on this browser? The last answers of repeaters and rooms go too. Chat settings, blocked senders and quick messages stay.`, T`Clear history`)) return;
     pending.clear();
     link.watching.clear();
     link.rx = new Companion.ReceptionTracker();
     link.rx.synced();
     link.admin.forgetReports();
+    sampler.samples.clear();
     const saved = archive.clear();
     renderChannels();
     renderChat();

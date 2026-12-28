@@ -222,6 +222,15 @@ try {
       <div class="panel"><h3>Network</h3><dl id="networkNow"></dl></div>
       <div class="panel"><h3>Device</h3><dl id="deviceNow"></dl></div>
       <div class="panel"><h3>Filter</h3><dl id="filterNow"></dl></div>
+      <div class="panel"><h3>Busiest senders</h3><small>Since this page opened</small><dl id="sendersNow"></dl></div>
+    </div>
+    <div id="history">
+      <div class="bar"><h3>History</h3><div id="graphRange" role="group" aria-label="History"></div></div>
+      <small id="graphNote"></small>
+      <p id="graphNone">Collecting data. Graphs appear after a few minutes.</p>
+      <small id="graphResets" class="key reset">The radio restarted</small>
+      <div id="graphs"></div>
+      <button id="graphClear">Clear graphs</button>
     </div>
     </div>
     <div id="packetLog" hidden>
@@ -874,6 +883,8 @@ try {
 <script src="templates.js"></script>
 <script src="backup.js"></script>
 <script src="hardware.js"></script>
+<script src="samples.js"></script>
+<script src="graphs.js"></script>
 <script src="overview.js"></script>
 <script src="rail.js"></script>
 <script src="secrets.js"></script>

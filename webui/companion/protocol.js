@@ -247,6 +247,7 @@ const Companion = (() => {
     chatPathMode: (mode = 255) => bytes(61, 1, mode),
     clock: () => bytes(5),
     stats: type => bytes(56, type),
+    samples: first => bytes(56, 208, word(first)),
     telemetry: () => bytes(39, 0, 0, 0),
     login: (key, password) => bytes(26, unhex(key,32), password === "" ? [] : text(password,15)),
     logout: key => bytes(29, unhex(key,32)),
@@ -434,6 +435,17 @@ const Companion = (() => {
           need(30);
           return {code, type:2, received:u32(2), sent:u32(6), txFlood:u32(10), txDirect:u32(14),
             rxFlood:u32(18), rxDirect:u32(22), errors:u32(26)};
+        }
+        // The samples of 5 minutes that the radio keeps. 0 is unknown. A later layout has another version.
+        if (b[1] === 208 && b[2] === 1) {
+          need(18 + 18 * b[17]);
+          const step = view.getUint16(3,true), samples = Array.from({length:b[17]}, (_, i) => {
+            const at = 18 + 18 * i, u16 = n => view.getUint16(at + n,true), rssi = view.getInt8(at + 3) || undefined;
+            const percent = tenths => tenths / step * 10;
+            return {mv:u16(0) || undefined, noise:view.getInt8(at + 2) || undefined, rssi, snr:rssi && view.getInt8(at + 4)/4,
+              own:percent(u16(6)), used:percent(u16(6) + u16(8)), received:u16(10), sent:u16(12), errors:u16(14), free:u16(16) || undefined};
+          });
+          return {code, type:208, step, count:u32(5), since:u32(9), first:u32(13), samples};
         }
         return {code, type:b[1]};
       case 25: need(2); return {code, flags:b[1], limit:b[2]};

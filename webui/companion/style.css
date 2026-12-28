@@ -517,10 +517,35 @@ dialog:not(#pathView) :is(button, select, .check, input:not([type=checkbox])) { 
 #packetHops ol { margin-top:.5rem; padding-left:1.5rem }
 #packetHops code { color:var(--direct); margin-right:.5rem }
 #packetRaw { display:block; max-height:12rem; overflow:auto; user-select:all }
-#tiles, #groups { display:grid; grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); gap:1rem }
-#groups { grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)); align-items:start; margin-top:1rem }
-#tiles .panel, #groups .panel { margin:0 }
+#tiles, #groups, #graphs { display:grid; grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); gap:1rem }
+#groups, #graphs { grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)); align-items:start; margin-top:1rem }
+#overview .panel { margin:0 }
 #tiles strong { display:block; margin-top:.25rem; font:600 1.4rem/1.2 var(--mono) }
+#history { margin-top:1.5rem }
+#history > * + * { margin-top:.75rem }
+#history .bar { justify-content:space-between; flex-wrap:wrap }
+#graphRange button { margin-right:.375rem }
+#graphRange [aria-pressed=true] { color:var(--blue); background:var(--tint); border-color:currentColor }
+#graphs .panel > * + * { margin-top:.375rem }
+#graphs .line { justify-content:space-between }
+#graphs h4 { border:0; padding:0 }
+#graphs strong { text-align:right }
+#graphs small { font-size:.75rem }
+.plot { cursor:crosshair; touch-action:pan-y }
+.plot svg { display:block; width:100%; height:auto; stroke-width:2 }
+.plot text { fill:var(--muted); stroke:none; font-size:11px }
+#history { --mark:var(--blue) }
+.own { --mark:var(--violet) }
+.limit { --mark:var(--muted); stroke-dasharray:6 4 }
+.reset { --mark:var(--orange); stroke-dasharray:2 3 }
+.plot path { stroke:var(--mark) }
+.plot .grid { stroke:var(--rule); stroke-width:1 }
+.plot .bars { fill:var(--mark); stroke:none }
+.cursor circle { fill:var(--mark); stroke:var(--card) }
+.key:before { content:""; display:inline-block; width:1rem; margin-right:.375rem; vertical-align:middle; border-top:2px solid var(--mark) }
+.limit:before { border-top-style:dashed }
+.reset:before { border-top-style:dotted }
+span.key + .key { margin-left:.75rem }
 #template > * + * { margin-top:1rem }
 #template small, #overview small { display:block }
 .panel { scroll-margin-top:1rem }

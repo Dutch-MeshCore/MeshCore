@@ -80,7 +80,8 @@ everyone on the network can ask for it, as an app on port 5000 always could.
 | Air | How busy the air was in the last five minutes, and how much of that was this radio. |
 | Listening & Sending | Listen before sending (CAD), wait for noise, boosted reception, the receive amplifier of the board, and the sending time by the rule for the frequency. |
 | Temporary Radio | Other radio settings for 1 minute up to 7 days, under Settings. The radio goes back by itself. A bar above every page shows the time left and has a button to go back now, also when another app started it. Until then you miss the messages on your normal settings. Only with firmware that has `tempradio`. |
-| Status | How this radio is doing, on one page: battery, how long it is on, how busy the air is, noise, last signal, sending time, packets, network, memory and what the filter hid. The numbers follow every 10 seconds while the page is open. |
+| Status | How this radio is doing, on one page: battery, how long it is on, how busy the air is, noise, last signal, sending time, packets, time on air, the busiest senders, network, memory and what the filter hid. The numbers follow every 10 seconds while the page is open. |
+| History | Graphs on the Status page of the last hour, day, 7 days and 30 days, see below. |
 | Default Region | The region that your messages carry, such as `nl-nh`. The name is enough: the key follows from it, as on a repeater. Names that start with `$` (private regions) are refused: repeaters cannot store a key for them yet. |
 | Message Filter | The [receive filter](companion_filter_reference.md) as a form, with counters. |
 | Filter Templates | Ready-made filter settings, see below. |
@@ -176,6 +177,28 @@ the link of a channel can read that channel. When the chat has a region of its o
 "Add". The region in a link goes into the settings of that chat, in this browser. The older links with a whole advert in
 hex work too. A browser cannot use the camera on a page over HTTP: scan with the camera app of the phone and copy the
 link.
+
+### History and graphs
+
+Under the numbers on the Status page: air in use and own sending with the most the radio may send, noise
+floor, the last RSSI and SNR, packets received and sent, receive errors, battery and free memory. A graph
+only shows when the radio gives its value.
+
+- Point at a graph, touch it, or go to it with Tab and use the arrow keys to read a value. Home and End go
+  to the first and the last one.
+- Under each graph are the lowest, average and highest value of what it shows. For packets, a step that is
+  not complete does not count for those; `13 / 30 min` is how much of a step is known.
+- A dotted line is a restart of the radio.
+- An empty part is a time of which nothing is known. The page only collects while it is open, once a
+  minute. Firmware that keeps samples itself fills in what happened in the last 24 hours, for as long as it
+  did not restart. Such a sample counts for 5 minutes.
+- The browser keeps a value per minute for a day, and per 15 minutes for 30 days: about 120 KB for each
+  radio, for the last three radios. "Clear graphs" removes them, and so does "Clear message history on this
+  browser". What the radio still has does not come back after that.
+
+"Busiest senders" are the names in adverts and channel messages, and the contacts that fit the hash in other
+packets, counted since the page opened. Copies through several repeaters count once. "Repeaters heard
+directly" counts the last hop of each flood packet, and adverts that came straight from a repeater.
 
 ### Filter templates
 

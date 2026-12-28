@@ -9,7 +9,7 @@ function duration(seconds) {
 }
 
 // What the radio did not answer is undefined, and its row is left out.
-function overviewRows({core, radio, packets, battery, clock, contacts, maxContacts, web, wifi, ip, duty, filter, forged, key, air}) {
+function overviewRows({core, radio, packets, battery, clock, contacts, maxContacts, web, wifi, ip, duty, filter, forged, key, air, sampler}) {
   const mv = battery?.mv || core?.mv;
   const known = rows => rows.filter(([, value]) => value !== undefined && value !== false && value !== "");
   const free = web?.match(/ free=(\d+)/), browsers = web?.match(/ browsers=(\d+)/);
@@ -22,10 +22,14 @@ function overviewRows({core, radio, packets, battery, clock, contacts, maxContac
       [T`Air in use`, air && air.used + "%"], [T`Noise floor`, radio && radio.noise + " dBm"]]),
     signal:known([[T`Last signal`, radio && packets?.received !== 0 && radio.rssi + " dBm · SNR " + radio.snr + " dB"],
       [T`This radio sent`, air && T`${air.sent}% of the time`], [T`Most it may send`, duty && T`${duty.replace(/ .*/, "")} of the time`],
-      [T`Waiting to be sent`, core?.queue]]),
+      [T`Waiting to be sent`, core?.queue], [T`Repeaters heard directly in the last hour`, sampler?.heard.repeaters(Date.now())]]),
     traffic:known([[T`Received`, packets?.received], [T("Sent"), packets?.sent],
       [T`Flood RX / TX`, packets && packets.rxFlood + " / " + packets.txFlood],
-      [T`Direct RX / TX`, packets && packets.rxDirect + " / " + packets.txDirect], [T`Receive errors`, packets?.errors]]),
+      [T`Direct RX / TX`, packets && packets.rxDirect + " / " + packets.txDirect], [T`Receive errors`, packets?.errors],
+      [T`Packets with errors`, packets && (packets.errors / (packets.received + packets.errors || 1) * 100).toFixed(1) + "%"],
+      [T`Time on air RX / TX`, radio && duration(radio.rxAir) + " / " + duration(radio.txAir)],
+      [T`Since this page opened` + " · RX / TX", packets && sampler && sampler.opened.received + " / " + sampler.opened.sent]]),
+    senders:sampler?.heard.senders() || [],
     network:known([[T`Wi-Fi`, wifi && T(wifi)], [T`Address`, ip], [T`Open pages`, browsers?.[1]]]),
     device:known([[T`Contacts`, maxContacts ? T`${contacts} of ${maxContacts}` : contacts],
       [T`Storage`, battery?.total ? T`${battery.used} of ${battery.total} KB` : undefined],
@@ -37,15 +41,11 @@ function overviewRows({core, radio, packets, battery, clock, contacts, maxContac
 }
 
 // Returns what loads the page. While it is open the numbers of the radio follow every 10 s.
-function setupOverview({link, device, self, firmware, contacts, $, element, readings, notice, isCurrent}) {
-  const {cmd} = Companion;
+function setupOverview({link, sampler, device, self, firmware, contacts, $, element, readings, confirmAction, notice, isCurrent}) {
+  const {cmd} = Companion, draw = setupGraphs({sampler, $, element, confirmAction, isCurrent});
   let slow = {}, timer, busy;
   // An answer that says no leaves out a row. A connection that ended is for the caller.
-  const read = async (data, code) => {
-    try { return await link.request(data, code); } catch (error) {
-      if (error.radio === undefined && !error.disabled) throw error;
-    }
-  };
+  const read = (...args) => readRadio(link, ...args);
   const ask = async line => {
     const reply = device.version >= 14 && await read(cmd.localCli(line), 29);
     try { return reply ? cliReply(reply.body) : undefined; } catch {}
@@ -54,6 +54,7 @@ function setupOverview({link, device, self, firmware, contacts, $, element, read
   async function load(all) {
     if (busy) return;
     busy = true;
+    draw(parseFloat(slow.duty));
     $("overviewRefresh").disabled = true;
     try {
       if (all) {
@@ -66,7 +67,7 @@ function setupOverview({link, device, self, firmware, contacts, $, element, read
       if (device.version >= 8) for (const type of [0, 1, 2]) stats.push(await read(cmd.stats(type), 24));
       if (!isCurrent()) return;
       const [core, radio, packets] = stats;
-      const {tiles, ...lists} = overviewRows({...slow, core, radio, packets, battery, clock, contacts:contacts.size, maxContacts:device.maxContacts, air:link.air});
+      const {tiles, ...lists} = overviewRows({...slow, core, radio, packets, battery, clock, contacts:contacts.size, maxContacts:device.maxContacts, air:link.air, sampler});
       $("tiles").replaceChildren(...tiles.map(([label, value]) => {
         const tile = element("div", "", "panel");
         tile.append(element("small", label), element("strong", value));
@@ -76,6 +77,7 @@ function setupOverview({link, device, self, firmware, contacts, $, element, read
         readings($(name + "Now"), rows);
         $(name + "Now").parentElement.hidden = !rows.length;
       }
+      draw(parseFloat(slow.duty));
     } finally {
       busy = false;
       $("overviewRefresh").disabled = false;
