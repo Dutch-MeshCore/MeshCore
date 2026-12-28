@@ -10,6 +10,8 @@
 // with the repeater packet filter. All of these are header-only and free of
 // radio, filesystem and clock, so this filter runs on `native` too.
 #include "../simple_repeater/FilterStats.h"
+#include "../simple_repeater/ForgedHops.h"
+#include "../simple_repeater/KeyRules.h"
 #include "../simple_repeater/MessageAge.h"
 #include "../simple_repeater/MessageContent.h"
 #include "../simple_repeater/PathBlock.h"
@@ -19,10 +21,11 @@
 // normally repeat, so this exists to keep junk and unwanted channel traffic
 // away from the user. Two verdicts besides PASS:
 //
-//   DROP  junk (malformed text, too old, via a blocked repeater): not shown,
-//         and not repeated either when the companion has repeat enabled.
-//   HIDE  personal taste (sender / text rules): not shown, but still repeated,
-//         so one user's mute list never censors the mesh for others.
+//   DROP  junk (malformed text, too old, via a blocked repeater, made-up hops):
+//         not shown, and not repeated either when the companion has repeat enabled.
+//   HIDE  personal taste (sender / text rules, adverts of one node): not shown,
+//         but still repeated, so one user's mute list never censors the mesh for
+//         others.
 //
 // Settings persist as JSON in CFILTER_PREFS_FILE and are edited with the
 // `filter ...` CLI, reachable over the companion protocol (CMD_RUN_CLI_COMMAND).
@@ -38,6 +41,9 @@
 // relays are not judged and counted again.
 #define CFILTER_JUDGED_COUNT 16
 
+// Nodes whose adverts are hidden; as many as the other lists of this filter.
+#define CFILTER_KEY_COUNT 8
+
 enum class CFilterVerdict : uint8_t { PASS, HIDE, DROP };
 
 class CompanionFilterPrefs : public ConfigSerializer {
@@ -48,8 +54,12 @@ public:
   PathPrefix path_block[FILTER_PATH_COUNT] = {};
   SenderRule sender_rules[FILTER_RULE_COUNT] = {};
   TextRule text_rules[FILTER_RULE_COUNT] = {};
+  uint8_t path_first = 0;                               // path_block looks at this many hops, 0 = all
+  AllowRule allow_rules[FILTER_ALLOW_COUNT] = {};       // always `any`: for every channel
+  KeyRule key_rules[CFILTER_KEY_COUNT] = {};
+  ForgedPrefs forged;
 
-  CompanionFilterPrefs() : _sender(sender_rules), _text(text_rules) { }
+  CompanionFilterPrefs() : _sender(sender_rules), _text(text_rules), _allow(allow_rules), _key(key_rules), _forged(forged) { }
   CompanionFilterPrefs(const CompanionFilterPrefs&) = delete;   // the list serializers point into this object
   CompanionFilterPrefs& operator=(const CompanionFilterPrefs&) = delete;
 
@@ -90,8 +100,40 @@ private:
     }
   };
 
+  // The exceptions as {"0":"pattern"}, keyed by slot like the rules.
+  class AllowSer : public ConfigSerializer {
+    AllowRule* _rules;
+  public:
+    explicit AllowSer(AllowRule* rules) : _rules(rules) { }
+  protected:
+    void structure() override;
+  };
+
+  // The key rules as {"0":"<KeyRule in hex>"}.
+  class KeySer : public ConfigSerializer {
+    KeyRule* _rules;
+  public:
+    explicit KeySer(KeyRule* rules) : _rules(rules) { }
+  protected:
+    void structure() override;
+  };
+
+  // The made-up hops. A value holds at most 127 characters, so the list is cut in pieces.
+  class ForgedSer : public ConfigSerializer {
+    ForgedPrefs& _p;
+  public:
+    explicit ForgedSer(ForgedPrefs& p) : _p(p) { }
+  protected:
+    void structure() override;
+  };
+
   RuleListSer<SenderRule> _sender;
   RuleListSer<TextRule> _text;
+  AllowSer _allow;
+  KeySer _key;
+  ForgedSer _forged;
+
+  bool anyKey() const;
 
 protected:
   void structure() override {
@@ -101,6 +143,12 @@ protected:
     def("path", (void*)path_block, sizeof(path_block));
     def("sender", _sender);
     def("text", _text);
+    // Written only when set: a file without them is the one older versions wrote.
+    bool write = _context->op() == OP::WRITE;
+    if (!write || path_first != 0) def("first", path_first);
+    if (!write || FilterRules::anyAllow(allow_rules, FILTER_ALLOW_COUNT)) def("allow", _allow);
+    if (!write || anyKey()) def("key", _key);
+    if (!write || FilterForged::count(forged) > 0 || forged.run != FILTER_FORGED_RUN_DEFAULT) def("forged", _forged);
   }
 };
 
@@ -109,6 +157,7 @@ class CompanionFilter {
   Counters _cnt;
   uint32_t _sender_last[FILTER_RULE_COUNT];   // throttle state per sender rule (millis, 0 = never)
   uint32_t _text_last[FILTER_RULE_COUNT];     // throttle state per text rule
+  KeyRuleState _keys;                         // throttle state and counts per key rule
   uint8_t _judged[CFILTER_JUDGED_COUNT][MAX_HASH_SIZE];
   uint8_t _judged_count = 0;
   uint8_t _judged_next = 0;
@@ -125,8 +174,15 @@ public:
   bool wantsGroupText() const;
 
   // Flood ADVERT / GRP_TXT / GRP_DATA whose path holds a blocked repeater
-  // prefix: DROP. Traffic addressed to this node is never path-blocked.
+  // prefix, or GRP_TXT / GRP_DATA that starts with made-up hops: DROP. Traffic
+  // addressed to this node is never judged by its path.
   CFilterVerdict checkPath(const mesh::Packet* packet);
+
+  // True when a flooded advert of this node must not be shown. Ask it only once
+  // the signature has been checked: a rule can let one advert per period through,
+  // and one in another node's name must not use that up.
+  bool hidesAdvert(const mesh::Packet* packet, const uint8_t* pub_key, uint32_t now_ms);
+  uint32_t keyDrops() const { return _keys.total(); }
 
   // `data` is a decrypted GRP_TXT plaintext (timestamp, flags, "Sender: text").
   // `roll` is a random 0..99 for the rules' probability.
@@ -149,6 +205,7 @@ public:
   bool handleCommand(const char* command, char* reply, uint32_t now_secs);
 
   void clearThrottles() {
+    _keys.clear();
     memset(_sender_last, 0, sizeof(_sender_last));
     memset(_text_last, 0, sizeof(_text_last));
   }
