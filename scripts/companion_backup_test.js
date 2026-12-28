@@ -56,7 +56,7 @@ const wrong = {name:["", 5, "x".repeat(32), "a\nb"], region:[5, "$club", "x".rep
   tuning:[{rx:-1, airtime:1}, {rx:0}, {rx:0, airtime:1, auto:"x"}],
   channels:[{}, [5], [{name:"x", secret:"12"}], [{name:"x", secret:"00".repeat(16)}], [{name:5, secret}]],
   contacts:[{}, [null], ...[{key:"12"}, {key:"00".repeat(32)}, {name:5}, {type:256}, {flags:-1}, {path:"a1,b2c3"}, {path:"xx"}, {path:"a1b2c3d4"},
-    {path:Array(40).fill("a1b2").join()}, {lat:91}, {lon:"x"}, {advert:-1}].map(change => [{...settings.contacts[0], ...change}])],
+    {path:Array(40).fill("a1b2").join()}, {lat:2200}, {lon:"x"}, {advert:-1}].map(change => [{...settings.contacts[0], ...change}])],
   filter:[{}, {...settings.filter, paths:["xyz"]}, {...settings.filter, dry:1}, {...settings.filter, senders:[{pattern:"a b"}]}]};
 for (const [part, values] of Object.entries(wrong)) for (const value of values) {
   assert.throws(() => readBackup(JSON.stringify({...data, settings:{...settings, [part]:value}})), Error, part + JSON.stringify(value));
@@ -69,6 +69,10 @@ for (const path of ["a1b2,c3d4", "a1", "", undefined, "a1b2c3,d4e5f6"]) {
   if (path === undefined) delete contact.path;
   assert.deepEqual(savedContact(frame(3, cmd.whole(contact))), contact);
 }
+
+// An advert can say anything, and another app can set more than this page. That must not spoil the whole file.
+const odd = {...settings, tuning:{rx:50, airtime:99, auto:false}, contacts:[{...settings.contacts[0], name:"", type:9, lat:2147.483647, lon:-2147.483648, advert:0xffffffff}]};
+assert.deepEqual(readBackup(backupFile(odd)).settings, odd);
 
 // What would change.
 const none = {name:"Trailhead", radio:settings.radio, tuning:settings.tuning, region:"nl-ut", channels:settings.channels, contacts:settings.contacts, filter:settings.filter};

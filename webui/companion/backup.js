@@ -61,7 +61,7 @@ function readBackup(source) {
     },
     tuning({rx, airtime, auto = false}) {
       need(typeof auto === "boolean");
-      return {rx:number(rx, 0, 20, false), airtime:number(airtime, 0, 1000, false), auto};
+      return {rx:number(rx, 0, 1000, false), airtime:number(airtime, 0, 1000, false), auto};
     },
     region(name) {
       if (text(name, anyName)) Companion.regionKey(name);
@@ -74,7 +74,7 @@ function readBackup(source) {
         need([2, 4, 6].includes(size) && hashes.every(hash => hash.length === size) && hashes.length * size <= 128 && hashes.length < 64);
       } else need(path === undefined || path === "");
       return {key:hex(key, 64), name:text(name, anyName), type:number(type, 0, 255), flags:number(flags, 0, 255),
-        ...(path !== undefined && {path}), lat:number(lat, -90, 90, false), lon:number(lon, -180, 180, false), advert:number(advert, 0, 0xffffffff)};
+        ...(path !== undefined && {path}), lat:number(lat, -2148, 2148, false), lon:number(lon, -2148, 2148, false), advert:number(advert, 0, 0xffffffff)};
     }),
     filter(values) {
       const {dry, ...rules} = object(values);
