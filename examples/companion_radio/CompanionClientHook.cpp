@@ -24,6 +24,7 @@ struct MyMesh::DmcClientHost {
     mesh.sign_data_len = s.sign_len;
     memcpy(mesh.send_scope.key, s.scope, sizeof(mesh.send_scope.key));
     mesh.send_unscoped = s.unscoped;
+    mesh.send_path_hash = s.path_hash;
   }
 
   void store(CompanionClientState& s) {
@@ -35,6 +36,7 @@ struct MyMesh::DmcClientHost {
     s.sign_len = mesh.sign_data_len;
     memcpy(s.scope, mesh.send_scope.key, sizeof(s.scope));
     s.unscoped = mesh.send_unscoped;
+    s.path_hash = mesh.send_path_hash;
   }
 
   void run() { mesh.checkSerialInterface(); }
@@ -96,6 +98,14 @@ void MyMesh::dmcMatchDiscovery(uint8_t type, const uint8_t* extra, uint8_t len) 
   uint32_t tag;
   memcpy(&tag, extra, 4);
   pending_discovery = _clients.discovery(routerOf(_serial), tag) ? tag : ~tag;
+}
+
+// Command 61, 1, size: bytes per hop in what this connection floods. Only in RAM.
+bool MyMesh::dmcSetPathHash(size_t len) {
+  if (len < 3 || cmd_frame[0] != 61 || cmd_frame[1] != 1) return false;   // CMD_SET_PATH_HASH_MODE
+  if (companionPathHash(cmd_frame[2], send_path_hash)) writeOKFrame();
+  else writeErrFrame(6);   // ERR_CODE_ILLEGAL_ARG
+  return true;
 }
 
 #endif

@@ -42,7 +42,15 @@ struct CompanionClientState {
   uint32_t sign_len;
   uint8_t scope[16];
   bool unscoped;
+  uint8_t path_hash;       // bytes per hop in floods, 0 = as the radio is set
 };
+
+// The size in command 61, 1: 0, 1 or 2 for 1, 2 or 3 bytes, 255 for the setting of the radio.
+inline bool companionPathHash(uint8_t size, uint8_t& bytes) {
+  if (size > 2 && size != 255) return false;
+  bytes = size == 255 ? 0 : size + 1;
+  return true;
+}
 
 // What onContactResponse() compares an answer with.
 struct CompanionPending {
@@ -207,6 +215,7 @@ private:
     free(s.sign_data);
     s.sign_data = nullptr;
     s.sign_len = 0;
+    s.path_hash = 0;
     _history.forgetPrivate(i);
     _guard.forget(i);
   }

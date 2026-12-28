@@ -6,8 +6,7 @@ A DMC-only feature of the companion firmware. A companion with two connections
 serves two apps side by side, for example a phone over Bluetooth and a computer
 over Wi-Fi (TCP port 5000). Each app gets every message and its own answers.
 
-There is nothing to switch on and there are no new commands. The apps do not
-have to be changed.
+There is nothing to switch on. The apps do not have to be changed.
 
 ---
 
@@ -65,6 +64,7 @@ internet. This also goes for the network cable of the ThinkNode M7.
 | Console answers | Shown only in the app that typed the command |
 | Delivery marks | Normally shown only in the app that sent the message |
 | Contact list | Both can load it at the same time |
+| Path hash size | An app can ask for its own, see [Path hash size](#path-hash-size) |
 
 **What you send in one app does not show in the other app.**
 
@@ -73,6 +73,25 @@ Bluetooth continues where the first phone stopped. It does not get the messages
 that the first phone already read.
 
 If both apps log in at the same repeater at the same time, both see the result.
+
+## Path hash size
+
+For apps that want another path hash size than the radio, for instance per chat.
+The command frame is `61, 1, <size>`:
+
+| Size | Meaning |
+| --- | --- |
+| 0, 1, 2 | 1, 2 or 3 bytes per hop |
+| 255 | The setting of the radio (`path.hash.mode`) again |
+
+The radio answers OK, or error 6 (illegal argument) for another size. It counts
+for all that this connection sends to the whole mesh after that: messages,
+adverts, and logins and requests without a known path. It does not count for the
+other app or for what the radio sends by itself. It is only kept in RAM and ends
+with the connection.
+
+Firmware without this, and builds that serve one app, answer error 1
+(unsupported command). `61, 0, <size>` changes the saved setting, as before.
 
 ---
 

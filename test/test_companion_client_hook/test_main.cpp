@@ -54,6 +54,7 @@ TEST(CompanionHook, LoadPutsEveryFieldInTheCompanion) {
     "mesh.sign_data_len = s.sign_len;",
     "memcpy(mesh.send_scope.key, s.scope, sizeof(mesh.send_scope.key));",
     "mesh.send_unscoped = s.unscoped;",
+    "mesh.send_path_hash = s.path_hash;",
   }));
 }
 
@@ -67,6 +68,7 @@ TEST(CompanionHook, StoreTakesEveryFieldOutAgain) {
     "s.sign_len = mesh.sign_data_len;",
     "memcpy(s.scope, mesh.send_scope.key, sizeof(s.scope));",
     "s.unscoped = mesh.send_unscoped;",
+    "s.path_hash = mesh.send_path_hash;",
   }));
 }
 
@@ -81,7 +83,7 @@ TEST(CompanionHook, NoFieldOfAClientIsForgotten) {
     EXPECT_TRUE(std::regex_search(load, used)) << (*i)[1] << " is not in load()";
     EXPECT_TRUE((*i)[1] == "list_steps" || std::regex_search(store, used)) << (*i)[1] << " is not in store()";
   }
-  EXPECT_EQ(9, fields);
+  EXPECT_EQ(10, fields);
 }
 
 // The list goes on where startContactsIterator() of the companion begins.
@@ -102,6 +104,26 @@ TEST(CompanionHook, HooksAreInTheirPlaces) {
   const size_t hook = response.find("memcpy(&tag, data, 4); dmcMatchResponse(contact, tag, len);");
   EXPECT_NE(std::string::npos, hook);
   EXPECT_LT(hook, response.find("pending_"));
+}
+
+// Each flood of the companion asks for the size of the client that is served.
+TEST(CompanionHook, EveryFloodUsesThePathHashSizeOfTheClient) {
+  const std::string source = readSource(MESH);
+  EXPECT_EQ(std::string::npos, source.find("path_hash_mode + 1"));
+  int floods = 0, sized = 0;
+  for (size_t at = 0; (at = source.find(" sendFlood(", at)) != std::string::npos; at++) {
+    floods++;
+    const std::string call = source.substr(at, source.find(';', at) - at);
+    if (call.find("dmcPathHashSize())") != std::string::npos) sized++;
+  }
+  EXPECT_EQ(4, floods);
+  EXPECT_EQ(floods, sized);
+  EXPECT_NE(std::string::npos, source.find("} else if (dmcSetPathHash(len)) {"));
+
+  // only in RAM, and only for sub command 1
+  const std::string set = bodyOf(readSource(HOOK), "bool MyMesh::dmcSetPathHash(");
+  EXPECT_NE(std::string::npos, set.find("if (len < 3 || cmd_frame[0] != 61 || cmd_frame[1] != 1) return false;"));
+  EXPECT_EQ(std::string::npos, set.find("refs"));
 }
 
 // Every pending request of the companion is decided by the layer.
