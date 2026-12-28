@@ -24,6 +24,7 @@
 
 #include "CompanionFilter.h"
 #include "CompanionNet.h"
+#include "CompanionTempRadio.h"
 #include "MeshcomodPrefs.h"
 #include "DataStore.h"
 #include <helpers/CompanionNodePrefs.h>
@@ -141,6 +142,12 @@ protected:
   // DMC companion network extras: SNMP, OTA, MAC (CompanionNet.cpp)
   bool dmcNetCommand(const char* command, uint32_t sender_timestamp, char* reply);
   CompanionNetPrefs _cnet;
+
+  // DMC temporary radio settings (CompanionTempRadioHook.cpp)
+  void dmcTempRadioLoop();
+  float dmcRadioFreq() const;
+  bool dmcMayRepeat() const;
+  CompanionTempRadio _temp_radio;
 
   // DMC web client (CompanionWeb.cpp)
 #ifdef DMC_COMPANION_WEB

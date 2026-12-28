@@ -267,7 +267,7 @@ int MyMesh::getFromOfflineQueue(uint8_t frame[]) {
 }
 
 float MyMesh::getAirtimeBudgetFactor() const {
-  return getEffectiveAirtimeFactor(_prefs.dutycycle_auto, _prefs.airtime_factor, _prefs.freq);
+  return getEffectiveAirtimeFactor(_prefs.dutycycle_auto, _prefs.airtime_factor, dmcRadioFreq());
 }
 
 int MyMesh::getInterferenceThreshold() const {
@@ -478,7 +478,7 @@ bool MyMesh::filterRecvFloodPacket(mesh::Packet* packet) {
 }
 
 bool MyMesh::allowPacketForward(const mesh::Packet* packet) {
-  return _prefs.isRepeatEn();
+  return _prefs.isRepeatEn() && dmcMayRepeat();
 }
 
 void MyMesh::sendFloodScoped(const TransportKey& scope, mesh::Packet* pkt, uint32_t delay_millis) {
@@ -1462,6 +1462,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       savePrefs();
 
       radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
+      _temp_radio.stop();   // DMC
       MESH_DEBUG_PRINTLN("OK: CMD_SET_RADIO_PARAMS: f=%d, bw=%d, sf=%d, cr=%d", freq, bw, (uint32_t)sf,
                          (uint32_t)cr);
 
@@ -2110,6 +2111,7 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
 
   if (_prefs.getRadioPrefs()->handleCommand(command, sender_timestamp, reply)) {  // is radio CLI command?
     if (_prefs.getRadioPrefs()->isDirty()) { savePrefs(); }
+    if (CompanionTempRadio::savesRadio(command, reply)) _temp_radio.stop();   // DMC
     return true;
   }
 
@@ -2427,6 +2429,7 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
   }
 #endif
 
+  if (_temp_radio.handleCommand(command, millis(), reply)) return true;   // DMC temporary radio settings
   if (dmcFilterCommand(command, reply)) return true;   // DMC companion filter
   if (dmcNetCommand(command, sender_timestamp, reply)) return true;   // DMC companion SNMP / OTA / MAC
 
@@ -2638,6 +2641,7 @@ void MyMesh::checkSerialInterface() {
 
 void MyMesh::loop() {
   BaseChatMesh::loop();
+  dmcTempRadioLoop();   // DMC
 
   if (_cli_rescue) {
     checkCLIRescueCmd();
