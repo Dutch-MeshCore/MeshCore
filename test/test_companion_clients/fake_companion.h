@@ -15,6 +15,7 @@ inline void freeSignBuffer(void* p) { if (p) g_sign_buffers--; free(p); }
 #define free freeSignBuffer
 #include "../../examples/companion_radio/CompanionClients.h"
 #undef free
+#include "../../examples/companion_radio/CompanionSamples.h"
 
 // A small copy of the companion for the tests: the fields, checkSerialInterface() and the answers of
 // examples/companion_radio/MyMesh.cpp, with the hooks at the same places. Without `layer` it is the
@@ -102,6 +103,7 @@ struct Companion {
   bool screen_handles = false;
   std::vector<uint32_t> screen_got;       // tags of answers for the screen
   std::vector<int> shown;                 // unread counts given to the display
+  CompanionSamples samples;
   std::vector<int> hashes;                // path hash size of each command that went out
 
   explicit Companion(bool with_layer, std::vector<Link*> links) : layer(with_layer) {
@@ -225,6 +227,12 @@ struct Companion {
         if (cmd[1] == 0 && cmd[2] < 3) { saved_path_hash = cmd[2] + 1; w(ok); }
         else w(cmd[1] == 1 && companionPathHash(cmd[2], path_hash) ? ok : Bytes("\x01\x06"));
         break;
+      case 56: {
+        uint8_t out[MAX_FRAME_SIZE];
+        size_t n = samples.answer(cmd, len, now, out, sizeof(out));
+        w(n > 0 ? Bytes((char*)out, n) : Bytes("\x01\x06"));
+        break;
+      }
       case 2: sent(cmd[1] == 0 ? ++last_ack : 0, f); break;
       case 26: clearPending(); memcpy(&pending_login, &cmd[1], 4); sent(pending_login, f); break;
       case 27: clearPending(); memcpy(&pending_status, &cmd[1], 4); sent(newTag(), f); break;

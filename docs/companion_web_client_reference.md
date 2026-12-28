@@ -138,6 +138,49 @@ them there.
 | 8765 | the page's connection | only after the login |
 | 5000 | apps over TCP | none |
 
+## The last 24 hours
+
+The radio takes a sample every 5 minutes and keeps the last 288, in RAM: a restart empties them. The
+first one comes 5 minutes after the start. The page asks for them with a companion frame, stats type 208,
+on any connection: `56, 208, <u32 first>` gives the samples from number `first`. All numbers are little
+endian.
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 1 | 24 (stats) |
+| 1 | 1 | 208 |
+| 2 | 1 | layout version, 1 |
+| 3 | 2 | seconds per sample, 300 |
+| 5 | 4 | samples since the start; the newest has this number minus 1 |
+| 9 | 4 | seconds since the newest sample (without samples: since the start) |
+| 13 | 4 | number of the first sample in this answer |
+| 17 | 1 | how many samples follow, 0 to 8 |
+| 18 | 18 each | samples, oldest first |
+
+| Offset in a sample | Size | Field |
+| --- | --- | --- |
+| 0 | 2 | battery in mV, 0 = unknown |
+| 2 | 1 | noise floor in dBm, signed |
+| 3 | 1 | last RSSI in dBm, signed |
+| 4 | 1 | last SNR x 4, signed |
+| 5 | 1 | 0 |
+| 6 | 2 | sending time in 0.1 s |
+| 8 | 2 | receiving time in 0.1 s |
+| 10 | 2 | packets received |
+| 12 | 2 | packets sent |
+| 14 | 2 | receive errors |
+| 16 | 2 | free memory in KB |
+
+The five values from offset 6 count since the previous sample and stop at 65535.
+
+- `first` older than what is kept: the answer starts at the oldest one. Past the newest: 0 samples, and
+  the number at offset 13 is the one that was asked.
+- Something can hold up the radio for longer than 5 minutes. Samples that were missed are left out, and the
+  numbers of the others still tell their time. An answer stops before such a gap; asking for a number in it
+  gives the samples after it. So continue at the number at offset 13 plus the number of samples, until
+  that is the number at offset 5.
+- Error 6: the question is too short, or the firmware does not have this.
+
 ---
 
 # Build and test
