@@ -1262,8 +1262,6 @@ async function test(browser) {
   await button("Save variables");
   await see("Variables saved.");
   await page.fill("#scopeName", "Coast");
-  await page.check("#scopeOwn");
-  await page.fill("#scopeKey", "ab".repeat(16));
   await button("Save region");
   await see("Region saved.");
   await page.selectOption("#scopeMode", "none");
@@ -1308,7 +1306,7 @@ async function test(browser) {
   await button("Settings");
   for (const [id,value] of Object.entries({power:"-3", freq:"915.25", bw:"125", sf:"9", cr:"6", pathMode:"2",
       rx:"2.375", airtime:"4.125", hops:"0", base:"2", location:"1", environment:"2", pin:"321654",
-      scopeName:"Coast", scopeKey:"ab".repeat(16), scopeMode:"default", confirmReset:""})) {
+      scopeName:"Coast", scopeMode:"default", confirmReset:""})) {
     assert.equal(await page.inputValue("#"+id), value, id);
   }
   assert.equal(await page.locator("#variables input").first().inputValue(), "0");

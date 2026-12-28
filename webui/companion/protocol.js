@@ -30,9 +30,9 @@ const Companion = (() => {
     return hash(text(name, 31));
   }
 
-  // The key of a public region follows from its name, on repeaters too. The # in front may be left out.
+  // The key of a region follows from its name, on repeaters too. The # in front may be left out.
   function regionKey(name) {
-    if (name.startsWith("$")) throw Error(T`A region that starts with $ is private. Enter its key.`);
+    if (name.startsWith("$")) throw Error(T`Regions that start with $ do not work yet. No repeater can store their key.`);
     return hashtag(name.startsWith("#") ? name : "#" + name);
   }
 

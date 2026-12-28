@@ -62,7 +62,7 @@ The connection is not encrypted. Use the page on a network that you trust.
 | Air | How busy the air was in the last five minutes, and how much of that was this radio. |
 | Listening & Sending | Listen before sending (CAD), wait for noise, boosted reception, the receive amplifier of the board, and the sending time by the rule for the frequency. |
 | Status | How this radio is doing, on one page: battery, how long it is on, how busy the air is, noise, last signal, sending time, packets, network, memory and what the filter hid. The numbers follow every 10 seconds while the page is open. |
-| Default Region | The region that your messages carry, such as `nl-nh`. The name is enough: the key follows from it, as on a repeater. Only a private region (`$...`) needs its key. |
+| Default Region | The region that your messages carry, such as `nl-nh`. The name is enough: the key follows from it, as on a repeater. Names that start with `$` (private regions) are refused: repeaters cannot store a key for them yet. |
 | Message Filter | The [receive filter](companion_filter_reference.md) as a form, with counters. |
 | Filter Templates | Ready-made filter settings, see below. |
 | Firmware Update | The radio looks for a new version and installs it by itself. |

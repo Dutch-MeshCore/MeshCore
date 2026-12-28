@@ -30,28 +30,19 @@ const cases = {
       const frame = await page.evaluate(() => window.sent.filter(data => data[0] === 63).pop());
       return [new TextDecoder().decode(new Uint8Array(frame.slice(1, 32))).replace(/\0/g, ""), Buffer.from(frame.slice(32)).toString("hex")];
     };
-    assert(await page.isHidden("#scopeKey"));
     await page.fill("#scopeName", "nl-nh");
     assert.deepEqual(await save(), ["nl-nh", "a1379645314d526f6b45c576af090996"]);
     await page.reload();
     await page.click("[data-view=device]");
     await page.waitForFunction(() => document.getElementById("scopeName").value === "nl-nh");
-    assert(await page.isHidden("#scopeKey"), "no key to see for a public region");
 
-    // A private one still takes a key, and shows that it has one.
+    // Repeaters have no place for the key of a private region.
     await page.fill("#scopeName", "$club");
     await page.click("#scope .primary");
-    await page.locator("#scope output").getByText("A region that starts with $ is private. Enter its key.", {exact:true}).waitFor();
-    await page.check("#scopeOwn");
-    await page.fill("#scopeKey", "ab".repeat(16));
-    assert.deepEqual(await save(), ["$club", "ab".repeat(16)]);
-    await page.reload();
-    await page.click("[data-view=device]");
-    await page.waitForFunction(() => document.getElementById("scopeName").value === "$club");
-    assert(await page.isChecked("#scopeOwn"));
+    await saved(page, "#scope", "Regions that start with $ do not work yet. No repeater can store their key.");
 
     await page.selectOption("#scopeMode", "custom");
-    await page.fill("#sessionKey", "nl-ut");
+    await page.fill("#sessionRegion", "nl-ut");
     await page.click("#override .primary");
     await page.locator("#override output").getByText("Region applied until this connection ends.", {exact:true}).waitFor();
     assert.equal(await page.evaluate(() => window.sent.filter(data => data[0] === 54).pop().length), 18);

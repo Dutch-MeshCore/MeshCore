@@ -380,29 +380,22 @@ async function setupSettings({link, device, self, firmware, $, element, readings
 
   $("scope").hidden = !scope;
   $("scopeName").value = scope?.name.replace(/^#/, "") || "";
-  // A key of its own is only for a private region. The other keys follow from the name.
-  let own = Boolean(scope?.key);
-  try { own &&= scope.key !== Companion.regionKey(scope.name); } catch {}
-  $("scopeOwn").checked = own;
-  $("scopeKey").value = own ? scope.key : "";
-  $("scopeOwn").onchange = () => $("scopeKey").parentElement.hidden = !$("scopeOwn").checked;
-  $("scopeOwn").onchange();
   bind("scope", async () => {
     const name = $("scopeName").value.trim();
-    await request(cmd.setScope(name, !name ? "" : $("scopeOwn").checked ? $("scopeKey").value.trim() : Companion.regionKey(name)));
+    await request(cmd.setScope(name, name && Companion.regionKey(name)));
     return T`Region saved.`;
   });
   $("override").hidden = version < 8;
   $("scopeMode").querySelector('[value="none"]').disabled = version < 12;
   $("scopeMode").value = "default";
-  $("sessionKey").value = "";
-  $("scopeMode").onchange = () => $("sessionKey").parentElement.hidden = $("scopeMode").value !== "custom";
+  $("sessionRegion").value = "";
+  $("scopeMode").onchange = () => $("sessionRegion").parentElement.hidden = $("scopeMode").value !== "custom";
   $("scopeMode").onchange();
   bind("override", async () => {
-    const mode = $("scopeMode").value, key = $("sessionKey").value.trim();
-    if (mode === "custom" && !key) throw Error(T`Enter a region.`);
+    const mode = $("scopeMode").value, name = $("sessionRegion").value.trim();
+    if (mode === "custom" && !name) throw Error(T`Enter a region.`);
     if (mode === "none" && version < 12) throw Error(T`This firmware cannot send without a region.`);
-    await request(cmd.sessionScope(mode === "default" ? "" : mode !== "custom" ? null : /^[0-9a-f]{32}$/i.test(key) ? key : Companion.regionKey(key)));
+    await request(cmd.sessionScope(mode === "default" ? "" : mode !== "custom" ? null : Companion.regionKey(name)));
     return T`Region applied until this connection ends.`;
   });
 
