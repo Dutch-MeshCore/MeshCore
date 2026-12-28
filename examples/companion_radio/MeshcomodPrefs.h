@@ -62,10 +62,14 @@ namespace MeshcomodPrefs {
   }
 
   // meshcomod keeps Wi-Fi credentials in NVS (namespace "meshcomod"), not in
-  // the prefs file. They are copied over only when this firmware has none, so
-  // a later `set wifi.clear` is never undone.
-  inline bool shouldImportWifi(const char* current_ssid, const char* nvs_ssid) {
-    return current_ssid != nullptr && current_ssid[0] == '\0' && nvs_ssid != nullptr && nvs_ssid[0] != '\0';
+  // the prefs file. They are copied over only when this firmware has none and
+  // never had one (`had_wifi`), so a later `set wifi.clear` is never undone.
+  inline bool shouldImportWifi(const char* current_ssid, const char* nvs_ssid, bool had_wifi) {
+    return !had_wifi && current_ssid != nullptr && current_ssid[0] == '\0' && nvs_ssid != nullptr && nvs_ssid[0] != '\0';
+  }
+
+  inline bool hadWifi(const char* current_ssid, bool had_wifi) {
+    return had_wifi || (current_ssid != nullptr && current_ssid[0] != '\0');
   }
 }
 
@@ -74,3 +78,7 @@ namespace MeshcomodPrefs {
 class NodePrefs;
 class DataStore;
 void importMeshcomodSettings(NodePrefs& prefs, DataStore& store);
+
+// The Wi-Fi network, after the prefs are loaded and at every boot: a /prefs.json of an earlier
+// firmware without Wi-Fi must not keep Meshcomod's network out. True when `had_wifi` changed.
+bool importMeshcomodWifi(NodePrefs& prefs, DataStore& store, bool& had_wifi);
