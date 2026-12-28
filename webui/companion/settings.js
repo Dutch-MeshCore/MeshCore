@@ -407,10 +407,30 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   });
 
   $("bluetooth").hidden = device.pin === undefined;
-  $("pin").value = device.pin ?? "";
+  $("pin").value = $("pin").defaultValue = device.pin ?? "";
+  const bluetooth = async command => (await read(cmd.localCli(command), 29))?.body.replace(/^> /, "");
+  // Only builds with this page can switch it. A build without Bluetooth does not know the command.
+  let ble = version >= 14 ? await bluetooth("get ble.enabled") : undefined;
+  if (!isCurrent()) return;
+  $("bleSwitch").hidden = !/^[01]$/.test(ble);
+  if (!$("bleSwitch").hidden) {
+    $("bleOn").checked = ble === "1";
+    $("bleSave").textContent = T`Save Bluetooth`;
+  }
   bind("bluetooth", async () => {
-    await request(cmd.pin(Number($("pin").value)));
-    return T`PIN saved. Reboot to apply.`;
+    const pin = $("pin").value, on = $("bleOn").checked ? "1" : "0";
+    if ($("bleSwitch").hidden || pin !== $("pin").defaultValue) {
+      await request(cmd.pin(Number(pin)));
+      $("pin").defaultValue = pin;
+      if ($("bleSwitch").hidden) return T`PIN saved. Reboot to apply.`;
+    }
+    if (on !== ble) {
+      const reply = await bluetooth("set ble.enabled " + on);
+      ble = await bluetooth("get ble.enabled");
+      $("bleOn").checked = ble === "1";
+      if (ble !== on) throw Error(reply);
+    }
+    return T`Bluetooth saved. A new PIN works after a reboot.`;
   });
   $("custom").hidden = !custom?.variables.size;
   $("variables").replaceChildren();
@@ -571,7 +591,7 @@ function localCommands({fem, buzzer, screen} = {}) {
     ["dutycycle","Duty cycle percent"], ["cad","Listen before transmit","on off"],
     ["int.thresh","Interference threshold"], ["radio.rxgain","Boost RX gain","on off"], ["rxdelay","RX delay base"],
     ["multi.acks","Extra acknowledgments"], ["path.hash.mode","Path hash mode","0 1 2"],
-    ["wifi.ssid","Wi-Fi network"], ["wifi.enabled","Wi-Fi at startup","0 1"],
+    ["wifi.ssid","Wi-Fi network"], ["wifi.enabled","Wi-Fi at startup","0 1"], ["ble.enabled","Bluetooth","0 1"],
     ["tz.offset","UTC offset in hours"], ["snmp","SNMP agent","on off"],
     ["ntp","Time over Wi-Fi","on off"], ["ntp.server","Time server, or none"]
   ];

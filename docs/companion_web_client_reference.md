@@ -17,7 +17,7 @@ at once, and each gets every message and its own answers.
 | --- | --- |
 | Heltec V4 | `heltec_v4_companion_radio_web` |
 
-These builds have Wi-Fi and no Bluetooth. Other companion builds have no page and do not change.
+These builds have Wi-Fi, and Bluetooth that is off at first. Other companion builds have no page and do not change.
 
 ## First start
 
@@ -239,6 +239,16 @@ A template holds values and no commands. The page checks each value and makes th
   that voltage, divided by what the radio measures at that moment. More than twice or less than half of what the radio
   measures is refused as a typing error. "Back to the value of the board" undoes it.
 
+### Bluetooth, and the screen of the radio
+
+Bluetooth is off at first, because it takes about 100 KB of memory. Turn it on under Settings, on the screen, or with
+`set ble.enabled 1`. One app can then connect over Bluetooth, next to the page and an app on port 5000. The PIN is on
+the first page of the screen. The radio remembers the choice. Turning Bluetooth off ends the connection at once, but the
+memory only comes back after a restart.
+
+Radios with a screen have a page to switch each of these on or off with a long press: Bluetooth, CAD, the filter and
+the web page. They are the same settings as here.
+
 ### Clock
 
 A companion has no idea of the time after a restart: it starts at the time of its newest contact. An app or this page
@@ -299,6 +309,7 @@ Messages are kept by the browser, until you clear them there.
 | `set web.login <0\|1>` | `> web.login is now 1` | On ends every open page, which then has to log in. On the page, over USB or Bluetooth |
 | `set web.password <new>` | `> web.password updated` | 8 to 64 characters. Turns the login on and logs out every browser. On the page, over USB or Bluetooth |
 | `web.password reset` | `> web.password updated` | Makes a new one and logs out every browser. Does not turn the login on. Only over USB or Bluetooth |
+| `get ble.enabled` / `set ble.enabled <0\|1>` | `> ble.enabled is now 1` | Bluetooth, off at first. Works at once, or answers `Error: not enough free memory, reboot and try again` |
 | `get ntp` / `set ntp <on\|off>` | `> off` | Time over Wi-Fi, off at first |
 | `get ntp.server` / `set ntp.server <name>` | `> pool.ntp.org` | A name or an IPv4 address of up to 63 characters, or `none` for the default |
 | `get ntp.status` | `> synced 125s ago, step +3s` | Or `off`, `no Wi-Fi`, `waiting for an answer` or `wrong time from the server`. The step is how far the clock was off. |

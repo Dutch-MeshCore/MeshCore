@@ -480,9 +480,13 @@ try {
       </form>
       <form class="panel" id="bluetooth" autocomplete="off">
         <h3>Bluetooth</h3>
+        <div id="bleSwitch" hidden>
+          <label class="check"><input type="checkbox" id="bleOn">Use Bluetooth</label>
+          <small>For one app, next to this page. It uses about 100 KB of memory, so leave it off when you do not need it. The PIN is on the screen of the radio.</small>
+        </div>
         <label>BLE PIN<input id="pin" type="password" inputmode="numeric" autocomplete="new-password" pattern="0|[1-9][0-9]{5}" maxlength="6" required></label>
         <small>Enter 100000 to 999999, or 0 for the board default. Applies after reboot on radios with Bluetooth.</small>
-        <button class="primary">Save PIN</button>
+        <button class="primary" id="bleSave">Save PIN</button>
         <output></output>
       </form>
       <form class="panel" id="wifi" autocomplete="off">

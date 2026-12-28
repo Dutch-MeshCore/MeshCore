@@ -186,7 +186,7 @@ class Radio:
                          "af": "1", "dutycycle": "50.0% (manual)", "int.thresh": "0", "rxdelay": "0", "multi.acks": "0", "cad": "on",
                          "radio.rxgain": "on", "radio.fem.rxgain": "on", "wifi.ssid": "Trail Wi-Fi",
                          "wifi.enabled": "1", "tz.offset": "1.0", "snmp": "off",
-                         "ntp": "off", "ntp.server": "pool.ntp.org"}
+                         "ble.enabled": "0", "ntp": "off", "ntp.server": "pool.ntp.org"}
         self.mesh_clock = "off"
         self.gps = {"on": True, "period": 60, "firstfix": 0}  # None: a board without
         self.multiplier, self.battery = 1.5, 3910  # 0: a board without. The voltage goes with it.
@@ -800,6 +800,13 @@ class Radio:
                 return "Error: use ota branch stable|dev|default"
             self.ota = "" if line[11:] == "default" else line[11:]
             return f"> OTA channel is now {self.ota or 'stable'}"
+        if line.startswith("set ble.enabled"):
+            if value not in ("0", "1", "on", "off"):
+                return "Error: use set ble.enabled 0|1"
+            if value in ("1", "on") and self.name == b"No memory":
+                return "Error: not enough free memory, reboot and try again"
+            self.settings["ble.enabled"] = "1" if value in ("1", "on") else "0"
+            return "> ble.enabled is now " + self.settings["ble.enabled"]
         if line == "get ntp.status":
             return "> synced 65s ago, step +3s" if self.settings["ntp"] == "on" else "> off"
         if line == "clock mesh":

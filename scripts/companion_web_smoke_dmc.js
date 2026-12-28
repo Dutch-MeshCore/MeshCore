@@ -16,6 +16,7 @@ const {
 const suggested = [
   "ver", "board", "get freq", "get mac", "get wifi.status", "get wifi.ip", "set wifi.pwd ",
   "set wifi.clear", "set pin ", "get snmp.status", "set snmp.community ",
+  "get ble.enabled", "set ble.enabled 0", "set ble.enabled 1",
   "get ntp.status", "set ntp.server none", "clock mesh", "clock mesh on", "clock mesh off",
   "get web.status", "get web.enabled", "set web.enabled 0", "set web.enabled 1", "get web.login", "set web.login 0", "set web.login 1", "get tempradio", "tempradio ", "tempradio off", "ota check", "ota update", "ota status", "ota branch",
   "ota branch stable", "ota branch dev", "ota branch default",

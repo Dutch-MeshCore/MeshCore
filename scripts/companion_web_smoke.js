@@ -1277,8 +1277,8 @@ async function test(browser) {
   await button("Save tuning");
   await see("Tuning saved.");
   await page.fill("#pin", "321654");
-  await button("Save PIN");
-  await see("PIN saved.");
+  await button("Save Bluetooth");
+  await see("Bluetooth saved.");
   await click("#gpsOn");
   await button("Save GPS");
   await see("GPS saved.");

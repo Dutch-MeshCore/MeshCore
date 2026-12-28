@@ -800,6 +800,7 @@ Find more information in [companion_web_client_reference.md](companion_web_clien
 - `get web.login` / `set web.login <0|1>` — does the page ask for the web password, off by default; set on the page, over USB or Bluetooth
 - `set web.password <8-64 characters>` — also turns `web.login` on; on the page, over USB or Bluetooth
 - `get web.password` / `web.password reset` — only over USB or Bluetooth
+- `get ble.enabled` / `set ble.enabled <0|1>` — Bluetooth next to the page, off by default; works at once, its memory is free again after a restart
 - `get ntp` / `set ntp <on|off>` — set the clock from a time server over Wi-Fi, off by default
 - `get ntp.server` / `set ntp.server <name|none>` — a name or IPv4 address, `none` for `pool.ntp.org`
 - `get ntp.status` — `off`, `no Wi-Fi`, `waiting for an answer`, `wrong time from the server` or `synced <n>s ago, step <difference>`

@@ -226,6 +226,14 @@ const cases = {
     const sent = (await localLines(page)).filter(line => /^(set ntp|clock mesh o)/.test(line));
     assert.deepEqual(sent, ["set ntp.server 192.168.1.1", "set ntp on", "set ntp.server none", "clock mesh on"]);
 
+    // Bluetooth is off at first. The PIN is only sent when it changes.
+    assert(!await page.isChecked("#bleOn"));
+    await page.check("#bleOn");
+    await page.click("#bleSave");
+    await says(page, "bluetooth", "Bluetooth saved. A new PIN works after a reboot.");
+    assert((await localLines(page)).includes("set ble.enabled 1"));
+    assert(!await page.evaluate(() => window.sent.some(data => data[0] === 37)));
+
     await page.check("#snmpOn");
     await page.fill("#snmpCommunity", "ridge");
     await page.click("#snmp button.primary");
@@ -247,13 +255,14 @@ const cases = {
   async "firmware without these commands"(page) {
     await page.addInitScript(() => window.rewrite = data => {
       const line = new TextDecoder().decode(Uint8Array.from(window.sent.at(-1).slice(1)));
-      if (data[0] === 29 && /^(filter|ota|get snmp|get wifi|get ntp|clock)/.test(line)) {
+      if (data[0] === 29 && /^(filter|ota|get snmp|get wifi|get ntp|get ble|clock)/.test(line)) {
         return Uint8Array.of(29, ...new TextEncoder().encode("Unknown command"));
       }
     });
     await login(page);
     await page.click("[data-view=device]");
     for (const id of ["messageFilter", "wifi", "clock", "firmwareUpdate", "snmp"]) assert(await page.isHidden("#" + id), id);
+    assert(await page.isHidden("#bleSwitch"));
     assert.doesNotMatch(await page.textContent("#sections"), /Filter|Wi-Fi|Update|SNMP/);
   },
 
