@@ -79,6 +79,7 @@ The connection is not encrypted. Use the page on a network that you trust.
 | Default Region | The region that your messages carry, such as `nl-nh`. The name is enough: the key follows from it, as on a repeater. Names that start with `$` (private regions) are refused: repeaters cannot store a key for them yet. |
 | Message Filter | The [receive filter](companion_filter_reference.md) as a form, with counters. |
 | Filter Templates | Ready-made filter settings, see below. |
+| Save and Restore | The settings of the radio as a file, see below. |
 | Firmware Update | The radio looks for a new version and installs it by itself. |
 | Language | English, Dutch or German. Starts with the language of the browser. |
 
@@ -126,8 +127,35 @@ A template holds values and no commands. The page checks each value and makes th
 
 ---
 
-Passwords can be changed on the page, not read. Messages are kept by the browser, until you clear
-them there.
+### Save and Restore
+
+In Settings, "Save to file" makes one file with what you tick: name, default region, message filter, contacts,
+channels, tuning and radio settings. The file holds the keys of your channels, so whoever has it can read them. The web
+password, the Wi-Fi password, the Bluetooth PIN, the SNMP community and passwords of repeaters are never in it. A file
+that has them anyway is used without them, and the page says so.
+
+"Load from file" shows for each part what is on the radio now and what is in the file. Nothing changes until "Restore".
+Contacts and channels are only added, never removed. The filter of the file replaces the one on the radio. Radio
+settings go last. When the radio refuses something, the page goes on with the rest and says at the end what did not
+work. Then it connects again to show what the radio has. A file can be 1 MB at most.
+
+The private key is a choice of its own, never ticked by itself:
+
+- **With this key someone can pose as your radio and read its direct messages.** The page asks once more before it
+  saves the key, and the name of the file then ends in `-with-private-key`. The page has no encryption, so do this only
+  on a network you trust. The page asks the radio for the key at that moment and keeps no copy.
+- Restoring it makes the radio the node in the file. Its present identity is lost, unless you saved it first. Do not use
+  two radios with the same key at the same time.
+- The radio loads its contacts from storage again when it gets another key. The page first waits six seconds, so that
+  the radio can store them, and puts back what is missing after that.
+- The browser keeps messages per identity, so those of the old one do not show up under the new one.
+
+A region is saved by its name. One that has a key of its own is left out, and the page says so.
+
+---
+
+Passwords can be changed on the page, not read. The private key only leaves the radio in a file that you save.
+Messages are kept by the browser, until you clear them there.
 
 ---
 

@@ -284,6 +284,9 @@ const Companion = (() => {
       return bytes(63, field, scopeKey(key));
     },
     sessionScope: key => key === null ? bytes(54, 1) : bytes(54, 0, key ? scopeKey(key) : []),
+    // Of this radio. The answer holds it, so it goes nowhere but into a file that the user asked for.
+    privateKey: () => bytes(23),
+    setPrivateKey: secret => bytes(24, unhex(secret,64)),
     reboot: () => bytes(19, encoder.encode("reboot")),
     factoryReset: () => bytes(51, encoder.encode("reset")),
     battery: () => bytes(20),
@@ -314,6 +317,15 @@ const Companion = (() => {
         data.fill(0,100,132);
         data.set(text(name,31),100);
       }
+      return data;
+    },
+    // A new contact with all that a saved file has of it. path: its hashes, or nothing if unknown.
+    whole({key, name, type, flags, path, lat, lon, advert}) {
+      const hashes = path ? path.split(",") : [], width = (hashes[0]?.length || 2) / 2;
+      const data = cmd.contact({key, path:path === undefined ? 255 : (width - 1) << 6 | hashes.length},{type,name});
+      data[34] = flags;
+      data.set(hashes.flatMap(hash => [...unhex(hash,width)]),36);
+      data.set(bytes(word(advert),word(Math.round(lat * 1e6)),word(Math.round(lon * 1e6))),132);
       return data;
     },
     addNearby: ({key,type}, name) => cmd.contact({key,path:0},{type,name}),
@@ -351,6 +363,7 @@ const Companion = (() => {
         return {code, type:b[1], power:view.getInt8(2), maxPower:b[3], key:hex(b.slice(4,36)),
           lat:view.getInt32(36,true)/1e6, lon:view.getInt32(40,true)/1e6, multi:b[44], policy:b[45],
           telemetry:b[46], manual:b[47], freq:u32(48)/1000, bw:u32(52)/1000, sf:b[56], cr:b[57], name:string(58)};
+      case 14: need(65); return {code, secret:b.slice(1,65)};
       case 0x80: case 0x81: case 0x8f:
         need(33);
         return {code, key:hex(b.slice(1,33))};

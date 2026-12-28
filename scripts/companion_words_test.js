@@ -80,10 +80,10 @@ const same = /^$|^[^A-Za-z]*$|DutchMeshCore|MeshCore Companion|^dmc$|^\/ compani
 assert.deepEqual([...inPage].filter(text => !keys.has(text) && !same.test(text)), []);
 
 // Made of parts, so not found above: T("..."), T.count and the words that are kept with a message.
-const built = /^\{\} (minute|message|node|result|hop|repeat|path|saved contact|contact)s?$|^(Switch to|Back to|Choose a) |^(Sent|Confirmed|Failed|Send uncertain|Sending…|Sent · no confirmation|connected|disconnected|Hashtag|Public|Shared key)$/;
+const built = /^\{\} (minute|byte|rule|message|node|result|hop|repeat|path|saved contact|contact)s?$|^(Switch to|Back to|Choose a) |^(Sent|Confirmed|Failed|Send uncertain|Sending…|Sent · no confirmation|connected|disconnected|Hashtag|Public|Shared key)$/;
 const all = new Set([...inScripts, ...inPage]);
 assert.deepEqual([...keys].filter(key => !all.has(key) && !built.test(key)), []);
-for (const [, noun] of source.matchAll(/countLabel\([^"()]*(?:\([^)]*\))?[^"()]*"([a-z ]+)"\)/g)) {
+for (const [, noun] of source.matchAll(/(?:countLabel|T\.count)\([^"()]*(?:\([^)]*\))?[^"()]*"([a-z ]+)"\)/g)) {
   assert(keys.has("{} " + noun) && keys.has("{} " + noun + "s"), noun);
 }
 

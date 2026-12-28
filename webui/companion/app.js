@@ -616,6 +616,18 @@
       }
     }
 
+    // From here on, messages stay in the radio until the next connection, and nothing is sent again.
+    async hold() {
+      while (this.draining) await this.drained;
+      this.draining = true;
+      this.tries.clear();
+    }
+
+    release() {
+      this.draining = false;
+      this.drain();
+    }
+
     async restoreHistory(key) {
       const same = archive?.key === key;
       if (same && !archive.store) return;
@@ -719,7 +731,8 @@
       }
       const ui = {link:this, $, element, readings, now, confirmAction, notice, contacts};
       this.admin = setupAdmin({...ui, resolveHash, stamp});
-      this.loadDmc = await setupSettings({...ui, device, self, firmware, clearHistory, isCurrent:() => link === this});
+      this.loadDmc = await setupSettings({...ui, device, self, firmware, clearHistory, isCurrent:() => link === this, app:{contacts, checkSlots, addChannel,
+        channels:() => slots.filter(channelUsed), freeSlots:() => slots.filter(slot => !channelUsed(slot)).length}});
       if (link !== this) return;
       this.loadOverview = setupOverview({...ui, device, self, firmware, isCurrent:() => link === this});
       $("discover").hidden = device.version < 8;

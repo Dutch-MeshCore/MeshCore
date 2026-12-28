@@ -486,6 +486,31 @@ try {
         <div class="actions"><button id="webPasswordOff" type="button">Open this page without a password</button></div>
         <output></output>
       </form>
+      <div class="panel" id="backup">
+        <h3>Save and Restore</h3>
+        <p>The settings of this radio as a file, to put back later or on another radio. Passwords and PINs are never in it.</p>
+        <div id="saveParts"></div>
+        <small>The file holds the keys of your channels. Whoever has it can read them.</small>
+        <label class="check"><input id="savePrivate" type="checkbox" aria-describedby="savePrivateNote"><span>Private key</span></label>
+        <small id="savePrivateNote">With this key someone can pose as this radio and read its direct messages. Keep the file safe and do not share it. This page has no encryption, so only save the key on a network you trust.</small>
+        <small id="savePrivateNo" class="error" hidden>This firmware does not give its private key.</small>
+        <div class="actions"><button id="backupSave" type="button" class="primary">Save to file</button><button id="restoreOpen" type="button">Load from file</button></div>
+        <input id="restoreFile" type="file" accept=".json,application/json" hidden>
+        <button id="restoreRead" type="button" hidden></button>
+        <form id="restore" hidden>
+          <h4>In this file</h4>
+          <p id="restoreNotes"></p>
+          <div id="restoreParts"></div>
+          <small>Contacts and channels are only added, never removed.</small>
+          <div id="restoreIdentity">
+            <label class="check"><input id="restorePrivate" type="checkbox" aria-describedby="restorePrivateNote"><span>Private key</span></label>
+            <dl id="restoreKeys"></dl>
+            <small id="restorePrivateNote">With this, the radio becomes the node in the file. Its present identity is lost unless you save it first. Do not use two radios with the same key at the same time.</small>
+          </div>
+          <button class="primary">Restore</button>
+        </form>
+        <output></output>
+      </div>
       <div class="panel" id="browser">
         <h3>Web Client</h3>
         <label>Language<select id="language"></select></label>
@@ -729,6 +754,7 @@ try {
 <script src="settings.js"></script>
 <script src="dmc.js"></script>
 <script src="templates.js"></script>
+<script src="backup.js"></script>
 <script src="overview.js"></script>
 <script src="rail.js"></script>
 <script src="quick.js"></script>

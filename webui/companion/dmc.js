@@ -52,6 +52,59 @@ function filterSummary(text) {
   return {on:match[1] === "on", dry:text.endsWith(" (dry-run)"), counts:match[2].split(" | ").map(part => part.split(": "))};
 }
 
+// The rules of one kind, with their counts. cli: sends a line and resolves with the answer.
+async function filterRules(cli, kind) {
+  const rules = [];
+  if (kind === "path") {
+    const list = await cli("filter path list");
+    // With large numbers this one can be cut off, the list cannot.
+    const counts = new Map((await cli("filter stats path")).split(", ").map(part => part.split(": ")));
+    if (list !== "None") for (const pattern of list.split(",")) rules.push({pattern, hidden:Number(counts.get(pattern) || 0)});
+  } else if (kind === "key") {
+    for (let from = 1; from;) {
+      const page = await cli("filter stats key " + from);
+      rules.push(...keyRules(page));
+      from = pageEnd(page);
+    }
+  } else for (let i = 1; i <= 8; i++) {
+    const reply = await cli("filter " + kind + " get " + i);
+    const allowed = kind === "allow" && reply.match(/^(\d+) (.+)$/);
+    const rule = allowed ? {passed:Number(allowed[1]), pattern:allowed[2]} : filterRule(reply);
+    if (rule) rules.push(rule);
+  }
+  return rules;
+}
+
+async function forgedHops(cli) {
+  const hashes = [], run = Number((await cli("filter forged run")).match(/\d+/)[0]);
+  for (let from = 1; from;) {
+    const page = await cli("filter forged list " + from);
+    if (page !== "None") hashes.push(...page.replace(/,more: \d+$/, "").split(","));
+    from = pageEnd(page);
+  }
+  return {hashes, run};
+}
+
+// The switches of the filter, as the radio has them.
+async function filterSwitches(cli) {
+  const {on, dry, counts} = filterSummary(await cli("filter"));
+  const malformed = await cli("filter malformed"), age = await cli("filter age"), first = await cli("filter path first");
+  return {on, dry, counts, malformed:/ on$/.test(malformed), age:Number(age.match(/max (\d+)m/)?.[1] || 0),
+    first:Number(first.match(/first (\d)/)?.[1] || 0)};
+}
+
+// The whole filter with the names and the order of a template, and whether it only counts.
+async function readFilter(cli) {
+  const {on, dry, malformed, age, first} = await filterSwitches(cli);
+  const rules = {};
+  for (const kind of ["sender", "text", "allow", "path", "key"]) rules[kind] = await filterRules(cli, kind);
+  const {hashes, run} = await forgedHops(cli);
+  const pattern = rule => rule.pattern, timed = ({pattern, secs, share}) => ({pattern, secs, prob:share});
+  return {enabled:on, malformed, ageMins:age, pathFirst:first, senders:rules.sender.map(timed), texts:rules.text.map(timed),
+    allows:rules.allow.map(pattern), paths:rules.path.map(pattern), keyRules:rules.key.map(({pattern, secs}) => ({prefix:pattern, secs})),
+    forgedHops:hashes, forgedRun:run, dry};
+}
+
 // Returns what loads the panels. Settings calls it when the user opens them, so that they do not slow a connection down.
 async function setupDmc({link, read, bind, $, element, readings, confirmAction, isCurrent, tuning}) {
   const {localCli} = Companion.cmd;
@@ -91,24 +144,7 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
   }
 
   async function loadRules(kind) {
-    const rules = [];
-    if (kind === "path") {
-      const list = await cli("filter path list");
-      // With large numbers this one can be cut off, the list cannot.
-      const counts = new Map((await cli("filter stats path")).split(", ").map(part => part.split(": ")));
-      if (list !== "None") for (const pattern of list.split(",")) rules.push({pattern, hidden:Number(counts.get(pattern) || 0)});
-    } else if (kind === "key") {
-      for (let from = 1; from;) {
-        const page = await cli("filter stats key " + from);
-        rules.push(...keyRules(page));
-        from = pageEnd(page);
-      }
-    } else for (let i = 1; i <= RULES; i++) {
-      const reply = await cli("filter " + kind + " get " + i);
-      const allowed = kind === "allow" && reply.match(/^(\d+) (.+)$/);
-      const rule = allowed ? {passed:Number(allowed[1]), pattern:allowed[2]} : filterRule(reply);
-      if (rule) rules.push(rule);
-    }
+    const rules = await filterRules(cli, kind);
     if (!isCurrent()) return;
     known[kind] = rules.map(rule => rule.pattern);
     const list = $(kind + "Rules"), rows = rules.map(rule => ruleRow(kind, rule));
@@ -123,13 +159,8 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
   const FORGED = 128;
   // Resolves with the number of messages that this rule matched.
   async function loadForged() {
-    const hashes = [], run = (await cli("filter forged run")).match(/\d+/)[0];
+    const {hashes, run} = await forgedHops(cli);
     const hidden = Number((await cli("filter stats forged")).match(/dropped (\d+)/)?.[1] || 0);
-    for (let from = 1; from;) {
-      const page = await cli("filter forged list " + from);
-      if (page !== "None") hashes.push(...page.replace(/,more: \d+$/, "").split(","));
-      from = pageEnd(page);
-    }
     if (!isCurrent()) return;
     known.forged = hashes;
     $("forgedRun").value = run;
@@ -142,14 +173,12 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
   }
 
   async function loadFilter() {
-    const {on, dry, counts} = filterSummary(await cli("filter"));
-    const malformed = await cli("filter malformed"), age = await cli("filter age");
-    const first = await cli("filter path first"), madeUp = await loadForged();
+    const {on, dry, counts, malformed, age, first} = await filterSwitches(cli), madeUp = await loadForged();
     if (!isCurrent()) return;
     $("filterOn").checked = on;
-    $("filterMalformed").checked = / on$/.test(malformed);
-    $("filterAge").value = age.match(/max (\d+)m/)?.[1] || "";
-    $("pathFirst").value = first.match(/first (\d)/)?.[1] || "0";
+    $("filterMalformed").checked = malformed;
+    $("filterAge").value = age || "";
+    $("pathFirst").value = first;
     $("filterDry").checked = dry;
     $("filterDryNote").hidden = !$("filterDry").checked;
     const labels = {Malformed:T`Hidden as broken`, Age:T`Hidden by age`, Path:T`Hidden by repeater`, Sender:T`Hidden by sender`, Text:T`Hidden by text`};

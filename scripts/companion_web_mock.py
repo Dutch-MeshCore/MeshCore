@@ -34,9 +34,11 @@ WAITING = bytes([0x83])
 OK = bytes([0])
 UNSUPPORTED = bytes([1, 1])
 MISSING = bytes([1, 2])
+STORAGE = bytes([1, 5])
+DISABLED = bytes([15])
 INVALID = bytes([1, 6])
 # Command codes this mock knows. Any other code gets "unsupported command", as on the radio.
-COMMANDS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 26, 27, 29, 30, 31, 32,
+COMMANDS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 26, 27, 29, 30, 31, 32,
             37, 38, 39, 40, 41, 42, 43, 50, 51, 54, 55, 56, 57, 58, 59, 60, 61, 63, 64, 66}
 ONLY_LOCAL = "ERR: only over USB or Bluetooth"
 # CompanionWebServer.cpp and CompanionWebRequestLimit.h.
@@ -203,6 +205,11 @@ class Radio:
                   contact(3, "Camp", 3, 1, 1, place=(47.47, -122.32)),
                   contact(5, "Weather Station", 4, 0, prefix=b"\x03\x03", place=(0, 0))]
         self.people = {row[:32]: row for row in people}
+        # The radio stores its contacts some seconds after the last change, and loads them again with another key.
+        self.stored_people, self.unstored = self.people.copy(), None
+        self.store_delay = 5
+        # A made-up key. The public one does not really follow from it. keys: what the firmware does with 23 and 24.
+        self.private, self.key, self.keys = bytes([0x5e]) * 64, bytes([99]) * 32, "on"
         # Last advert routes remain available independently of outbound resets.
         self.adverts = self.people.copy()
         self.anon_slots = set()
@@ -230,6 +237,23 @@ class Radio:
     def store(self, row):
         self.stored += 1
         self.history.append((self.stored, row))
+
+    def changed_people(self):
+        """Call before a change: what was due is stored by now."""
+        if self.unstored and time.monotonic() >= self.unstored:
+            self.stored_people, self.unstored = self.people.copy(), None
+
+    def import_key(self, key):
+        """CMD_IMPORT_PRIVATE_KEY."""
+        public = hashlib.sha256(key).digest()
+        if not any(key) or public[0] in (0, 255) or self.keys == "invalid":
+            return INVALID
+        if self.keys == "full":
+            return STORAGE
+        self.private, self.key = key, public
+        self.changed_people()
+        self.people, self.unstored = self.stored_people.copy(), None
+        return OK
 
     def next_message(self, client):
         # MyMesh::getNextFromHistoryForClient. A new id starts at the oldest message.
@@ -672,7 +696,7 @@ class Radio:
                                 b"3 Dec 2026", b"ESP32 Mock", b"1.0 mock", self.repeat, self.path_mode)]
         if code == 1 and len(arg) >= 7:
             self.start_app(arg, writer)
-            return [struct.pack("<BBbB32s", 5, 1, self.power, 22, bytes([99])*32) + self.location +
+            return [struct.pack("<BBbB32s", 5, 1, self.power, 22, self.key) + self.location +
                     bytes([self.multi, self.policy, self.telemetry, self.manual]) + self.params + self.name]
         if code == 4:
             rows = [row for key, row in self.people.items() if key not in self.anon_slots]
@@ -744,7 +768,7 @@ class Radio:
         if code == 5:
             return [struct.pack("<BI", 9, now() + self.clock_offset)]
         if code == 39 and arg == bytes(3):
-            return [bytes([139, 0]) + bytes([99])*6 + bytes.fromhex("00 74 0187 00 67 00d2 01 68 69")]
+            return [bytes([139, 0]) + self.key[:6] + bytes.fromhex("00 74 0187 00 67 00d2 01 68 69")]
         if code == 56 and len(arg) == 1:
             if arg[0] == 0:
                 return [struct.pack("<BBHIHB", 24, 0, 3910, int(time.monotonic() - self.start), 0, 0)]
@@ -778,10 +802,17 @@ class Radio:
             if any(arg[1:]) and (not any(secret) or name[-1] or not name[0]):
                 return [INVALID]
             self.slots[arg[0]] = arg[1:]
+        elif code in (23, 24) and self.keys == "off":
+            return [DISABLED]
+        elif code == 23:
+            return [bytes([14]) + self.private]
+        elif code == 24 and len(arg) == 64:
+            return [self.import_key(arg)]
         elif code in (13, 15, 16, 30):
             if arg not in self.people:
                 return [MISSING]
             row = self.people[arg]
+            self.changed_people()
             if code == 30:
                 return [bytes([3]) + row]
             if code == 13:
@@ -789,8 +820,12 @@ class Radio:
             if code == 15:
                 del self.people[arg]
                 self.anon_slots.discard(arg)
+            if code in (13, 15):
+                self.unstored = time.monotonic() + self.store_delay
         elif code == 9 and len(arg) in (143, 147):
+            self.changed_people()
             self.people[arg[:32]] = arg if len(arg) == 147 else arg + struct.pack("<I", now())
+            self.unstored = time.monotonic() + self.store_delay
         elif code == 8 and 1 <= len(arg) <= 31:
             self.name = arg
         elif code == 14 and len(arg) == 8:
@@ -1083,6 +1118,12 @@ class Mock:
             for n in range(order["contacts"]):
                 row = contact(9, f"Person {n:03}", 1, 255, prefix=b"\x40" + struct.pack(">H", n))
                 self.radio.people[row[:32]] = row
+        if "private" in order:
+            self.radio.private = bytes.fromhex(order["private"])
+        if "keys" in order:
+            self.radio.keys = order["keys"]  # off, invalid or full
+        if "store_delay" in order:
+            self.radio.store_delay = order["store_delay"]  # adverts keep coming in
         if "store" in order:
             # Messages of the first contact, all at once.
             for body in order["store"]:

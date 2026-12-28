@@ -32,7 +32,7 @@ function statusRows({remote, core = remote, radio = remote, packets = remote}) {
 
 const radioPreset = freq => freq && {freq, bw:62.5, sf:freq === "910.525" ? 7 : 8, cr:5};
 
-async function setupSettings({link, device, self, firmware, $, element, readings, now, clearHistory, confirmAction, notice, isCurrent}) {
+async function setupSettings({link, device, self, firmware, $, element, readings, now, clearHistory, confirmAction, notice, isCurrent, app}) {
   const {cmd} = Companion;
   const request = link.request.bind(link);
   const version = device.version;
@@ -456,6 +456,8 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   const loadDmc = version >= 14 ? await setupDmc({link, read, bind, $, element, readings, confirmAction, isCurrent, tuning}) : null;
   if (version >= 14) await setupTempRadio({link, read, bind, $, self, notice, isCurrent});
   if (!isCurrent()) return;
+
+  setupBackup({link, read, bind, $, element, readings, confirmAction, notice, isCurrent, self, device, tuning, readAgain, app});
 
   $("language").replaceChildren(...Object.entries(T.languages).map(([id, name]) => new Option(name, id, false, id === T.language)));
   $("language").onchange = () => {

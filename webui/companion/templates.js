@@ -8,16 +8,10 @@ const RULE_PLACES = 8, HASH_PLACES = 128;
 
 const templateText = (text, lang) => typeof text === "string" ? text : text[lang] || text.en;
 
-function readTemplate(source) {
-  const damaged = Error(T`This is not a filter template, or it is damaged.`);
-  const need = ok => { if (!ok) throw damaged; };
-  let data;
-  need(source.length < 65536);
-  try { data = JSON.parse(source); } catch { throw damaged; }
-  need(data?.type === "dmc-filter-template" && data.version === 1 && data.settings && typeof data.settings === "object");
-  for (const text of [data.name, data.description, data.author]) need(typeof templateText(text || "", "en") === "string");
+// The values of a filter, checked. need(ok) throws when one is not right. partly: some of them do not work here.
+function filterSettings(source, need) {
   const {enabled, malformed = false, ageMins = 0, paths = [], pathFirst = 0, senders = [], texts = [], allows = [],
-    keyRules = [], forgedHops = [], forgedRun = 3, ...others} = data.settings;
+    keyRules = [], forgedHops = [], forgedRun = 3, ...others} = source;
 
   const number = (value, low, high) => {
     need(Number.isInteger(value) && value >= low && value <= high);
@@ -46,11 +40,23 @@ function readTemplate(source) {
     paths:list(paths, path => hex(path, /^([0-9a-f]{2}){1,4}$/i)),
     keyRules:list(keyRules, ({prefix, secs = 0}) => ({prefix:hex(prefix, /^([0-9a-f]{2}){4,8}$/i), secs:number(secs, 0, 65535)})),
     forgedHops:[...new Set(list(forgedHops, hash => hex(hash, /^([0-9a-f]{2}){2,3}$/i)))], forgedRun:number(forgedRun, 2, 8)};
-  if (!malformed && !ageMins && ![senders, texts, settings.allows, paths, keyRules, forgedHops].some(values => values.length)) {
+  return {settings, partly:settings.allows.length < allows.length || Object.keys(others).length > 0};
+}
+
+function readTemplate(source) {
+  const damaged = Error(T`This is not a filter template, or it is damaged.`);
+  const need = ok => { if (!ok) throw damaged; };
+  let data;
+  need(source.length < 65536);
+  try { data = JSON.parse(source); } catch { throw damaged; }
+  need(data?.type === "dmc-filter-template" && data.version === 1 && data.settings && typeof data.settings === "object");
+  for (const text of [data.name, data.description, data.author]) need(typeof templateText(text || "", "en") === "string");
+  const {settings, partly} = filterSettings(data.settings, need);
+  const {malformed, ageMins, senders, texts, allows, paths, keyRules, forgedHops} = settings;
+  if (!malformed && !ageMins && ![senders, texts, allows, paths, keyRules, forgedHops].some(values => values.length)) {
     throw Error(T`Nothing in this template works on a companion.`);
   }
-  return {name:data.name, description:data.description || "", author:templateText(data.author || "", "en"), settings,
-    partly:settings.allows.length < allows.length || Object.keys(others).length > 0};
+  return {name:data.name, description:data.description || "", author:templateText(data.author || "", "en"), settings, partly};
 }
 
 // The commands that add a template to what the radio has. have: the patterns of each kind that it has.
@@ -179,4 +185,4 @@ function setupTemplates({bind, $, element, readings, confirmAction, isCurrent, c
   });
 }
 
-if (typeof module !== "undefined") module.exports = {readTemplate, templateLines, templateText, templateRows};
+if (typeof module !== "undefined") module.exports = {filterSettings, readTemplate, templateLines, templateText, templateRows};

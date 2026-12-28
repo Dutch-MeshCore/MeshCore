@@ -5,7 +5,7 @@
 //   python scripts/companion_web_mock.py --port 8089 --ws-port 8774 --interval 1000
 process.env.MOCK_URL ??= "http://127.0.0.1:8089";
 const {
-  assert, login, connected, chat, freshRadio, runCases
+  assert, login, connected, chat, bubble, radio, run, answer, status, shorten, freshRadio, runCases
 } = require("./companion_web_smoke_common.js");
 globalThis.T = require("../webui/companion/text.js");
 globalThis.Companion = require("../webui/companion/protocol.js");
@@ -43,6 +43,43 @@ const rows = page => page.locator("#linkRows dd").allTextContents();
 const river = "01".repeat(32), own = "63".repeat(32), secret = "ab".repeat(16);
 const {createHash} = require("node:crypto");
 const ridge = createHash("sha256").update("#ridge").digest("hex").slice(0, 32);
+
+// Made up for these tests. The mock makes its public key like this.
+const secretKey = "c5a1".repeat(32);
+const publicOf = key => createHash("sha256").update(Buffer.from(key, "hex")).digest("hex");
+const asks = "dialog:has(#approve)";
+const toBackup = async page => {
+  await view(page, "device");
+  await page.locator("#backup").scrollIntoViewIfNeeded();
+};
+const ticks = (page, box) => page.locator(box + " input:checked + span").allTextContents();
+async function saved(page, confirm) {
+  const [download] = await Promise.all([page.waitForEvent("download"), (async () => {
+    await page.click("#backupSave");
+    if (confirm) await page.click("#approve");
+  })()]);
+  return {name:download.suggestedFilename(), source:require("node:fs").readFileSync(await download.path(), "utf8")};
+}
+const load = (page, source) => page.setInputFiles("#restoreFile", {name:"x.json", mimeType:"application/json", buffer:Buffer.from(source)});
+// The commands that change something, without the clock and the line and message commands.
+const writes = page => page.evaluate(() => window.sent.map(data => data[0]).filter(code => [8, 9, 11, 12, 13, 15, 21, 24, 32, 61, 63].includes(code)));
+// Not in the page, not in what the browser keeps, and not in the console.
+async function nowhere(page, key, logged) {
+  const kept = await page.evaluate(async () => {
+    const all = [document.documentElement.outerHTML, ...[...document.querySelectorAll("input, textarea")].map(el => el.value),
+      JSON.stringify(localStorage), JSON.stringify(sessionStorage)];
+    for (const {name} of await indexedDB.databases()) {
+      const db = await new Promise((resolve, reject) => Object.assign(indexedDB.open(name), {onsuccess() { resolve(this.result); }, onerror:reject}));
+      for (const store of db.objectStoreNames) all.push(JSON.stringify(await new Promise(resolve =>
+        db.transaction(store).objectStore(store).getAll().onsuccess = event => resolve(event.target.result))));
+      db.close();
+    }
+    return all;
+  });
+  assert(kept.length > 3);
+  const bytes = [...Buffer.from(key, "hex")].join();
+  for (const text of [...kept, ...logged]) assert(!text.toLowerCase().includes(key) && !text.includes(bytes), "the key is kept somewhere");
+}
 
 const cases = {
   async "a link and QR code of a channel, a contact and this radio"(page) {
@@ -215,6 +252,275 @@ const cases = {
     await paste(page, "#pasteContact", contactLink({name:"x", key:"5a".repeat(32), type:1}));
     await see(page, "#linkError", "Contact storage full. Remove a contact to make space.");
     assert(await page.isDisabled("#linkSave"));
+  },
+
+  async "save the settings in a file"(page) {
+    await enter(page);
+    await radio({private:secretKey});
+    await toBackup(page);
+    assert.deepEqual(await ticks(page, "#saveParts"), ["Name", "Default Region", "Message Filter", "Contacts", "Channels", "Tuning", "Radio Settings"]);
+    assert.equal(await page.isChecked("#savePrivate"), false);
+    const {name, source} = await saved(page);
+    assert.match(name, /^meshcore-Trailhead-\d{4}-\d\d-\d\d\.json$/);
+    await see(page, "#backup output", "Saved as " + name + ".");
+    const {format, version, settings, ...others} = JSON.parse(source);
+    assert.deepEqual([format, version, Object.keys(others)], ["dmc-companion-config", 1, ["saved"]]);
+    assert.equal(settings.name, "Trailhead");
+    assert.deepEqual(settings.radio, {freq:915.125, bw:62.5, sf:8, cr:5, power:17, pathMode:0, repeat:false});
+    assert.deepEqual(settings.tuning, {rx:0, airtime:1, auto:false});
+    assert.deepEqual(settings.channels.map(channel => channel.name), ["Public", "#ridge"]);
+    assert.equal(settings.contacts.length, 4);
+    assert.equal(settings.contacts.find(contact => contact.key === river).path, "12,34");
+    assert.equal(settings.filter.enabled, false);
+    assert.equal(settings.region, "");
+    // Nothing that lets somebody in: not the key, and no password or PIN.
+    for (const word of [secretKey, "private", "identity", "mock-wifi-secret", "mock-community", "password", "pin", "wifi", "snmp"]) {
+      assert(!source.toLowerCase().includes(word), word);
+    }
+    assert(!(await page.evaluate(() => window.sent)).some(data => data[0] === 23), "the key is not even asked for");
+
+    for (const id of ["name", "region", "filter", "contacts", "channels", "tuning"]) await page.uncheck("#save-" + id);
+    assert.deepEqual(Object.keys(JSON.parse((await saved(page)).source).settings), ["radio"]);
+    await page.uncheck("#save-radio");
+    await page.click("#backupSave");
+    await see(page, "#backup output", "Choose what to save.");
+  },
+
+  async "the private key goes into the file only when asked, twice"(page) {
+    const logged = [];
+    page.on("console", message => logged.push(message.text()));
+    await enter(page);
+    await radio({private:secretKey});
+    await toBackup(page);
+    await page.check("#savePrivate");
+    const asked = () => page.evaluate(() => window.sent.filter(data => data[0] === 23).length);
+    await page.click("#backupSave");
+    await see(page, asks, "Whoever has the file can pose as this radio and read its direct messages.");
+    await page.click(asks + " button:text-is('Cancel')");
+    assert.equal(await asked(), 0);
+    const {name, source} = await saved(page, true);
+    assert.match(name, /-with-private-key\.json$/);
+    assert.deepEqual(JSON.parse(source).identity, {name:"Trailhead", publicKey:own, privateKey:secretKey});
+    assert.equal(await asked(), 1);
+    // The tick does not stay.
+    assert.equal(await page.isChecked("#savePrivate"), false);
+    await nowhere(page, secretKey, logged);
+    await page.reload();
+    await connected(page);
+    await toBackup(page);
+    assert.equal(await page.isChecked("#savePrivate"), false);
+    await nowhere(page, secretKey, logged);
+
+    // Firmware without it.
+    await radio({keys:"off"});
+    assert(await page.isEnabled("#savePrivate"));
+    await page.check("#savePrivate");
+    await page.click("#backupSave");
+    await page.click("#approve");
+    await see(page, "#backup output", "This firmware does not give its private key. Nothing was saved.");
+    assert(await page.isDisabled("#savePrivate"));
+    assert(await page.isVisible("#savePrivateNo"));
+    assert(!JSON.parse((await saved(page)).source).identity);
+  },
+
+  async "restore a file"(page) {
+    await enter(page);
+    await toBackup(page);
+    const {source} = await saved(page);
+    const file = JSON.parse(source), {settings} = file, fresh = "5a".repeat(32);
+    settings.name = "Basecamp";
+    settings.region = "nl-ut";
+    settings.radio = {...settings.radio, freq:869.618, sf:9, power:10, pathMode:1};
+    settings.tuning = {rx:2, airtime:3, auto:false};
+    settings.channels.push({name:"The crew", secret});
+    settings.contacts.push({key:fresh, name:"Hilltop", type:2, flags:1, path:"a1b2,c3d4", lat:52.09, lon:5.12, advert:1700000000});
+    settings.filter = {...settings.filter, enabled:true, dry:true, senders:[{pattern:"Bot*", secs:0, prob:100}], allows:["River"]};
+    // A rule that is not in the file goes.
+    await run(page, "filter sender add Old* 0 100");
+    await answer(page, "Filter: sender Old* added");
+    await load(page, JSON.stringify(file));
+    await see(page, "#backup output", "Check the file. Nothing changes until you restore it.");
+    const row = id => page.textContent("label:has(#restore-" + id + ") small");
+    assert.equal(await row("name"), "Trailhead \u2192 Basecamp");
+    assert.equal(await row("region"), "no region \u2192 nl-ut");
+    assert.equal(await row("contacts"), "1 new, 4 already on this radio");
+    assert.equal(await row("channels"), "1 new, 2 already on this radio");
+    assert.equal(await row("filter"), "Off, 1 rule \u2192 On, 2 rules");
+    assert.equal(await row("tuning"), "RX delay 0, airtime factor 1 \u2192 RX delay 2, airtime factor 3");
+    assert.equal(await row("radio"), "915.125 MHz \u00b7 62.5 kHz \u00b7 SF8 \u00b7 4/5 \u00b7 17 dBm \u00b7 path hash 1 byte \u2192 " +
+      "869.618 MHz \u00b7 62.5 kHz \u00b7 SF9 \u00b7 4/5 \u00b7 10 dBm \u00b7 path hash 2 bytes");
+    assert.equal(await page.isVisible("#restoreIdentity"), false);
+
+    // Not without a yes.
+    await page.evaluate(() => window.sent.length = 0);
+    await page.click("#restore .primary");
+    await see(page, asks, "Its own filter rules are erased first.");
+    await page.click(asks + " button:text-is('Cancel')");
+    assert.deepEqual(await writes(page), []);
+    await page.click("#restore .primary");
+    await page.click("#approve");
+    await see(page, "#notice", "Restored.");
+    // The radio settings go last.
+    assert.deepEqual((await writes(page)).slice(-3), [12, 61, 11]);
+    await connected(page);
+    await reads(page, "#node", "Basecamp");
+    // A new file has the same settings.
+    await toBackup(page);
+    const again = JSON.parse((await saved(page)).source).settings;
+    for (const {channels, contacts} of [again, settings]) {
+      channels.sort((a, b) => a.secret < b.secret ? -1 : 1);
+      contacts.sort((a, b) => a.key < b.key ? -1 : 1);
+    }
+    assert.deepEqual(again, settings);
+    // Then there is nothing to change.
+    await load(page, JSON.stringify({...file, settings}));
+    await see(page, "#backup output", "Check the file.");
+    assert.equal(await page.locator("#restoreParts input:checked").count(), 0);
+    assert.equal(await page.locator("#restoreParts input:disabled").count(), 7);
+    await page.click("#restore .primary");
+    await see(page, "#backup output", "Choose what to restore.");
+  },
+
+  async "a restore goes on after what the radio refuses"(page) {
+    await enter(page);
+    await toBackup(page);
+    const {settings, ...file} = JSON.parse((await saved(page)).source);
+    const crew = n => ({name:"Crew " + n, secret:String(n).repeat(32)});
+    await load(page, JSON.stringify({...file, web_password:"hunter22", settings:{name:"Basecamp", channels:[crew(1), {name:"x".repeat(40), secret}, crew(2), crew(3)],
+      radio:{...settings.radio, freq:200, power:12}}}));
+    await see(page, "#restoreNotes", "This file also holds passwords or other keys. They are left out.");
+    assert.match(await page.textContent("label:has(#restore-channels) small"), /^4 new, 0 already on this radio\. There is room for 2\.$/);
+    await page.click("#restore .primary");
+    await page.click("#approve");
+    await see(page, "#notice", "Restored, except for:");
+    const text = await page.textContent("#notice");
+    assert(text.includes("Channels (2): Text exceeds 31 UTF-8 bytes. All slots are full. Remove a channel first."), text);
+    assert(text.includes("Radio Settings: Invalid setting"), text);
+    assert(!text.includes("hunter22"));
+    await connected(page);
+    await reads(page, "#node", "Basecamp");
+    await view(page, "channels");
+    await see(page, "#channels", "Crew 2");
+  },
+
+  async "files that cannot be used"(page) {
+    await enter(page);
+    await toBackup(page);
+    for (const [source, message] of [
+      ["{", "This file is damaged, or it was not saved by this page."],
+      ['{"type":"dmc-filter-template"}', "This file is damaged, or it was not saved by this page."],
+      ['{"format":"dmc-companion-config","version":9,"settings":{}}', "This file was saved by a newer version of this page."],
+      [" ".repeat((1 << 20) + 1), "This file is larger than 1 MB."]
+    ]) {
+      await load(page, source);
+      await see(page, "#backup output", message);
+      assert.equal(await page.isVisible("#restore"), false);
+    }
+  },
+
+  async "another identity from a file"(page) {
+    const logged = [];
+    page.on("console", message => logged.push(message.text()));
+    await enter(page);
+    await chat(page, "River");
+    await page.fill("#body", "From the old node");
+    await page.press("#body", "Enter");
+    await bubble(page, "From the old node").waitFor();
+    // Adverts keep coming in, so the radio does not store the new contact in time.
+    await radio({store_delay:600});
+    await toBackup(page);
+    const file = JSON.parse((await saved(page)).source), fresh = "5a".repeat(32);
+    file.settings = {contacts:[{key:fresh, name:"Hilltop", type:2, flags:0, lat:0, lon:0, advert:5}], radio:{...file.settings.radio, power:9}};
+    file.identity = {name:"Old faithful", publicKey:publicOf(secretKey), privateKey:secretKey};
+    await load(page, JSON.stringify(file));
+    await see(page, "#restoreKeys", publicOf(secretKey));
+    assert.deepEqual(await page.locator("#restoreKeys dd").allTextContents(), ["Trailhead \u00b7 " + own, "Old faithful \u00b7 " + publicOf(secretKey)]);
+    assert.equal(await page.isChecked("#restorePrivate"), false);
+    await page.check("#restorePrivate");
+    await page.evaluate(() => window.sent.length = 0);
+    await page.click("#restore .primary");
+    await page.click("#approve");
+    await see(page, asks, "Its present identity is lost unless you saved it first.");
+    await page.click(asks + " button:text-is('Cancel')");
+    assert.deepEqual(await writes(page), []);
+
+    await page.click("#restore .primary");
+    await page.click("#approve");
+    await see(page, asks, "Old faithful");
+    const start = Date.now();
+    await page.click("#approve");
+    await page.waitForFunction(() => window.sent.some(data => data[0] === 24));
+    assert(Date.now() - start >= 6000, "time to store the contacts");
+    await see(page, "#notice", "This radio is now \u201cOld faithful\u201d.");
+    // The contact that was lost goes back in after the key, and the radio settings last.
+    assert.deepEqual(await writes(page), [9, 24, 9, 12, 61, 11]);
+    await connected(page);
+    await nowhere(page, secretKey, logged);
+    await view(page, "device");
+    assert.equal(await page.inputValue("#key"), publicOf(secretKey));
+    await view(page, "contacts");
+    await see(page, "#contactsList, #contacts", "Hilltop");
+    // The messages of the old node are not those of the new one.
+    await view(page, "chats");
+    await chat(page, "River");
+    assert.equal(await bubble(page, "From the old node").count(), 0);
+  },
+
+  async "a connection that ends before the key goes out"(page) {
+    await enter(page);
+    await toBackup(page);
+    const file = JSON.parse((await saved(page)).source);
+    await load(page, JSON.stringify({...file, settings:{name:"Basecamp"}, identity:{name:"Other", publicKey:publicOf(secretKey), privateKey:secretKey}}));
+    await see(page, "#restoreKeys", "Other");
+    await page.check("#restorePrivate");
+    await page.click("#restore .primary");
+    await page.click("#approve");
+    await see(page, asks, "Other");
+    await page.click("#approve");
+    await see(page, "#backup output", "Waiting until the radio has stored its contacts\u2026");
+    await radio({close:1001});
+    await see(page, "#notice", "The connection ended while saving. Check the settings.");
+    await connected(page);
+    await see(page, "#node", "Basecamp");
+    await toBackup(page);
+    assert.equal(await page.isVisible("#restore"), false);
+    assert.equal(await page.inputValue("#key"), own);
+    assert(!(await writes(page)).includes(24));
+    await nowhere(page, secretKey, []);
+  },
+
+  async "an identity that is the same or that the radio refuses"(page) {
+    await shorten(page, 6000, 50);
+    await enter(page);
+    await toBackup(page);
+    const file = JSON.parse((await saved(page)).source), identity = {name:"Other", publicKey:publicOf(secretKey), privateKey:secretKey};
+    const only = more => JSON.stringify({...file, settings:{name:file.settings.name}, ...more});
+    await load(page, only({identity:{...identity, publicKey:own}}));
+    await see(page, "#restoreNotes", "The file has the private key that this radio already uses.");
+    assert.equal(await page.isVisible("#restoreIdentity"), false);
+    for (const privateKey of ["00".repeat(64), "c5".repeat(63), "zz".repeat(64)]) {
+      await load(page, only({identity:{...identity, privateKey}}));
+      await see(page, "#restoreNotes", "The private key in this file is not right. It is left out.");
+      assert.equal(await page.isVisible("#restoreIdentity"), false);
+    }
+    for (const [keys, message] of [["off", "This firmware does not take another private key."],
+      ["invalid", "The radio does not accept this private key."],
+      ["full", "The radio could not store the private key and keeps the one it has."]]) {
+      await radio({keys});
+      await load(page, only({identity, settings:{name:"Base " + keys}}));
+      await see(page, "#restoreKeys", publicOf(secretKey));
+      await page.check("#restorePrivate");
+      await page.click("#restore .primary");
+      await page.click("#approve");
+      await see(page, asks, "Other");
+      await page.click("#approve");
+      // The rest is done all the same.
+      await see(page, "#notice", "Restored, except for: Private key: " + message);
+      await connected(page);
+      await see(page, "#node", "Base " + keys);
+      await toBackup(page);
+    }
+    await nowhere(page, secretKey, []);
   },
 
   async "the dialogs fit a phone"(page) {
