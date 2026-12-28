@@ -41,11 +41,7 @@ function setupOverview({link, device, self, firmware, contacts, $, element, read
   const {cmd} = Companion;
   let slow = {}, timer, busy;
   // An answer that says no leaves out a row. A connection that ended is for the caller.
-  const read = async (data, code) => {
-    try { return await link.request(data, code); } catch (error) {
-      if (error.radio === undefined && !error.disabled) throw error;
-    }
-  };
+  const read = (...args) => readRadio(link, ...args);
   const ask = async line => {
     const reply = device.version >= 14 && await read(cmd.localCli(line), 29);
     try { return reply ? cliReply(reply.body) : undefined; } catch {}

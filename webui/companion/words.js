@@ -142,7 +142,7 @@ const WORDS = [
   ["Choose a template. Nothing changes until you apply it.","Kies een sjabloon. Er verandert niets tot je het toepast.","Wähle eine Vorlage. Nichts ändert sich, bis du sie anwendest."],
   ["Choose an allowed repeat frequency or turn off Client Repeat.","Kies een toegestane frequentie of zet doorsturen uit.","Wähle eine erlaubte Frequenz oder schalte das Weiterleiten aus."],
   ["Choose Refresh to request {} from this node.","Kies Vernieuwen om {} van deze node op te vragen.","Wähle Aktualisieren, um {} von diesem Node abzufragen."],
-  ["Clear all messages for this radio on this browser? Chat settings, blocked senders and quick messages stay.","Alle berichten van deze radio in deze browser wissen? Chatinstellingen, geblokkeerde afzenders en snelle berichten blijven.","Alle Nachrichten dieses Funkgeräts in diesem Browser löschen? Chat-Einstellungen, blockierte Absender und schnelle Nachrichten bleiben."],
+  ["Clear all messages and graphs of this radio on this browser? Chat settings, blocked senders and quick messages stay.","Alle berichten en grafieken van deze radio in deze browser wissen? Chatinstellingen, geblokkeerde afzenders en snelle berichten blijven.","Alle Nachrichten und Diagramme dieses Funkgeräts in diesem Browser löschen? Chat-Einstellungen, blockierte Absender und schnelle Nachrichten bleiben."],
   ["Clear contact search","Zoekveld wissen","Suche löschen"],
   ["Clear history","Berichten wissen","Verlauf löschen"],
   ["Clear list","Lijst wissen","Liste löschen"],
