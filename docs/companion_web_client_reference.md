@@ -16,16 +16,21 @@ at once, and each gets every message and its own answers.
 | Board | Build |
 | --- | --- |
 | Heltec V4 | `heltec_v4_companion_radio_web` |
+| Heltec V4 with the TFT screen | `heltec_v4_tft_companion_radio_web` |
 | Heltec V4 R8 | `heltec_v4_r8_companion_radio_web` |
 | Heltec V3 | `Heltec_v3_companion_radio_web` |
+| Heltec Wireless Stick Lite V3 | `Heltec_WSL3_companion_radio_web` |
 | Heltec Wireless Tracker V1 and V1.1 | `Heltec_Wireless_Tracker_companion_radio_web` |
 | Heltec Wireless Tracker V2 | `heltec_tracker_v2_companion_radio_web` |
 | Seeed XIAO ESP32S3 with Wio-SX1262 | `Xiao_S3_WIO_companion_radio_web` |
 | RAK3112 | `RAK_3112_companion_radio_web` |
 | LilyGo T-Beam Supreme (SX1262) | `T_Beam_S3_Supreme_SX1262_companion_radio_web` |
+| LilyGo T-Beam 1W | `LilyGo_TBeam_1W_companion_radio_web` |
+| LilyGo T-Deck | `LilyGo_TDeck_companion_radio_web` |
+| Station G2 | `Station_G2_companion_radio_web` |
 
 These builds have Wi-Fi, and Bluetooth that is off at first. Other companion builds have no page and do not change.
-The Heltec V3 and both Wireless Trackers have no extra memory (PSRAM): they keep 150 contacts, and 32 messages for an
+The Heltec V3, the Wireless Stick Lite V3 and both Wireless Trackers have no extra memory (PSRAM): they keep 150 contacts, and 32 messages for an
 app that is away. The other boards keep 350 contacts and 256 messages.
 
 ## First start
