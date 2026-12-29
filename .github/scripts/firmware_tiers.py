@@ -7,7 +7,7 @@
 
 An env in neither list is built for releases, not for dev. That is where a new board
 starts, so an upstream sync never drops one silently. A set without an entry
-(room-server, observer-mqtt-poll) always builds every env.
+(room-server, observer-mqtt-poll, companion-web) always builds every env.
 """
 import json
 import re
@@ -16,7 +16,7 @@ import re
 SHARED = {"repeater-mqtt": "observer-mqtt", "room-server-mqtt": "observer-mqtt"}
 
 # What follows the board name in an env.
-ROLE = re.compile(r"_(repeater|room_server|companion_radio_(ble|wifi)|companion_observer_wifi)"
+ROLE = re.compile(r"_(repeater|room_server|companion_radio_(ble|wifi|web)|companion_observer_wifi)"
                   r"(_observer_mqtt)?$", re.I)
 
 

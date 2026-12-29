@@ -15,6 +15,13 @@ name: DMC Firmware Release
 #   companion           dmc-dev              *_companion_radio_ble/_wifi   DMC Companion Filter Firmware
 #   companion-observer  dmc-observer-dev     *_companion_observer_wifi     DMC Companion Observer Firmware
 #   observer-mqtt-poll  dmc-observer-poll-dev  scripts/poll-ota-variants.txt  DMC MQTT Observer Poll Firmware
+#   companion-web       dmc-dev-companion-web  *_companion_radio_web       Test: DMC companion with a web page
+#
+# companion-web is the test firmware of the companion with a web page on the radio. It is
+# dev-channel only: built with DMC_CHANNEL=web into the prerelease test-companion-web. It has
+# no pull OTA, and neither the OTA server nor the Toolbox flasher reads that release: testers
+# get the files from its page. Its web page is packed with zopfli, in the version that the
+# built commit asks for.
 #
 # observer-mqtt-poll is agessaman's repeater-polling firmware (dmc-observer-poll-dev). It
 # is dev-channel only: built with DMC_CHANNEL=poll into the rolling observer-mqtt-poll
@@ -94,8 +101,9 @@ on:
           - companion
           - companion-observer
           - observer-mqtt-poll
+          - companion-web
       channel:
-        description: "dev = refresh the rolling prerelease (MQTT: observer-mqtt only; observer-mqtt-poll is dev only); release = new versioned draft; check = compile every board, publish nothing"
+        description: "dev = refresh the rolling prerelease (MQTT: observer-mqtt only; observer-mqtt-poll and companion-web are dev only); release = new versioned draft; check = compile every board, publish nothing"
         type: choice
         required: true
         default: dev
@@ -174,6 +182,7 @@ jobs:
             companion)          REF=dmc-dev;           PATTERN='_companion_radio_(ble|wifi)$'; TITLE='DMC Companion Filter Firmware' ;;
             companion-observer) REF=dmc-observer-dev;  PATTERN='_companion_observer_wifi$';   TITLE='DMC Companion Observer Firmware'; VARIANT_TAG='-comp-obs' ;;
             observer-mqtt-poll) REF=dmc-observer-poll-dev; PATTERN='_observer_mqtt$';     TITLE='DMC MQTT Observer Poll Firmware'; VARIANT_TAG='-observer-mqtt'; ENV_LIST=scripts/poll-ota-variants.txt ;;
+            companion-web)      REF=dmc-dev-companion-web; PATTERN='_companion_radio_web$';   TITLE='Test: DMC companion with a web page' ;;
             *) echo "::error::unknown firmware '$FIRMWARE'"; exit 1 ;;
           esac
           if [ -n "$REF_OVERRIDE" ]; then REF="$REF_OVERRIDE"; fi
@@ -193,6 +202,12 @@ jobs:
             exit 1
           fi
 
+          # A test version, published as test-companion-web only.
+          if [ "$FIRMWARE" = companion-web ] && [ "$CHANNEL" = release ]; then
+            echo "::error::'companion-web' is a test version: run it with channel=dev."
+            exit 1
+          fi
+
           # Packetlog builds carry the suffix in the version (same as the local builds).
           FW_VERSION="$VERSION"
           if [ "$FIRMWARE" = repeater-packetlog ]; then FW_VERSION="${VERSION}-packetlog"; fi
@@ -203,6 +218,10 @@ jobs:
             TAG=observer-mqtt-poll
             TITLE="${TITLE}s (poll)"
             VERIFY_CHANNEL=poll
+          elif [ "$FIRMWARE" = companion-web ]; then
+            DMC_CHANNEL=web
+            TAG=test-companion-web
+            TITLE="${TITLE} (${VERSION})"
           elif [ "$CHANNEL" = dev ]; then
             DMC_CHANNEL=dev
             if [ "$FIRMWARE" = observer-mqtt ]; then TAG=observer-mqtt-dev; else TAG="dmc-${FIRMWARE}-dev"; fi
@@ -537,6 +556,14 @@ jobs:
 
       - name: Install PlatformIO
         run: pip install --upgrade platformio
+
+      # In the Python of PlatformIO, whose extra scripts pack the web page.
+      - name: Install the packer of the web page
+        if: inputs.firmware == 'companion-web'
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^ZOPFLI = "\([0-9.]*\)".*/\1/p' scripts/generate_companion_web.py)
+          pip install "zopfli==${version:?no zopfli version in scripts/generate_companion_web.py}"
 
       # Boards are built one by one: build.sh empties out/ on every call, and a board
       # that fails must not take the rest of the batch down with it. Failures are
