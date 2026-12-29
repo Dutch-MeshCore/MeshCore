@@ -114,6 +114,15 @@ class CustomSX1262 : public SX1262 {
       r_data |= 0x01;
       writeRegister(0x8B5, &r_data, 1);
     #endif
+    #if SX126X_REGISTER_PATCH
+      // Both registers go back to their default in warm sleep, which receive power save
+      // (radio.rxps) enters many times a second. Add the register to the chip's retention
+      // list, behind the RX gain register that RadioLib puts there.
+      const uint16_t reg = (SX126X_REGISTER_PATCH == 2) ? 0x8A3 : 0x8B5;
+      const uint8_t keep[] = { 2, (uint8_t)(RADIOLIB_SX126X_REG_RX_GAIN >> 8), (uint8_t)(RADIOLIB_SX126X_REG_RX_GAIN & 0xFF),
+                               (uint8_t)(reg >> 8), (uint8_t)(reg & 0xFF) };
+      writeRegister(RADIOLIB_SX126X_REG_RX_GAIN_RETENTION_0, keep, sizeof(keep));
+    #endif
     }
 
     int16_t startReceive() override {
