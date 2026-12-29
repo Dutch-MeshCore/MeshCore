@@ -44,7 +44,8 @@ The app port 5000 is closed on the setup network. The setup network comes back a
 `set wifi.clear` and a restart, not when your network is out of reach.
 
 Over USB (115200 baud) it also works without a phone: `set wifi.ssid <name>`,
-`set wifi.pwd <password>`, `reboot`.
+`set wifi.pwd <password>`, `reboot`. A radio without a screen, such as the XIAO, shows the name, password and address of
+its own network there at every start.
 
 ## Password
 
@@ -252,7 +253,7 @@ A template holds values and no commands. The page checks each value and makes th
 
 Bluetooth is off at first, because it takes about 50 KB of memory. Turn it on under Settings, on the screen, or with
 `set ble.enabled 1`. One app can then connect over Bluetooth, next to the page and an app on port 5000. The PIN is on
-the first page of the screen. The radio remembers the choice. Turning Bluetooth off ends the connection at once, but the
+the first page of the screen. On a radio without a screen it is 123456 until you change it on the page. The radio remembers the choice. Turning Bluetooth off ends the connection at once, but the
 memory only comes back after a restart.
 
 On a radio with little memory and Bluetooth on, a browser can briefly show "The radio is busy" while another one loads
