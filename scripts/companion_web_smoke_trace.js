@@ -517,6 +517,7 @@ const cases = {
       await page.click("#packetView .close");
       await page.hover("#packetClear");
       await page.locator("#packetType").focus();
+      await page.waitForTimeout(700);   // the list only moves while nobody reads
     }, "the last packet on top");
     assert.equal(await count(), 500);
   },
