@@ -85,6 +85,7 @@ private:
     size_t received;
     CompanionWebRequestLimit limit;
     bool feeding, gone, refused;
+    bool page;   // it is getting the page. Only used by the task of the library
   };
   enum class Closed : uint8_t { NoWifi, LowMemory, PortBusy };
 
@@ -132,6 +133,7 @@ private:
   void poll(Connection& c);
   void receive(Connection& c, void* data, size_t len);
   void addRoutes();
+  void page(AsyncWebServerRequest* request);
   void login(AsyncWebServerRequest* request);
   void logout(AsyncWebServerRequest* request);
   void session(AsyncWebServerRequest* request, bool issue_ticket);

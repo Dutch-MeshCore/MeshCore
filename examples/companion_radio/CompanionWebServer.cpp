@@ -353,7 +353,7 @@ void CompanionWebServer::accept(AsyncClient* client) {
   place->remote_address = client->getRemoteAddress();
   place->remote_port = client->getRemotePort();
   place->received = 0;
-  place->feeding = place->gone = place->refused = false;
+  place->feeding = place->gone = place->refused = place->page = false;
   // All in place of the handlers that the request has just installed. Those close a connection as soon as the last
   // piece of the answer is queued, or when the client confirms nothing for a while. The place is then free, but lwIP
   // keeps the connection and up to 5760 bytes: for ever, if the client takes nothing and still answers the probes. A
@@ -485,6 +485,25 @@ static void sendPage(AsyncWebServerRequest* request) {
   policy += WS_PORT;
   response->addHeader("Content-Security-Policy", policy);
   request->send(response);
+}
+
+void CompanionWebServer::page(AsyncWebServerRequest* request) {
+  if (request->isSent()) return;   // see sendText()
+  Connection* own = nullptr;
+  uint32_t sending = 0;
+  for (Connection& c : _connections) {
+    if (c.request == request) own = &c;
+    else if (c.request != nullptr && c.page) sending++;
+  }
+  if (!CompanionWebMemory::pageFits(ESP.getFreeHeap(), sending)) {
+    auto* wait = request->beginResponse(503, "text/plain", "The radio is busy. This page tries again by itself.\n");
+    wait->addHeader("Refresh", "2");
+    wait->addHeader("Cache-Control", "no-store");
+    addSafetyHeaders(wait);
+    return request->send(wait);
+  }
+  if (own != nullptr) own->page = true;
+  sendPage(request);
 }
 
 // The length is known before the first byte of the body is kept. A chunked body has none, and no page sends one.
@@ -622,7 +641,7 @@ void CompanionWebServer::addRoutes() {
     next();
   });
   _routes->addHandler(new BodyLimit());   // before the others
-  _routes->on("/", HTTP_GET, sendPage);
+  _routes->on("/", HTTP_GET, [this](AsyncWebServerRequest* r) { page(r); });
   _routes->on(CompanionWebRequest::LoginPath, HTTP_POST, [this](AsyncWebServerRequest* r) { login(r); });
   _routes->on("/api/logout", HTTP_POST, [this](AsyncWebServerRequest* r) { logout(r); });
   _routes->on(CompanionWebRequest::SessionPath, HTTP_GET, [this](AsyncWebServerRequest* r) { session(r, false); });

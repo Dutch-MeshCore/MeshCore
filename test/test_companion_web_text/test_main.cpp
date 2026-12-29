@@ -45,6 +45,11 @@ TEST(WebMemory, LeavesRoomForTheRadio) {
   EXPECT_FALSE(nameFits(NAME + SERVER + LEFT - 1, NAME + TASK));
   EXPECT_FALSE(nameFits(200000, NAME + TASK - 1));
   EXPECT_FALSE(nameFits(100, 100));
+  EXPECT_TRUE(pageFits(PAGE + LEFT, 0));
+  EXPECT_FALSE(pageFits(PAGE + LEFT - 1, 0));
+  EXPECT_TRUE(pageFits(56 * 1024, 0));    // Bluetooth on, no PSRAM
+  EXPECT_FALSE(pageFits(56 * 1024, 1));
+  EXPECT_TRUE(pageFits(110 * 1024, 1));   // Bluetooth off
 }
 
 TEST(SetupNet, OnlyWithoutANetwork) {
