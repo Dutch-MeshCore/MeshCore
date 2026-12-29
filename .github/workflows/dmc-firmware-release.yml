@@ -16,6 +16,17 @@ name: DMC Firmware Release
 #   companion-observer  dmc-observer-dev     *_companion_observer_wifi     DMC Companion Observer Firmware
 #   observer-mqtt-poll  dmc-observer-poll-dev  scripts/poll-ota-variants.txt  DMC MQTT Observer Poll Firmware
 #   companion-web       dmc-dev-companion-web  *_companion_radio_web       Test: DMC companion with a web page
+#   test-rx8a3-repeater dmc-dev              *_repeater                    Test firmware: 0x8A3 receive fix (SX1262)
+#   test-rx8a3-observer dmc-observer-dev     *_repeater_observer_mqtt      (same release)
+#
+# test-rx8a3-* is the DMC dev firmware with the other AGC lockup fix of meshcore-dev/MeshCore
+# issue 4172 (SX126X_REGISTER_PATCH=2, register 0x8A3), for the boards with an SX1262 or
+# STM32WL. Dev-channel only. Both sets share the prerelease test-rx8a3; each one replaces its
+# own files and its own "Current build" line. The boards are those of a versioned release:
+# everything except the on_request tier, plus the core list of the set itself. "-rx8A3" is
+# part of the version, so also of the file names. That is on purpose: the OTA server gives
+# every observer file with a usual name to the STABLE nodes, whatever the release is called.
+# An observer of this set pulls its next update from the normal dev channel.
 #
 # companion-web is the test firmware of the companion with a web page on the radio. It is
 # dev-channel only: built with DMC_CHANNEL=web into the prerelease test-companion-web. It has
@@ -102,8 +113,10 @@ on:
           - companion-observer
           - observer-mqtt-poll
           - companion-web
+          - test-rx8a3-repeater
+          - test-rx8a3-observer
       channel:
-        description: "dev = refresh the rolling prerelease (MQTT: observer-mqtt only; observer-mqtt-poll and companion-web are dev only); release = new versioned draft; check = compile every board, publish nothing"
+        description: "dev = refresh the rolling prerelease (MQTT: observer-mqtt only; observer-mqtt-poll, companion-web and test-* are dev only); release = new versioned draft; check = compile every board, publish nothing"
         type: choice
         required: true
         default: dev
@@ -154,6 +167,10 @@ jobs:
       variant_tag: ${{ steps.cfg.outputs.variant_tag }}
       verify_channel: ${{ steps.cfg.outputs.verify_channel }}
       left_out: ${{ steps.envs.outputs.left_out }}
+      extra_flags: ${{ steps.cfg.outputs.extra_flags }}
+      ota_base: ${{ steps.cfg.outputs.ota_base }}
+      build_label: ${{ steps.cfg.outputs.build_label }}
+      own_envs: ${{ steps.cfg.outputs.own_envs }}
     steps:
       - name: Resolve firmware set
         id: cfg
@@ -183,6 +200,8 @@ jobs:
             companion-observer) REF=dmc-observer-dev;  PATTERN='_companion_observer_wifi$';   TITLE='DMC Companion Observer Firmware'; VARIANT_TAG='-comp-obs' ;;
             observer-mqtt-poll) REF=dmc-observer-poll-dev; PATTERN='_observer_mqtt$';     TITLE='DMC MQTT Observer Poll Firmware'; VARIANT_TAG='-observer-mqtt'; ENV_LIST=scripts/poll-ota-variants.txt ;;
             companion-web)      REF=dmc-dev-companion-web; PATTERN='_companion_radio_web$';   TITLE='Test: DMC companion with a web page' ;;
+            test-rx8a3-repeater) REF=dmc-dev;          PATTERN='_repeater$';                  TITLE='Test firmware: 0x8A3 receive fix (SX1262)' ;;
+            test-rx8a3-observer) REF=dmc-observer-dev; PATTERN='_repeater_observer_mqtt$';    TITLE='Test firmware: 0x8A3 receive fix (SX1262)'; VARIANT_TAG='-observer-mqtt' ;;
             *) echo "::error::unknown firmware '$FIRMWARE'"; exit 1 ;;
           esac
           if [ -n "$REF_OVERRIDE" ]; then REF="$REF_OVERRIDE"; fi
@@ -202,9 +221,9 @@ jobs:
             exit 1
           fi
 
-          # A test version, published as test-companion-web only.
-          if [ "$FIRMWARE" = companion-web ] && [ "$CHANNEL" = release ]; then
-            echo "::error::'companion-web' is a test version: run it with channel=dev."
+          # Test versions, published as test-companion-web and test-rx8a3 only.
+          if [[ "$FIRMWARE" = companion-web || "$FIRMWARE" = test-* ]] && [ "$CHANNEL" = release ]; then
+            echo "::error::'$FIRMWARE' is a test version: run it with channel=dev."
             exit 1
           fi
 
@@ -213,6 +232,19 @@ jobs:
           if [ "$FIRMWARE" = repeater-packetlog ]; then FW_VERSION="${VERSION}-packetlog"; fi
 
           VERIFY_CHANNEL=""
+          RADIO=""         # only boards with one of these radio classes
+          EXTRA_FLAGS=""   # added to every build
+          OTA_BASE=""      # update channel of an observer, when it is not the usual one
+          BUILD_LABEL="Current build"
+          OWN_ENVS=""      # set shares its release: only prune files of these envs
+          if [[ "$FIRMWARE" = test-rx8a3-* ]]; then
+            FW_VERSION="${VERSION}-rx8A3"
+            RADIO='^(CustomSX1262|WioTrackerL1Radio|CustomSTM32WLx)$'
+            EXTRA_FLAGS='-D SX126X_REGISTER_PATCH=2'
+            OTA_BASE=https://ota.dutchmeshcore.nl/mqtt/dev/v
+            BUILD_LABEL="Current build (${FIRMWARE#test-rx8a3-})"
+            OWN_ENVS="$PATTERN"
+          fi
           if [ "$FIRMWARE" = observer-mqtt-poll ]; then
             DMC_CHANNEL=poll
             TAG=observer-mqtt-poll
@@ -222,6 +254,9 @@ jobs:
             DMC_CHANNEL=web
             TAG=test-companion-web
             TITLE="${TITLE} (${VERSION})"
+          elif [[ "$FIRMWARE" = test-rx8a3-* ]]; then
+            DMC_CHANNEL=""
+            TAG=test-rx8a3
           elif [ "$CHANNEL" = dev ]; then
             DMC_CHANNEL=dev
             if [ "$FIRMWARE" = observer-mqtt ]; then TAG=observer-mqtt-dev; else TAG="dmc-${FIRMWARE}-dev"; fi
@@ -250,12 +285,23 @@ jobs:
             echo "ref=$REF"; echo "pattern=$PATTERN"; echo "tag=$TAG"; echo "title=$TITLE"
             echo "fw_version=$FW_VERSION"; echo "dmc_channel=$DMC_CHANNEL"; echo "variant_tag=$VARIANT_TAG"
             echo "env_list=$ENV_LIST"; echo "verify_channel=$VERIFY_CHANNEL"
+            echo "radio=$RADIO"; echo "extra_flags=$EXTRA_FLAGS"; echo "ota_base=$OTA_BASE"
+            echo "build_label=$BUILD_LABEL"; echo "own_envs=$OWN_ENVS"
           } >> "$GITHUB_OUTPUT"
 
       - name: Clone Repo
         uses: actions/checkout@v6
         with:
           ref: ${{ steps.cfg.outputs.ref }}
+
+      # Without this change the STM32WL boards ignore the flag, and the fix is gone as soon
+      # as receive power save is on.
+      - name: Check that the commit has the whole 0x8A3 fix
+        if: startsWith(inputs.firmware, 'test-rx8a3-')
+        run: |
+          grep -q 'SX126X_REGISTER_PATCH == 2' src/helpers/radiolib/CustomSTM32WLx.h &&
+          grep -q 'RX_GAIN_RETENTION_0' src/helpers/radiolib/CustomSX1262.h || {
+            echo "::error::this commit does not have the 0x8A3 fix for the STM32WL and receive power save"; exit 1; }
 
       # The tiers belong to this workflow, not to the branch that is built.
       - name: Get the board tiers
@@ -285,6 +331,7 @@ jobs:
         env:
           PATTERN: ${{ steps.cfg.outputs.pattern }}
           ENV_LIST: ${{ steps.cfg.outputs.env_list }}
+          RADIO: ${{ steps.cfg.outputs.radio }}
           FIRMWARE: ${{ inputs.firmware }}
           CHANNEL: ${{ inputs.channel }}
           BOARDS: ${{ inputs.boards }}
@@ -331,6 +378,13 @@ jobs:
               return json.dumps([board, o.get("framework"), o.get("board_build.mcu"),
                                  o.get("upload_protocol"), o.get("debug_tool")], sort_keys=True)
 
+          radio = re.compile(os.environ["RADIO"])
+
+          def has_radio(o):
+              flags = o.get("build_flags") or ""
+              found = re.findall(r"\bRADIO_CLASS=(\w+)", flags if isinstance(flags, str) else "\n".join(flags))
+              return bool(radio.search(found[-1] if found else ""))
+
           rows, options, kinds = [], {}, {}
           for section, items in json.load(open(sys.argv[1])):
               if not section.startswith("env:"):
@@ -341,7 +395,7 @@ jobs:
               # sets resolve to the same toolchain cache.
               kind = kinds.setdefault(platform_id(opts), {})
               kind[needs(opts)] = min(env, kind.get(needs(opts), env))
-              if pattern.search(env) and not skip.search(env) and (listed is None or env in listed):
+              if pattern.search(env) and not skip.search(env) and (listed is None or env in listed) and has_radio(opts):
                   rows.append({"env": env, "platform": platform_id(opts)})
           rows.sort(key=lambda r: r["env"].lower())
           if listed is not None:
@@ -573,6 +627,8 @@ jobs:
         env:
           FIRMWARE_VERSION: ${{ needs.plan.outputs.fw_version }}
           DMC_CHANNEL: ${{ needs.plan.outputs.dmc_channel }}
+          PLATFORMIO_BUILD_FLAGS: ${{ needs.plan.outputs.extra_flags }}
+          OTA_MANIFEST_BASE_URL: ${{ needs.plan.outputs.ota_base }}
           ENVS: ${{ matrix.envs }}
           # Set for observer-mqtt-poll: every binary must default to this OTA channel and
           # carry all three DMC bases. The URLs are the DMC ones build.sh bakes in.
@@ -663,6 +719,8 @@ jobs:
       DMC_CHANNEL: ${{ needs.plan.outputs.dmc_channel }}
       VARIANT_TAG: ${{ needs.plan.outputs.variant_tag }}
       BOARDS: ${{ inputs.boards }}
+      BUILD_LABEL: ${{ needs.plan.outputs.build_label }}
+      OWN_ENVS: ${{ needs.plan.outputs.own_envs }}
     steps:
       # Scripts of this workflow, from the default branch; nothing from the built branch.
       - name: Get the release scripts
@@ -692,6 +750,9 @@ jobs:
           for env in envs:
               d = pathlib.Path("artifacts") / env
               files = [p for p in d.glob("*") if p.is_file()] if d.is_dir() else []
+              if os.environ["FIRMWARE"].startswith("test-"):
+                  # .partsig files are only read by the OTA server, which must not use these.
+                  files = [p for p in files if p.suffix != ".partsig"]
               (built if files else missing).append(env)
               for p in files:
                   shutil.copy2(p, pathlib.Path("out") / p.name)
@@ -730,8 +791,8 @@ jobs:
         if: env.CHANNEL == 'dev' || env.BOARDS != ''
         run: |
           set -euo pipefail
-          reported="${FW_VERSION}-${DMC_CHANNEL}-dutchmeshcore.nl${VARIANT_TAG}-${SHORT}"
-          current="**Current build:** \`${SHORT}\` ($(date -u '+%-d %b %Y')) — reports \`${reported}\`."
+          reported="${FW_VERSION}${DMC_CHANNEL:+-$DMC_CHANNEL}-dutchmeshcore.nl${VARIANT_TAG}-${SHORT}"
+          current="**${BUILD_LABEL}:** \`${SHORT}\` ($(date -u '+%-d %b %Y')) — reports \`${reported}\`."
 
           if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             banner="⚠️ **DEV CHANNEL — pre-release firmware.** Built from \`${REF}\`."
@@ -743,13 +804,13 @@ jobs:
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --prerelease --target "$SHA" \
               --title "$TITLE" --notes-file notes.md
           elif [ -z "$BOARDS" ]; then
-            # Keep the hand-written notes; only swap the "Current build" line.
+            # Keep the hand-written notes; only swap its "Current build" line.
             gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json body -q .body > notes.md
             CURRENT="$current" python3 - <<'PY'
           import os, re
           body = open("notes.md", encoding="utf-8").read()
           line = os.environ["CURRENT"]
-          new, n = re.subn(r"^\*\*Current build:\*\*.*$", lambda m: line, body, count=1, flags=re.M)
+          new, n = re.subn(r"^\*\*" + re.escape(os.environ["BUILD_LABEL"]) + r":\*\*.*$", lambda m: line, body, count=1, flags=re.M)
           if n == 0:
               new = line + "\n\n" + body
           open("notes.md", "w", encoding="utf-8").write(new)
@@ -792,7 +853,7 @@ jobs:
           envs = None
           if os.environ["BOARDS"]:
               envs = [e for e in json.loads(os.environ["ENVS"]) if e not in lines("missing.txt")]
-          old = firmware_tiers.stale(lines("existing.txt"), os.listdir("out"), envs)
+          old = firmware_tiers.stale(lines("existing.txt"), os.listdir("out"), envs, os.environ["OWN_ENVS"])
           open("stale.txt", "w", encoding="utf-8").write("".join(n + "\n" for n in old))
           PY
           while read -r asset; do

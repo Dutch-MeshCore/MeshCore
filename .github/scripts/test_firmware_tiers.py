@@ -52,6 +52,15 @@ class Select(unittest.TestCase):
         envs = ["Y_repeater_observer_mqtt", "Y_room_server_observer_mqtt", "Z_repeater_observer_mqtt"]
         self.assertEqual(pick("dev", envs=envs, firmware="observer-mqtt", boards="y"), envs[:2])
 
+    def test_test_firmware_uses_the_release_boards_and_its_own(self):
+        tiers = {**TIERS, "test-rx8a3-repeater": {"core": ["rare_repeater"], "on_request": []}}
+        tiers["repeater"] = {"core": ["Core_repeater"], "on_request": ["Rare_repeater", "Plain_repeater"]}
+        run = lambda channel="dev", **kw: ft.select(ENVS, "test-rx8a3-repeater", channel, tiers, **kw)
+        self.assertEqual(run(), ["Core_repeater", "Rare_repeater", "Fresh_repeater"])
+        self.assertEqual(run(boards="plain"), ["Plain_repeater"])
+        self.assertEqual(run(all_boards=True), ENVS)
+        self.assertEqual(run("check"), ENVS)
+
     def test_unknown_board_fails(self):
         with self.assertRaises(ft.TierError) as e:
             pick("dev", boards="Core, nope")
@@ -74,13 +83,20 @@ class Stale(unittest.TestCase):
     def test_named_boards_only_touch_their_own_files(self):
         self.assertEqual(ft.stale(self.OLD + self.NEW, self.NEW, envs=["A_repeater"]), self.OLD[:2])
 
+    def test_shared_release_keeps_the_files_of_the_other_set(self):
+        old = ["A_Repeater-v1.0-x-aaa.bin", "GONE_repeater-v1.0-x-aaa.zip",
+               "A_repeater_observer_mqtt-v1.0-x-aaa.bin", "SHA256SUMS.txt"]
+        self.assertEqual(ft.stale(old, self.NEW, own="_repeater$"), old[:2])
+        self.assertEqual(ft.stale(old, self.NEW, own="_repeater_observer_mqtt$"), old[2:3])
+
 
 class TierFile(unittest.TestCase):
     def test_file_is_consistent(self):
         path = pathlib.Path(__file__).parent.parent / "firmware-tiers.json"
         tiers = ft.load(path)
         self.assertEqual(set(tiers), {"repeater", "repeater-packetlog", "companion",
-                                      "companion-observer", "observer-mqtt"})
+                                      "companion-observer", "observer-mqtt",
+                                      "test-rx8a3-repeater", "test-rx8a3-observer"})
         for name, lists in tiers.items():
             self.assertTrue(lists["core"], name)
 
