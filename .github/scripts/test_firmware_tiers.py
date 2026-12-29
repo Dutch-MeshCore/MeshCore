@@ -44,6 +44,11 @@ class Select(unittest.TestCase):
     def test_board_name_covers_all_its_builds(self):
         envs = ["X_companion_radio_ble", "X_companion_radio_wifi", "X_tft_companion_radio_ble"]
         self.assertEqual(pick("dev", envs=envs, firmware="companion", boards="x"), envs[:2])
+
+    def test_web_companion(self):
+        envs = ["X_companion_radio_web", "X_tft_companion_radio_web"]
+        self.assertEqual(pick("dev", envs=envs, firmware="companion-web"), envs)
+        self.assertEqual(pick("dev", envs=envs, firmware="companion-web", boards="x"), envs[:1])
         envs = ["Y_repeater_observer_mqtt", "Y_room_server_observer_mqtt", "Z_repeater_observer_mqtt"]
         self.assertEqual(pick("dev", envs=envs, firmware="observer-mqtt", boards="y"), envs[:2])
 
