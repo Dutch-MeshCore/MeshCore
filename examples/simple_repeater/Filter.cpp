@@ -138,6 +138,8 @@ static const char FILTER_SWEEP_ERR[] =
     "> Filter: syntax error 'filter flow sweep <targets 1-8> <minutes 1-1440> | off'";
 static const char FILTER_DEAD_ERR[] =
     "> Filter: syntax error 'filter flow dead <requests 1-50> <minutes 1-1440> | off'";
+static const char FILTER_FORGED_HELP[] =
+    "> filter forged [ list [from] | clear | add <hash,hash,...> | remove <hash,...> | run <2-8> | dm <on|off> ]";
 static const char FILTER_AIR_HELP[] =
     "> filter air [ gate on|off | limit <1-100 | auto> | clear ]";
 static const char FILTER_AIR_NO_LIMIT[] =
@@ -262,7 +264,7 @@ static_assert(sizeof(FILTER_FLOW_HELP) <= FILTER_REPLY_SIZE, "filter flow help t
 static_assert(sizeof(FilterKeys::HELP) <= FILTER_REPLY_SIZE, "filter key help text no longer fits the reply buffer");
 static_assert(sizeof(FILTER_AIR_HELP) <= FILTER_REPLY_SIZE, "filter air help text no longer fits the reply buffer");
 static_assert(sizeof(FILTER_AIR_NO_LIMIT) <= FILTER_REPLY_SIZE, "filter air gate warning no longer fits the reply buffer");
-static_assert(sizeof(FilterForged::HELP) <= FILTER_REPLY_SIZE, "filter forged help text no longer fits the reply buffer");
+static_assert(sizeof(FILTER_FORGED_HELP) <= FILTER_REPLY_SIZE, "filter forged help text no longer fits the reply buffer");
 
 // KeyRules.h keeps its own copy of the payload type numbers to stay firmware-free.
 static_assert(FilterKeys::TYPE_ADVERT == PAYLOAD_TYPE_ADVERT && FilterKeys::TYPE_ANON_REQ == PAYLOAD_TYPE_ANON_REQ,
@@ -415,11 +417,13 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
   }
 
 #ifndef DMC_NO_FILTER_FORGED
-  // a channel flood that starts with made-up hops from the list. Channel traffic
-  // only: other types over a real route of listed repeaters are left alone.
-  if ((type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA) &&
+  // a channel flood that starts with made-up hops from the list, or a direct
+  // message with `filter forged dm on`. Other types over a real route of listed
+  // repeaters are left alone.
+  if (forgedType(type) &&
       FilterForged::matches(_prefs.forged, packet->path, packet->getPathHashSize(), packet->getPathHashCount())) {
-    FilterStat::bump(_cnt.forged);
+    FilterStat::bump(type == PAYLOAD_TYPE_TXT_MSG ? _forged_dm_drops : _cnt.forged);
+    if (have_src) FilterStat::recordSrc(_cnt, src);
     return drop(packet);
   }
 #endif
@@ -665,7 +669,29 @@ void Filter::handleKeyCommand(FILESYSTEM* fs, const char** parts, int n, char* r
 #ifndef DMC_NO_FILTER_FORGED
 // `filter forged ...` with at least one argument (n >= 3).
 void Filter::handleForgedCommand(FILESYSTEM* fs, const char** parts, int n, char* reply) {
-  if (FilterForged::command(_prefs.forged, parts, n, reply, FILTER_REPLY_SIZE)) save(fs);
+  if (strcmp(parts[2], "dm") == 0) {
+    bool on = n == 4 && strcmp(parts[3], "on") == 0;
+    if (n > 4 || (n == 4 && !on && strcmp(parts[3], "off") != 0)) {
+      strcpy(reply, FILTER_FORGED_HELP);
+      return;
+    }
+    if (n == 4) {
+      _prefs.forged_dm = on;
+      save(fs);
+    }
+    sprintf(reply, "> Filter: forged dm %s", _prefs.forged_dm ? "on" : "off");
+    return;
+  }
+  if (FilterForged::command(_prefs.forged, parts, n, reply, FILTER_REPLY_SIZE, FILTER_FORGED_HELP)) save(fs);
+}
+
+void Filter::formatForgedStats(char* reply) const {
+  FilterForged::formatStats(reply, FILTER_REPLY_SIZE, _prefs.forged, _cnt.forged);
+  if (FilterForged::count(_prefs.forged) == 0) return;
+  // a second line, so the first reads as before
+  size_t len = strlen(reply);
+  snprintf(reply + len, FILTER_REPLY_SIZE - len, "\n  Direct messages: %s, dropped %lu",
+           _prefs.forged_dm ? "on" : "off", (unsigned long)_forged_dm_drops);
 }
 #endif
 
@@ -675,10 +701,9 @@ void Filter::recordHeard(const mesh::Packet* packet, uint32_t airtime_ms) {
   uint8_t size = packet->getPathHashSize(), count = packet->getPathHashCount();
   if (!packet->isRouteFlood() || !AirMeter::lastHop(packet->path, size, count, &id)) return;
 #ifndef DMC_NO_FILTER_FORGED
-  // Channel spam heard from the spammer itself: every hop is made up, so the
-  // last one names a repeater that sent nothing.
-  uint8_t type = packet->getPayloadType();
-  if ((type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA) && count >= _prefs.forged.run) {
+  // Spam heard from the spammer itself: every hop is made up, so the last one
+  // names a repeater that sent nothing.
+  if (forgedType(packet->getPayloadType()) && count >= _prefs.forged.run) {
     uint8_t h = 0;
     while (h < count && FilterForged::find(_prefs.forged, packet->path + (size_t)h * size, size) >= 0) h++;
     if (h == count) return;
@@ -1151,7 +1176,7 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
 #endif
 #ifndef DMC_NO_FILTER_FORGED
     } else if (strcmp(parts[1], "forged") == 0) {
-      strcpy(reply, FilterForged::HELP);
+      strcpy(reply, FILTER_FORGED_HELP);
 #endif
 #ifndef DMC_NO_FILTER_AIR
     } else if (strcmp(parts[1], "air") == 0) {
@@ -1267,7 +1292,7 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
 #endif
 #ifndef DMC_NO_FILTER_FORGED
       } else if (strcmp(parts[2], "forged") == 0) {
-        FilterForged::formatStats(reply, FILTER_REPLY_SIZE, _prefs.forged, _cnt.forged);
+        formatForgedStats(reply);
 #endif
 #ifndef DMC_NO_FILTER_FLOW
       } else if (strcmp(parts[2], "sweep") == 0) {
@@ -2379,6 +2404,9 @@ bool Filter::load(FILESYSTEM* fs) {
   if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, air), sizeof(_prefs.air))) {
     _prefs.air = AirPrefs();
   }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, forged_dm), sizeof(_prefs.forged_dm))) {
+    _prefs.forged_dm = false;
+  }
 
   _prefs.filter_enabled = constrain(_prefs.filter_enabled, 0, 1);
 
@@ -2482,6 +2510,7 @@ bool Filter::load(FILESYSTEM* fs) {
 #endif
 #ifndef DMC_NO_FILTER_FORGED
   FilterForged::sanitize(_prefs.forged);
+  if (_prefs.forged_dm > 1) _prefs.forged_dm = false;
 #endif
 #ifndef DMC_NO_FILTER_AIR
   if (_prefs.air.gate > 1) _prefs.air.gate = 0;

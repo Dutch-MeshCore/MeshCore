@@ -132,7 +132,13 @@ struct FilterPrefs {
   FlowGuardPrefs guard;                             // login sweep + dead target (FlowGuard.h), 8 bytes
   ForgedPrefs forged;                               // `filter forged` (ForgedHops.h), 387 bytes
   AirPrefs air;                                     // `filter air` (AirMeter.h), 2 bytes
+  // `filter forged dm`: the made-up hops rule drops flooded direct messages too.
+  // Aligned to start after the 3 padding bytes that ended the file before this
+  // field: a field in those bytes would load whatever an older file has there.
+  // The same goes for the next field: this one is again followed by 3.
+  alignas(4) uint8_t forged_dm = false;
 };
+static_assert(offsetof(FilterPrefs, forged_dm) == 3752, "/filter_prefs layout: forged_dm must follow the older file");
 static_assert(PAYLOAD_TYPE_COUNT == 12, "unscoped_hops initialiser lists one entry per payload type");
 
 class Filter {
@@ -157,6 +163,9 @@ class Filter {
   AirMeter _air;
   const float *_freq = nullptr;   // MHz, for the legal airtime limit
   uint32_t _air_drops = 0;
+#endif
+#ifndef DMC_NO_FILTER_FORGED
+  uint32_t _forged_dm_drops = 0;   // direct messages; _cnt.forged is the channel floods
 #endif
   uint32_t _sender_last[FILTER_RULE_COUNT];   // throttle state per sender rule (millis, 0 = never)
   uint32_t _text_last[FILTER_RULE_COUNT];     // throttle state per text rule
@@ -295,6 +304,9 @@ public:
 #ifndef DMC_NO_FILTER_AIR
     _air_drops = 0;
 #endif
+#ifndef DMC_NO_FILTER_FORGED
+    _forged_dm_drops = 0;
+#endif
 #ifndef DMC_NO_FILTER_FLOW
     _flow.resetStats();
 #endif
@@ -335,7 +347,14 @@ public:
   void formatWhitelistLimit(char *reply);
 #endif
 #ifndef DMC_NO_FILTER_FORGED
+  // The types the made-up hops rule looks at: channel traffic, and direct
+  // messages when `filter forged dm` is on.
+  bool forgedType(uint8_t type) const {
+    return type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA ||
+           (_prefs.forged_dm && type == PAYLOAD_TYPE_TXT_MSG);
+  }
   void handleForgedCommand(FILESYSTEM *fs, const char **parts, int n, char *reply);
+  void formatForgedStats(char *reply) const;
 #endif
   static bool parseHashByte(const char *text, uint8_t *hash);
   bool addPath(const char *hex, char *formatted);
