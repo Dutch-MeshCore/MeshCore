@@ -579,21 +579,24 @@ filter whitelist on
 
 ---
 
-### Made-up hops (GRP_TXT, GRP_DATA)
+### Made-up hops (GRP_TXT, GRP_DATA, optionally TXT_MSG)
 **Usage:**
 - `filter forged list [from]`
 - `filter forged add <hash,hash,...>`
 - `filter forged remove <hash,hash,...>`
 - `filter forged clear`
 - `filter forged run <2-8>`
-- `filter stats forged`: list size, run and drops
+- `filter forged dm`
+- `filter forged dm <on|off>`
+- `filter stats forged`: list size, run and drops, then the direct message switch and its drops
 
 **Parameters:**
 - `hash`: A path hash of 4 or 6 hex digits (2 or 3 bytes), comma separated without spaces. Up to 128.
 - `run`: How many hops from the start of the path must all be on the list. Default `3`.
+- `dm`: `on` also drops flooded direct messages (TXT_MSG) that start with listed hops. Default `off`.
 - `from`: the entry to start the list at; a reply that cannot hold every entry ends with `more: <n>`.
 
-**Note:** Drops a channel flood whose first `run` hops are all listed, in any order. Empty (inactive) by default. Hops are only compared with entries of the same width. For the list and its false positives see [packet_filter_reference.md](packet_filter_reference.md#made-up-hops).
+**Note:** Drops a channel flood whose first `run` hops are all listed, in any order. Empty (inactive) by default. Hops are only compared with entries of the same width. With `dm on`, messages to or from an access-list contact are still relayed; direct-routed messages, requests, logins and every other type are never dropped by this rule. For the list and its false positives see [packet_filter_reference.md](packet_filter_reference.md#made-up-hops).
 
 ---
 

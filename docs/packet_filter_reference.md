@@ -14,7 +14,8 @@ The filter can selectively block forwarded packets based on:
 * Blocked path prefixes (isolate one upstream repeater)
 * Full public key of an advert's origin or a login's sender (block or throttle
   one node)
-* Channel floods whose first hops are all on a list of made-up hops
+* Channel floods, and optionally flooded direct messages, whose first hops are
+  all on a list of made-up hops
 * Airtime: channel traffic and adverts from a neighbour that used up its hourly
   airtime
 * Minimum path hash size
@@ -133,6 +134,7 @@ effect, so a file moved between boards loses nothing.
 | `filter forged add <hash,...>` / `filter forged remove <hash,...>` | Add or remove 2- or 3-byte hop hashes, comma separated (see [Made-Up Hops](#made-up-hops)) |
 | `filter forged clear` | Empty the list |
 | `filter forged run <2-8>` | How many hops from the start must all be listed (default 3) |
+| `filter forged dm [on\|off]` | Also drop flooded direct messages that start with listed hops (default off; see [Direct messages](#direct-messages)) |
 | `filter air` | Airtime per neighbour over the past hour, busiest first (see [Airtime per Neighbour](#airtime-per-neighbour)) |
 | `filter air gate <on\|off>` | Stop relaying channel traffic and adverts from a neighbour at the limit (default off) |
 | `filter air limit <1-100\|auto>` | The limit, in percent of an hour (default `auto`: the legal one) |
@@ -1001,8 +1003,9 @@ filter forged clear
   3-byte hop `011E8D`. Paths with 1-byte hops never match.
 * `filter forged run <2-8>` sets how many hops from the start must be listed
   (default 3). A path shorter than that is relayed.
-* Adverts, direct messages, logins and every other type are left alone, and so are
-  direct-routed packets.
+* Direct messages are left alone unless you turn on
+  [`filter forged dm`](#direct-messages). Adverts, requests, logins and every other
+  type are always left alone, and so are direct-routed packets.
 * Nothing is decrypted, so it also works on channels this repeater has no key for.
   For the same reason `filter allow` cannot make an exception to it.
 * A long list is read in pages: a reply ending in `more: <n>` goes on with
@@ -1011,6 +1014,61 @@ filter forged clear
 This differs from [`filter path`](#blocked-path-prefixes), which drops a flood of
 any type when any **one** hop matches. Do not put this list there: these are real
 repeaters, and everything passing through them would be dropped.
+
+## Direct messages
+
+```text
+filter forged dm on
+> Filter: forged dm on
+```
+
+The same kind of generator also floods direct messages. Those are encrypted, so
+no text or sender rule can read them: the path is the only thing to go by. The
+other tool, a rate limit on type `02`, slows real direct messages down too.
+
+With `filter forged dm on` a **flooded** direct message (TXT_MSG) whose first `run`
+hops are all listed is dropped like a channel message: the same list, the same
+`run`, the same place in the order of checks, and it follows `filter on`/`off` and
+`filter dryrun`. It is **off** by default, and `filter forged dm off` turns it off
+again without touching the list.
+
+* **Never dropped:** direct-routed messages, and requests, responses, path returns,
+  acks, adverts and logins, whatever their route.
+* **Access-list contacts pass.** A message to or from a contact on this repeater's
+  access list is relayed before this rule is reached. The match is on the 1-byte
+  hashes of sender and receiver, so each contact also lets through about 1 in 128
+  unrelated messages.
+* **You cannot lock yourself out of this repeater.** Messages addressed to it are
+  handled before the filter, which only decides what is relayed. Commands to
+  *another* repeater do travel through the filter: if you manage one over a flood
+  that starts with listed repeaters, be on this repeater's access list or keep
+  the option off.
+
+Measured with the [list of 52 hashes below](#list-for-the-dutch-spam-generator) on
+packets heard in the Netherlands (2-byte hashes, flooded, 3 or more hops):
+
+| | Direct messages | First 3 hops all listed |
+| --- | --- | --- |
+| Flood of 5/6 December 2026 | 13,902 | 12,382 (89%) |
+| Flood of 14 December 2026 | 3,488 | 3,107 (89%) |
+| Flood of 18 December 2026 | 6,567 | 5,821 (89%) |
+| Flood of 29 December 2026, 06:40-08:50 UTC | 4,641 | 4,084 (88%) |
+| Ordinary, 1 November to 29 December without those floods | 67,274 | 176 (0.26%) |
+
+So expect about 1 in 400 ordinary flooded direct messages to be dropped as well.
+Adding the two hashes that list leaves out raises that to 280 (0.42%), and the
+extra ones repeat the same few routes, so they look like real traffic.
+
+Requests are not included on purpose: real ones start with listed hops now and
+then, spread over nearly every day.
+
+**The list belongs to real repeaters**, so a real message can match. Run with
+`filter dryrun on` first and look at the second line of `filter stats forged`. The
+sender can change its hops at any time; then this stops working until the list is
+replaced.
+
+With the option on, [`filter air`](#airtime-per-neighbour) also stops counting
+direct messages made up entirely of listed hops against the last one.
 
 ## List for the Dutch spam generator
 
@@ -1084,8 +1142,8 @@ filter air limit
   `filter dryrun on` (which holds for the whole filter).
 * **Hops can be made up.** Someone in direct range can end a path with another
   repeater's hash and use up its airtime here. Channel floods made up entirely of
-  hops on the [`filter forged`](#made-up-hops) list are not counted, so fill that
-  list; other made-up hops are.
+  hops on the [`filter forged`](#made-up-hops) list are not counted (nor are direct
+  messages, with `filter forged dm on`), so fill that list; other made-up hops are.
 * **It is an indication, not proof.** Packets that name no sender are missed, and
   the EU rules allow other techniques instead of a duty cycle.
 
@@ -1892,9 +1950,11 @@ A1B2: 412, C3: 0
 ```text
 filter stats forged
 > Forged: 52 hashes, run 3, dropped 17
+  Direct messages: on, dropped 230
 ```
 
-With nothing listed the reply is `> Filter: forged list empty, inactive`.
+The first line counts channel floods, the second says whether
+[`filter forged dm`](#direct-messages) is on and counts direct messages. With nothing listed the reply is `> Filter: forged list empty, inactive`.
 
 ### air gate
 
@@ -1963,7 +2023,7 @@ The following settings persist across reboots:
 * Dry-run
 * Advert window (hours)
 * Blocked path prefixes and `filter path first`
-* The list of made-up hops and its run
+* The list of made-up hops, its run and `filter forged dm`
 * The airtime gate and its limit
 * Sender rules, text rules, allow exceptions and the watch list (including private channel keys)
 * Minimum SNR
@@ -2078,7 +2138,7 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 * Malformed message validation only applies to `GRP_TXT` packets.
 * Rate limits are applied per packet type, not per sender. The advert window (per origin) and the per-flow limits (per conversation) are the exceptions.
 * Path prefixes are matched against one path entry at a time; a prefix longer than a 2- or 3-byte hash matches an entry equal to its first bytes, and is never cut down to a 1-byte entry.
-* The made-up hops rule only drops channel floods (`GRP_TXT`, `GRP_DATA`), and only compares hops with list entries of the same width.
+* The made-up hops rule only drops channel floods (`GRP_TXT`, `GRP_DATA`) and, with `filter forged dm on`, flooded direct messages (`TXT_MSG`), and only compares hops with list entries of the same width.
 * The airtime gate only drops channel traffic and adverts, and only knows the neighbour a packet was heard from, not who wrote it.
 * Sender and text rules read only Public and watched channels (`#name` or private), only plain group texts, and match names as text, not verified identities.
 * The minimum SNR applies to every relayed flood; direct-routed and priority packets bypass it.
