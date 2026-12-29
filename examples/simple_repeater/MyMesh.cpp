@@ -2605,19 +2605,21 @@ void MyMesh::publishFilterStatsIfDue(uint32_t now) {
   v.sender_total = c.sender;
   v.text_total = c.text;
   int ns = 0, ntx = 0, nw = 0;
-  for (int i = 0; i < FILTER_RULE_COUNT; i++) {
-    if (p.sender_rules[i].name[0] != '\0') {
-      v.senders[ns].pattern = p.sender_rules[i].name;
-      v.senders[ns].secs = p.sender_rules[i].secs;
-      v.senders[ns].prob = p.sender_rules[i].prob;
+  const SenderRule* senders = _filter.getSenderRules();
+  const TextRule* texts = _filter.getTextRules();
+  for (int i = 0; i < FILTER_OLD_RULES; i++) {   // the first ones; the view has no room for more
+    if (senders[i].name[0] != '\0') {
+      v.senders[ns].pattern = senders[i].name;
+      v.senders[ns].secs = senders[i].secs;
+      v.senders[ns].prob = senders[i].prob;
       v.senders[ns].drops = c.sender_slot[i];
       v.senders[ns].pass = c.sender_pass[i];
       ns++;
     }
-    if (p.text_rules[i].text[0] != '\0') {
-      v.texts[ntx].pattern = p.text_rules[i].text;
-      v.texts[ntx].secs = p.text_rules[i].secs;
-      v.texts[ntx].prob = p.text_rules[i].prob;
+    if (texts[i].text[0] != '\0') {
+      v.texts[ntx].pattern = texts[i].text;
+      v.texts[ntx].secs = texts[i].secs;
+      v.texts[ntx].prob = texts[i].prob;
       v.texts[ntx].drops = c.text_slot[i];
       v.texts[ntx].pass = c.text_pass[i];
       ntx++;
