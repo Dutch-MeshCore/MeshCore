@@ -29,6 +29,8 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 A companion with two connections serves two apps side by side. There is no command for it: see [companion_clients_reference.md](companion_clients_reference.md).
 
+An app can ask for the packets over 173 bytes that a companion hears. There is no command for it either: see [companion_rx_log_reference.md](companion_rx_log_reference.md).
+
 ---
 
 ## Operational

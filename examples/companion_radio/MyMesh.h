@@ -72,6 +72,7 @@
 #endif
 
 #include "CompanionClients.h"   // DMC: two apps side by side
+#include "CompanionRxLog.h"     // DMC: long packets in the receive log
 #include <helpers/BaseChatMesh.h>
 #include <helpers/TransportKeyStore.h>
 #include <helpers/MeshEventListener.h>
@@ -143,6 +144,12 @@ protected:
   // DMC companion network extras: SNMP, OTA, MAC (CompanionNet.cpp)
   bool dmcNetCommand(const char* command, uint32_t sender_timestamp, char* reply);
   CompanionNetPrefs _cnet;
+
+  // DMC long packets in the receive log (CompanionRxLogHook.cpp)
+  bool dmcLogRx(float snr, float rssi, const uint8_t* raw, int len);
+  bool dmcRxLogCommand(size_t len);   // false: not a question for it
+  CompanionRxLog _rx_log;
+  uint8_t rx_log_wants = 0;           // of the app whose command runs
 
   // DMC temporary radio settings (CompanionTempRadioHook.cpp)
   void dmcTempRadioLoop();

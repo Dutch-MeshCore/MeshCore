@@ -16,6 +16,7 @@ inline void freeSignBuffer(void* p) { if (p) g_sign_buffers--; free(p); }
 #include "../../examples/companion_radio/CompanionClients.h"
 #undef free
 #include "../../examples/companion_radio/CompanionSamples.h"
+#include "../../examples/companion_radio/CompanionRxLog.h"
 
 // A small copy of the companion for the tests: the fields, checkSerialInterface() and the answers of
 // examples/companion_radio/MyMesh.cpp, with the hooks at the same places. Without `layer` it is the
@@ -104,6 +105,8 @@ struct Companion {
   std::vector<uint32_t> screen_got;       // tags of answers for the screen
   std::vector<int> shown;                 // unread counts given to the display
   CompanionSamples samples;
+  CompanionRxLog rx_log;
+  uint8_t rx_log_wants = 0;
   std::vector<int> hashes;                // path hash size of each command that went out
 
   explicit Companion(bool with_layer, std::vector<Link*> links) : layer(with_layer) {
@@ -128,12 +131,14 @@ struct Companion {
     iter = s.list_steps; iter_started = s.listing; iter_since = s.list_since; iter_lastmod = s.list_lastmod;
     sign_data = s.sign_data; sign_len = s.sign_len;
     memcpy(scope, s.scope, 16); unscoped = s.unscoped; path_hash = s.path_hash;
+    rx_log_wants = s.rx_log;
   }
   void store(CompanionClientState& s) {
     s.app_ver = app_ver;
     s.listing = iter_started; s.list_since = iter_since; s.list_lastmod = iter_lastmod;
     s.sign_data = sign_data; s.sign_len = sign_len;
     memcpy(s.scope, scope, 16); s.unscoped = unscoped; s.path_hash = path_hash;
+    s.rx_log = rx_log_wants;
   }
   void run() { checkSerialInterface(); }
   void refuse() { w(Bytes("\x01\x02")); }
@@ -183,6 +188,7 @@ struct Companion {
     const Bytes f((const char*)cmd, len);
     const Bytes ok(1, '\0'), missing("\x01\x02");
     switch (cmd[0]) {
+      case 1: rx_log_wants = 0; w("\x05"); break;
       case 22: app_ver = cmd[1]; w("\x0D"); break;
       case 23: w(Bytes(65, 14)); break;
       case 66: w(Bytes("\x1D") + f.substr(1)); break;
@@ -230,6 +236,7 @@ struct Companion {
       case 56: {
         uint8_t out[MAX_FRAME_SIZE];
         size_t n = samples.answer(cmd, len, now, out, sizeof(out));
+        if (n == 0) n = CompanionRxLog::answer(cmd, len, rx_log_wants, out);
         w(n > 0 ? Bytes((char*)out, n) : Bytes("\x01\x06"));
         break;
       }
@@ -245,6 +252,11 @@ struct Companion {
   }
 
   // ---- what comes in from the mesh
+  void heard(const Bytes& raw) {   // dmcLogRx()
+    uint8_t out[MAX_FRAME_SIZE + 1];
+    rx_log.log(clients.rxLogClients(router), 5, -90, (const uint8_t*)raw.data(), (int)raw.size(), out,
+      [&](uint8_t mask, const uint8_t* f, size_t n) { return router.writeTo(mask, f, n) == n; });
+  }
   void toQueue(const Bytes& f) {
     if (layer) {
       clients.storeMessage(router, *this, (const uint8_t*)f.data(), f.size(), now);

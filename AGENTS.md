@@ -83,6 +83,7 @@ companion temp radio  examples/companion_radio/MyMesh.{cpp,h}, docs/cli_commands
 companion clients examples/companion_radio/{MyMesh.{cpp,h},main.cpp},
                   src/helpers/wifi/SerialWifiInterface.{cpp,h},
                   src/helpers/ethernet/{SerialEthernetInterface,ch390/CH390EthernetInterface}.{cpp,h}
+companion rx log  examples/companion_radio/MyMesh.{cpp,h}
 mesh clock sync   src/helpers/CommonCLI.h (NodePrefs "clock"), examples/simple_repeater/MyMesh.{cpp,h},
                   docs/cli_commands.md
 web page          examples/companion_radio/{MyMesh.{cpp,h},main.cpp} (DMC_COMPANION_WEB),

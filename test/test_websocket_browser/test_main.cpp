@@ -379,11 +379,12 @@ TEST(WsQueue, DropsEmptyAndTooLongFrames) {
 }
 
 TEST(WsQueue, DropsLogFramesWhenHalfFull) {
-  const Bytes log = {0x88, 1, 2, 3};
-  for (int waiting = 0; waiting <= 8; ++waiting) {
-    Queue q;
-    for (int i = 0; i < waiting; ++i) ASSERT_EQ(P::Queued, push(q, pattern(4)));
-    EXPECT_EQ(waiting < 4 ? P::Queued : P::Dropped, push(q, log)) << waiting;
+  for (const Bytes& log : {Bytes{0x88, 1, 2, 3}, Bytes{0xD1, 1, 2, 3}}) {   // also a part of a long packet
+    for (int waiting = 0; waiting <= 8; ++waiting) {
+      Queue q;
+      for (int i = 0; i < waiting; ++i) ASSERT_EQ(P::Queued, push(q, pattern(4)));
+      EXPECT_EQ(waiting < 4 ? P::Queued : P::Dropped, push(q, log)) << waiting;
+    }
   }
 }
 
