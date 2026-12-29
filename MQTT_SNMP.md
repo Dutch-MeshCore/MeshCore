@@ -129,6 +129,9 @@ Packet filter drop totals since boot or the last `clear stats`. In dry-run mode 
 | `.7.13.0` | Counter32 | Estimated transmit air time the drops saved (ms) |
 | `.7.64.0` | INTEGER | Made-up hops rule also drops direct messages, `filter forged dm` (1 yes, 0 no) |
 | `.7.65.0` | Counter32 | Made-up hops drops, direct messages only (`.7.59.0` is channel traffic only) |
+| `.7.66.0` | INTEGER | Sender rules in use |
+| `.7.67.0` | INTEGER | Text rules in use |
+| `.7.68.0` | Counter32 | Messages for which not every sender and text pattern could be tried (`cut short` in `filter rules`) |
 
 `.7.14.0` to `.7.63.0` are listed in the
 [packet filter reference](docs/packet_filter_reference.md).

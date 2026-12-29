@@ -362,7 +362,7 @@ filter
 - `filter stats advert` — drops by the per-origin advert window
 - `filter stats path` — drops per blocked path prefix
 - `filter stats air` — estimated time-on-air the drops saved (in dry-run: would have saved)
-- `filter stats sender` / `filter stats text` — drops (and throttle passes) per sender/text rule
+- `filter stats sender [from]` / `filter stats text [from]`: drops (and throttle passes) per sender/text rule; with a number in pages that end in `, more: <n>`
 - `filter stats age` — group texts dropped by the message age limit (`filter age <minutes>|off`)
 - `filter stats allow` — per allow exception, the messages from senders it covers
 - `filter stats snr` — floods dropped by the minimum SNR
@@ -648,19 +648,25 @@ filter whitelist on
 
 ### Sender and text rules (GRP_TXT)
 **Usage:**
-- `filter sender list`
+- `filter rules`
+- `filter sender list [from]`
 - `filter sender add <pattern> [secs] [prob]`
 - `filter sender remove <pattern>`
-- `filter text list`
+- `filter sender clear`
+- `filter text list [from]`
 - `filter text add <pattern> [secs] [prob]`
 - `filter text remove <pattern>`
+- `filter text clear`
 
 **Parameters:**
-- `pattern`: Sender: exact name, `*` at the end for a prefix (up to 15 characters). Text: substring, `^` at the start or `$` at the end to anchor it (up to 23 characters). Both take the extended syntax (`a|b`, `[a-z]`, `{n,m}`, `\s` whitespace, `\` escapes); see [Pattern syntax](packet_filter_reference.md#pattern-syntax).
+- `pattern`: Sender: exact name, `*` at the end for a prefix (up to 48 characters). Text: substring, `^` at the start or `$` at the end to anchor it (up to 64 characters). Both take the extended syntax (`a|b`, `[a-z]`, `{n,m}`, `\s` whitespace, `\` escapes); see [Pattern syntax](packet_filter_reference.md#pattern-syntax).
 - `secs` (optional): `0` (default) drops every match; otherwise one match per `secs` seconds passes (throttle), `0`–`65535`.
 - `prob` (optional): `1`–`100` (default `100`), the share of matches the rule decides.
+- `from` (optional): the rule to start at, counted from 1. The reply is then a page that ends in `,more: <n>` when there is more. Without it the reply is what fits, ending in `..` when that is not everything.
 
-**Note:** Up to 8 rules of each kind, checked top to bottom. They read only Public and watched channels, and only plain group texts. Drops (and throttle passes) per rule are reported by `filter stats sender` / `filter stats text`.
+**Limits:** `filter rules` replies `> Rules: sender 3/64 max 48, text 40/64 max 64, cut short 0`: rules in use, rules that fit, longest pattern, and messages for which not every pattern could be tried. ESP32 and RP2040: 64 sender and 64 text rules. nRF52: 32 and 64. STM32: 8 and 8 with patterns of 15 and 23 characters; there `filter rules` replies `> Filter: rules not supported on this board`, and `clear` and `from` do not exist.
+
+**Note:** Rules are checked top to bottom. They read only Public and watched channels, and only plain group texts. Drops (and throttle passes) per rule are reported by `filter stats sender` / `filter stats text`.
 
 ---
 
@@ -682,7 +688,7 @@ filter whitelist on
 - `filter allow remove <sender> [channel]`
 
 **Parameters:**
-- `sender`: A sender pattern, as for `filter sender`.
+- `sender`: A sender pattern, as for `filter sender`, up to 15 characters.
 - `channel` (optional): `Public`, a watched channel's name, or a `#name`; omitted or `any` means every channel the rules read.
 
 **Note:** Up to 8. An exception only skips the sender and text rules, not the rate limit, the age limit, channel blocking or the channel whitelist (`filter whitelist`, which picks channels, not senders). Remove one with the channel it was added with. Counts are reported by `filter stats allow`.
@@ -759,8 +765,9 @@ Find more information in [companion_filter_reference.md](companion_filter_refere
 - `filter malformed` / `filter malformed <on|off>` — drop group text with a bad timestamp, empty text or invalid UTF-8, on every channel the companion holds
 - `filter age` / `filter age <minutes>|off` — drop group text stamped more than this many minutes in the past or future (1–10080)
 - `filter path list|add|remove <hex>` — drop flood adverts and group traffic relayed by a repeater whose ID starts with the prefix (2–8 hex digits, up to 8)
-- `filter sender list|add <name> [secs] [prob]|remove <name>` — hide group text by sender (up to 8; `Bot*` = prefix)
-- `filter text list|add <pattern> [secs] [prob]|remove <pattern>` — hide group text by content (up to 8; `^` = start of message)
+- `filter sender list [from]|add <name> [secs] [prob]|remove <name>|clear`: hide group text by sender (`Bot*` = prefix)
+- `filter text list [from]|add <pattern> [secs] [prob]|remove <pattern>|clear`: hide group text by content (`^` = start of message)
+- `filter rules`: rules in use, rules that fit and longest pattern, same reply as the repeater. ESP32: 64 sender and 64 text rules; nRF52: 16 and 32; STM32: 8 and 8 (15 and 23 characters)
 - `filter stats malformed|age|path|sender|text` — what each setting filtered, in the same formats as the repeater filter
 
 **Note:** Malformed, age and path filtering *drop* a packet: with repeat enabled it is not repeated either. Sender and text rules only *hide* it: it is still repeated for others.
