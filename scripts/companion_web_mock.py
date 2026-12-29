@@ -212,6 +212,8 @@ class Radio:
         self.repeat = 0
         self.clock_offset = -30
         # Longer on than it keeps samples, see kept_samples.
+        self.has_parts = True  # long packets, for the clients in `long`
+        self.long, self.long_number = set(), 0
         self.keeps_samples = True
         self.sample_gap = range(0)  # numbers without a sample
         self.start = time.monotonic() - 300 * 300 - 100
@@ -297,6 +299,18 @@ class Radio:
         for writer in () if self.updating else self.clients:
             if writer is not but:
                 send_frame(writer, frame)
+
+    def hear(self, raw):
+        """MyMesh::logRxRaw: a packet that the radio hears, with its signal and strength."""
+        signal = bytes([0xf5, 0xa1])
+        for writer in () if self.updating else self.clients:
+            if len(raw) > 170 and writer in self.long:
+                for at in range(0, len(raw), 167):
+                    send_frame(writer, bytes([0xd1]) + signal + bytes([self.long_number, len(raw), at]) + raw[at:at+167])
+            elif len(raw) <= 173:
+                send_frame(writer, bytes([0x88]) + signal + raw)
+        if len(raw) > 170:
+            self.long_number = self.long_number + 1 & 255
 
     def unhandled_response(self, data):
         """A contact sends a response that nobody asked for. MyMesh::onContactResponse passes it on."""
@@ -901,6 +915,7 @@ class Radio:
                                 b"3 Dec 2026", b"ESP32 Mock", b"1.0 mock", self.repeat, self.path_mode)]
         if code == 1 and len(arg) >= 7:
             self.start_app(arg, writer)
+            self.long.discard(writer)
             return [struct.pack("<BBbB32s", 5, 1, self.power, 22, self.key) + self.location +
                     bytes([self.multi, self.policy, self.telemetry, self.manual]) + self.params + self.name]
         if code == 4:
@@ -986,6 +1001,10 @@ class Radio:
             if arg[0] == 2:
                 return [struct.pack("<BB7I", 24, 2, 64, 17, 9, 8, 52, 12, 1)]
             return [INVALID]
+        if code == 56 and len(arg) >= 2 and arg[0] == 209 and self.has_parts:
+            # CompanionRxLog.h: long packets in parts, for this connection
+            (self.long.add if arg[1] & 1 else self.long.discard)(writer)
+            return [bytes([24, 209, 1, arg[1] & 1])]
         if code == 56 and len(arg) == 5 and arg[0] == 208 and self.keeps_samples:
             return [self.kept_samples(struct.unpack("<I", arg[1:])[0])]
         if code == 56:
@@ -1230,6 +1249,7 @@ class Mock:
         self.owners.pop(writer, None)
         for kept in (self.radio.clients, self.radio.overrides, self.radio.path_sizes):
             kept.pop(writer, None)
+        self.radio.long.discard(writer)
         if not self.owners and self.pushes:
             self.pushes.cancel()
             self.pushes = None
@@ -1386,6 +1406,10 @@ class Mock:
             self.radio.unhandled_response(bytes.fromhex(order["response"]))
         if "push" in order:
             self.radio.broadcast(bytes.fromhex(order["push"]))  # as it is, also when it is no valid frame
+        if "hears" in order:
+            self.radio.hear(bytes.fromhex(order["hears"]))  # a packet, without signal and strength
+        if "parts" in order:
+            self.radio.has_parts = order["parts"]  # false: older firmware
         if "close" in order:
             for writer in list(self.owners):
                 self.close(writer, order["close"])

@@ -219,6 +219,7 @@
       this.socket = socket;
       this.tail = Promise.resolve();
       this.rx = new Companion.ReceptionTracker();
+      const long = new Companion.LongPackets();
       this.watching = new Set();
       // What is left to try for a direct message that is not confirmed yet. Not stored: after a reconnect nothing is
       // sent again by itself.
@@ -232,8 +233,10 @@
         // A push can hold what somebody sent over the mesh. One that makes no sense must not end the connection.
         const pushed = new Uint8Array(event.data)[0] >= 128;
         try {
-          const frame = parse(event.data);
-          if (frame.code === 0x88) sampler?.heard.hear(new Uint8Array(event.data),Date.now(),contacts.values());
+          const data = long.join(event.data);
+          if (!data) return this.watch();
+          const frame = parse(data);
+          if (frame.code === 0x88) sampler?.heard.hear(data,Date.now(),contacts.values());
           if (frame.line !== undefined) return this.update(frame.line);
           if (this.updating) this.update();
           this.watch();
@@ -418,8 +421,12 @@
     }
 
     // Names this browser to the radio. The reply holds the current settings.
-    start() {
-      return this.request(cmd.start(clientId()), 5);
+    async start() {
+      const settings = await this.request(cmd.start(clientId()), 5);
+      if (device.version >= 8) await this.request(cmd.longPackets(), 24).catch(error => {
+        if (error.radio === undefined) throw error;   // other firmware does not have it
+      });
+      return settings;
     }
 
     track(message) {

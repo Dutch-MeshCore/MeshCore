@@ -248,6 +248,8 @@ const Companion = (() => {
     clock: () => bytes(5),
     stats: type => bytes(56, type),
     samples: first => bytes(56, 208, word(first)),
+    // For this connection, until the next start().
+    longPackets: () => bytes(56, 209, 1),
     telemetry: () => bytes(39, 0, 0, 0),
     login: (key, password) => bytes(26, unhex(key,32), password === "" ? [] : text(password,15)),
     logout: key => bytes(29, unhex(key,32)),
@@ -351,6 +353,28 @@ const Companion = (() => {
     }
   };
 
+  // The radio sends a packet of more than 170 bytes in parts, see docs/companion_rx_log_reference.md.
+  class LongPackets {
+    // The bytes of a frame. A long packet looks like any other (code 0x88), and there is none until its last part.
+    join(data) {
+      const b = new Uint8Array(data);
+      if (b[0] !== 0xd1) return b;
+      const number = b[3], size = b[4], at = b[5];
+      if (at === 0) this.part = {number, frame:new Uint8Array(3 + size), next:0};
+      const part = this.part;
+      if (b.length < 7 || !part || part.number !== number || part.next !== at || at + b.length - 6 > size) {
+        this.part = undefined;
+        return;
+      }
+      if (at === 0) part.frame.set([0x88, b[1], b[2]]);
+      part.frame.set(b.subarray(6), 3 + at);
+      part.next += b.length - 6;
+      if (part.next < size) return;
+      this.part = undefined;
+      return part.frame;
+    }
+  }
+
   function parse(data) {
     const b = new Uint8Array(data);
     const view = new DataView(b.buffer);
@@ -358,7 +382,7 @@ const Companion = (() => {
     const string = (i, end) => decoder.decode(b.subarray(i, end)).split("\0")[0];
     const code = b[0];
     function need(size) {
-      if (b.length < size || b.length > 176) throw Error("Invalid companion frame length.");
+      if (b.length < size || b.length > (code === 0x88 ? 258 : 176)) throw Error("Invalid companion frame length.");
     }
     need(1);
     switch (code) {
@@ -746,7 +770,7 @@ const Companion = (() => {
     }
     return rows;
   }
-  return {cmd, parse, hex, telemetry, pathHashes, hashtag, regionKey, publicChannelKey, byteLength, channelAccess, telemetryAccess, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
+  return {cmd, parse, hex, telemetry, pathHashes, hashtag, regionKey, publicChannelKey, byteLength, channelAccess, telemetryAccess, contactPath, packetHash, ReceptionTracker, LongPackets, remoteStatus, neighbors, acl, ownerInfo,
     aesDecrypt, hmac, transportCode, cipherLength, repeatWindow, recordRepeat};
 })();
 if (typeof module !== "undefined") module.exports = Companion;

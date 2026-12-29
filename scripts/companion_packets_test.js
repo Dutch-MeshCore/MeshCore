@@ -54,4 +54,25 @@ assert.equal(log.shown()[0], log.shown()[0]);
 log.clear();
 assert.deepEqual([log.shown(), log.fresh], [[], 0]);
 
+// A packet over 170 bytes comes in parts (CompanionRxLog.h): signal, strength, number, size, place, bytes.
+assert.deepEqual([...Companion.cmd.longPackets()], [56, 209, 1]);
+const long = Uint8Array.from({length:255}, (_, i) => i ? i * 7 & 255 : 0x15), whole = [0x88, 0xf5, 0xa1, ...long];
+const part = (number, at, end = Math.min(at + 167, 255)) => Uint8Array.of(0xd1, 0xf5, 0xa1, number, 255, at, ...long.subarray(at, end)).buffer;
+let joiner = new Companion.LongPackets();
+const joined = (...parts) => parts.map(data => joiner.join(data)).filter(Boolean).map(b => [...b]);
+assert.deepEqual(joined(part(7, 0), part(7, 167)), [whole]);
+// Other frames pass, also between two parts.
+const other = push("88 07 a6 15 00 01");
+assert.deepEqual(joined(part(8, 0), other.buffer, part(8, 167)), [[...other], whole]);
+// Without one of its parts a packet is left out, and the next one is not touched by it.
+for (const broken of [[part(9, 0)], [part(9, 167)], [part(9, 0), part(10, 167)], [part(9, 0), part(9, 0, 100), part(9, 167)], [push("d1 07 a6").buffer]]) {
+  joiner = new Companion.LongPackets();
+  assert.deepEqual(joined(...broken), []);
+}
+assert.deepEqual(joined(part(9, 0), part(10, 0), part(10, 167)), [whole]);
+assert.deepEqual(joined(part(10, 167)), []);
+const seen = Companion.parse(Uint8Array.from(whole).buffer);
+assert.deepEqual([seen.code, seen.raw.length], [0x88, 258]);
+assert.equal(readPacket(seen.raw).size, 255);
+
 console.log("Packet log passed.");

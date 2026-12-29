@@ -5,7 +5,7 @@
 //   python scripts/companion_web_mock.py --port 8089 --ws-port 8774 --interval 1000
 process.env.MOCK_URL ??= "http://127.0.0.1:8089";
 const {
-  assert, url, login, radio, until, showSilent, shorten, freshRadio, runCases
+  assert, url, connected, login, radio, until, showSilent, shorten, freshRadio, runCases
 } = require("./companion_web_smoke_common.js");
 
 const RIVER = "01".repeat(32), SUMMIT = "02".repeat(32), CAMP = "03".repeat(32), RIDGE = "a5719eec38106b43".repeat(4);
@@ -388,6 +388,24 @@ const cases = {
     await page.click("#packetClear");
     await page.getByText("Nothing heard yet.", {exact:true}).waitFor();
     assert.equal(await page.locator("#packetRows button").count(), 0);
+  },
+
+  // Over 173 bytes: the radio sends it in parts, to a page that asked.
+  async "a long packet"(page) {
+    const long = "15" + "43" + "a57102026ba1" + "d9" + "beef" + "5a".repeat(244);
+    await enter(page);
+    await openLog(page);
+    await radio({hears:long});
+    await packetRow(page, 0).getByText("Channel message", {exact:true}).waitFor();
+    assert.match(await packetRow(page, 0).innerText(), /-2\.75 dB · -95 dBm[\s\S]*a571 → Summit 0202 → 6ba1 · 255 bytes/);
+    // Older firmware refuses the question, and the page works as before.
+    await radio({parts:false});
+    await page.reload();
+    await connected(page);
+    await openLog(page);
+    await radio({hears:long});
+    await radio({hears:"8807a6"});
+    await until(async () => await page.locator("#packetRows button").count() === 2, "the long packet of before and a new one");
   },
 
   async "what was heard stays when the page loads again"(page) {
