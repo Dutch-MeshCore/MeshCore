@@ -322,7 +322,7 @@ TEST(SamplesHook, HooksAreInTheirPlaces) {
   EXPECT_NE(std::string::npos, mesh.find("BaseChatMesh::loop(); dmcTempRadioLoop(); dmcSampleLoop();"));
   // Before the question whether an app listens.
   EXPECT_NE(std::string::npos, mesh.find("const uint8_t raw[], int len) { dmcHeard(raw, len); if (_serial->isConnected()"));
-  EXPECT_NE(std::string::npos, mesh.find("} else if (dmcSendSamples(len)) { } else { writeErrFrame(ERR_CODE_ILLEGAL_ARG);"));
+  EXPECT_NE(std::string::npos, mesh.find("} else if (dmcSendSamples(len) || dmcRxLogCommand(len)) { } else { writeErrFrame(ERR_CODE_ILLEGAL_ARG);"));
 }
 
 // Reading the battery can be slow and switches a pin on some boards.
