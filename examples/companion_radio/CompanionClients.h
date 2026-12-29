@@ -129,11 +129,11 @@ public:
 
   int unread() const { return _history.unread(); }
 
-  // Bit n = client n asked for long packets, on the connection that it has now.
-  uint8_t rxLogClients(const CompanionClientRouter& router) const {
+  // Bit n = client n asked CompanionRxLog for `what`, on the connection that it has now.
+  uint8_t rxLogClients(const CompanionClientRouter& router, uint8_t what) const {
     uint8_t mask = 0;
     for (int i = 0; i < CLIENTS; i++) {
-      if (_states[i].rx_log && _conns[i] != 0 && router.client(i).conn == _conns[i]) mask |= 1 << i;
+      if ((_states[i].rx_log & what) && _conns[i] != 0 && router.client(i).conn == _conns[i]) mask |= 1 << i;
     }
     return mask;
   }

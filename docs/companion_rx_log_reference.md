@@ -10,7 +10,8 @@ those too, to an app that asks.
 
 - An app that does not ask sees no change.
 - It works over Bluetooth, USB, TCP and the web page, and on every DMC companion.
-- The web page asks by itself. Long packets are on its Packets page.
+- It can also give the time at which the radio heard each packet.
+- The web page asks for both by itself. Its Packets page has the long packets, and the time that each was heard.
 
 ---
 
@@ -26,6 +27,8 @@ After `CMD_APP_START` (1), send `56, 209, 1`.
 | --- | --- |
 | `24, 209, 1, 1` | On. The third byte is the version of this layout, the fourth is what you get |
 | `1, 6` | Other firmware, which does not have it |
+
+`56, 209, 3` also gives the time of each packet, see [below](#when-was-it-heard).
 
 It counts for this connection, until it ends or until the next `CMD_APP_START`. `56, 209, 0` turns it off.
 
@@ -64,8 +67,34 @@ did not reach you. This also works without asking for long packets, and then it 
 
 ### When was it heard?
 
-No frame says so. The time that you received it is close: over Bluetooth a frame waits for the ones before
-it, 60 ms each. On a bad TCP connection it can be up to 30 seconds late.
+`0x88` and `0xD1` do not say so. The time that you received them is close: over Bluetooth a frame waits for the
+ones before it, 60 ms each. On a bad TCP connection it can be up to 30 seconds late.
+
+Send `56, 209, 3` for the time as well. The answer is `24, 209, 1, 3` and then 4 bytes: the running clock of the
+radio at that moment, in ms since its start. Firmware with long packets only answers `24, 209, 1, 1`.
+
+From then on every packet comes as `0xD2`, the short ones too, and there is no `0x88` or `0xD1` any more:
+
+| Offset | Size | `0xD2` |
+| --- | --- | --- |
+| 0 | 1 | `0xD2` |
+| 1 | 1 | SNR x 4 |
+| 2 | 1 | RSSI in dBm |
+| 3 | 1 | number of the packet, the same in all its parts. Goes on by 1, and after 255 comes 0 |
+| 4 | 1 | size of the whole packet |
+| 5 | 1 | place of these bytes in the packet |
+| 6 | 4 | when the radio heard it, on its running clock |
+| 10 | rest | bytes of the packet, up to 163 |
+
+- **From the running clock to a real time.** Take the time at which you got a frame minus the clock in it, for the
+  answer and for each packet. The smallest difference is that of the quickest frame. Add it to the clock of a
+  packet and you have the time that it was heard, on your own clock. The two clocks can run apart by some seconds
+  a day, so let the smallest difference go up slowly, or ask again now and then.
+- **The running clock needs no set clock** and does not jump when the clock of the radio is set. It starts at 0
+  when the radio starts, and again after 49.7 days. Calculate with 32 bits without a sign.
+- **It is the moment that the radio took the packet in,** just after its last byte. That can be some milliseconds
+  later when the radio is busy. It is not precise enough to calculate a distance from.
+- **A gap in the numbers is a packet that did not reach you.** Here each packet has a number, so you see it at once.
 
 ---
 

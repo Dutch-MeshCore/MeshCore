@@ -608,6 +608,27 @@ TEST(ClientsThreeTest, LongPacketsGoToWhoAsked) {
   EXPECT_EQ(0u, heard(asked, 255));
 }
 
+// Each of two apps side by side gets what it asked, for the packet that they both hear.
+TEST(ClientsThreeTest, ReceptionTimesGoToWhoAsked) {
+  Link timed, longs, old;
+  Companion c { true, { &timed, &longs, &old } };
+  for (Link* l : { &timed, &longs, &old }) l->connect();
+  for (int i = 0; i < 4; i++) c.loop();
+  timed.in = { Bytes("\x38\xD1\x03", 3) };
+  longs.in = { Bytes("\x38\xD1\x01", 3) };
+  for (int i = 0; i < 8; i++) c.loop();
+  for (Link* l : { &timed, &longs, &old }) l->got.clear();
+  c.heard(Bytes(20, 'r'));
+  for (int i = 0; i < 8; i++) c.loop();
+  ASSERT_EQ(1u, timed.got.size());
+  EXPECT_EQ('\xD2', timed.got[0][0]);
+  EXPECT_EQ(30u, timed.got[0].size());
+  for (Link* l : { &longs, &old }) {
+    ASSERT_EQ(1u, l->got.size());
+    EXPECT_EQ('\x88', l->got[0][0]);
+  }
+}
+
 TEST(ClientsThreeTest, ReadMessagesOfAChangedSlotGo) {
   Link a, b, late;
   Companion m(true, { &a, &b, &late });

@@ -236,7 +236,7 @@ struct Companion {
       case 56: {
         uint8_t out[MAX_FRAME_SIZE];
         size_t n = samples.answer(cmd, len, now, out, sizeof(out));
-        if (n == 0) n = CompanionRxLog::answer(cmd, len, rx_log_wants, out);
+        if (n == 0) n = CompanionRxLog::answer(cmd, len, rx_log_wants, now, out);
         w(n > 0 ? Bytes((char*)out, n) : Bytes("\x01\x06"));
         break;
       }
@@ -254,7 +254,7 @@ struct Companion {
   // ---- what comes in from the mesh
   void heard(const Bytes& raw) {   // dmcLogRx()
     uint8_t out[MAX_FRAME_SIZE + 1];
-    rx_log.log(clients.rxLogClients(router), 5, -90, (const uint8_t*)raw.data(), (int)raw.size(), out,
+    rx_log.log(clients.rxLogClients(router, CompanionRxLog::LONG_PACKETS), clients.rxLogClients(router, CompanionRxLog::WITH_TIME), now, 5, -90, (const uint8_t*)raw.data(), (int)raw.size(), out,
       [&](uint8_t mask, const uint8_t* f, size_t n) { return router.writeTo(mask, f, n) == n; });
   }
   void toQueue(const Bytes& f) {

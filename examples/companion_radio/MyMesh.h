@@ -146,6 +146,7 @@ protected:
   CompanionNetPrefs _cnet;
 
   // DMC long packets in the receive log (CompanionRxLogHook.cpp)
+  // Also the time at which a packet was heard.
   bool dmcLogRx(float snr, float rssi, const uint8_t* raw, int len);
   bool dmcRxLogCommand(size_t len);   // false: not a question for it
   CompanionRxLog _rx_log;
