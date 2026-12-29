@@ -116,6 +116,8 @@ namespace FilterExport {
     v.forged_listed = (uint8_t)FilterForged::count(p.forged);
     v.forged_run = p.forged.run;
     v.forged_total = c.forged;
+    v.forged_dm = p.forged_dm != 0;
+    v.forged_dm_total = f.getForgedDmDrops();
 #endif
 
 #ifndef DMC_NO_FILTER_AIR
@@ -210,6 +212,8 @@ namespace FilterExport {
     t.forged_listed = (uint8_t)FilterForged::count(p.forged);
     t.forged_run = p.forged.run;
     t.forged = c.forged;
+    t.forged_dm = p.forged_dm != 0;
+    t.forged_dm_drops = f.getForgedDmDrops();
 #endif
 
 #ifndef DMC_NO_FILTER_AIR

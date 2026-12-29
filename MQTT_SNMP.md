@@ -127,6 +127,11 @@ Packet filter drop totals since boot or the last `clear stats`. In dry-run mode 
 | `.7.11.0` | Counter32 | Text rule drops |
 | `.7.12.0` | Counter32 | Message age drops |
 | `.7.13.0` | Counter32 | Estimated transmit air time the drops saved (ms) |
+| `.7.64.0` | INTEGER | Made-up hops rule also drops direct messages, `filter forged dm` (1 yes, 0 no) |
+| `.7.65.0` | Counter32 | Made-up hops drops, direct messages only (`.7.59.0` is channel traffic only) |
+
+`.7.14.0` to `.7.63.0` are listed in the
+[packet filter reference](docs/packet_filter_reference.md).
 
 ### Neighbours (.8.x.0)
 

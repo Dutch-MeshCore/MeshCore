@@ -94,6 +94,7 @@ namespace MQTTFilterStatsJson {
     JsonObject o = root["forged"].to<JsonObject>();
     o["listed"] = v.forged_listed;                            // 0 = inactive
     o["run"] = v.forged_run;
+    o["dm"] = v.forged_dm;                                    // direct messages too, counted in totals.forged_dm
   }
 
   inline void addAirGate(JsonObject root, const MQTTFilterStatsView& v) {
@@ -188,6 +189,7 @@ namespace MQTTFilterStatsJson {
     totals["sweep"] = v.sweep_drops;
     totals["dead"] = v.dead_drops;
     totals["forged"] = v.forged_total;
+    totals["forged_dm"] = v.forged_dm_total;
     totals["air_gate"] = v.air_gate_total;
     root["air_ms"] = v.air_ms;
 

@@ -337,6 +337,9 @@ public:
 #ifndef DMC_NO_FILTER_KEY
   const KeyRuleState& getKeys(void) const { return _keys; }
 #endif
+#ifndef DMC_NO_FILTER_FORGED
+  uint32_t getForgedDmDrops(void) const { return _forged_dm_drops; }
+#endif
 #ifndef DMC_NO_FILTER_AIR
   uint32_t getAirLimit(void) const { return airLimit(); }   // tenths of a percent, 0 = none
   uint32_t getAirDrops(void) const { return _air_drops; }

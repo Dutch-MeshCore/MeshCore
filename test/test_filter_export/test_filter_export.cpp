@@ -538,6 +538,48 @@ TEST_F(ExportTest, ForgedDropsAreExported) {
   EXPECT_EQ(4, view().forged_listed) << "clearing the counters keeps the list";
 }
 
+// `filter forged dm`: a switch and a counter of its own. `forged` stays what it
+// was, channel floods only.
+TEST_F(ExportTest, ForgedDmIsExportedApartFromChannelDrops) {
+  run("filter on");
+  run("filter forged add 011e,0490,a1b2");
+  mesh::Packet dm = makePacket(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_TXT_MSG, 3, 2);
+  mesh::Packet chan = makePacket(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_GRP_TXT, 3, 2);
+  const uint8_t listed[] = { 0x01, 0x1E, 0x04, 0x90, 0xA1, 0xB2 };
+  memcpy(dm.path, listed, sizeof(listed));
+  memcpy(chan.path, listed, sizeof(listed));
+
+  EXPECT_TRUE(filter.allowPacketForward(&dm));
+  EXPECT_FALSE(filter.allowPacketForward(&chan));
+  EXPECT_FALSE(view().forged_dm) << "off by default";
+  EXPECT_FALSE(snmp().forged_dm);
+  JsonDocument off;
+  deserializeJson(off, json());
+  ASSERT_TRUE(off["forged"]["dm"].is<bool>()) << "present with the option off";
+  EXPECT_FALSE(off["forged"]["dm"].as<bool>());
+  EXPECT_EQ(0, off["totals"]["forged_dm"] | -1);
+  EXPECT_EQ(1, off["totals"]["forged"] | -1);
+
+  run("filter forged dm on");
+  EXPECT_FALSE(filter.allowPacketForward(&dm));
+  EXPECT_FALSE(filter.allowPacketForward(&dm));
+  EXPECT_TRUE(view().forged_dm);
+  EXPECT_EQ(2u, view().forged_dm_total);
+  EXPECT_EQ(1u, view().forged_total);
+  EXPECT_TRUE(snmp().forged_dm);
+  EXPECT_EQ(2u, snmp().forged_dm_drops);
+  EXPECT_EQ(1u, snmp().forged);
+  JsonDocument on;
+  deserializeJson(on, json());
+  EXPECT_TRUE(on["forged"]["dm"].as<bool>());
+  EXPECT_EQ(2, on["totals"]["forged_dm"] | -1);
+  EXPECT_EQ(1, on["totals"]["forged"] | -1);
+
+  filter.resetStats();
+  EXPECT_EQ(0u, view().forged_dm_total);
+  EXPECT_TRUE(view().forged_dm) << "clearing the counters keeps the switch";
+}
+
 // ---- airtime gate (`filter air gate`) ----
 
 TEST_F(ExportTest, AirGateIsOffByDefaultAndShowsTheLegalLimit) {

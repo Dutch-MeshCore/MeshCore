@@ -159,7 +159,9 @@ struct MQTTFilterStatsView {
   // made-up hops (`filter forged`); inactive while the list is empty
   uint8_t  forged_listed = 0;                    // hashes on the list
   uint8_t  forged_run = 0;                       // hops from the start that must all be listed
-  uint32_t forged_total = 0;
+  uint32_t forged_total = 0;                     // channel floods only
+  bool     forged_dm = false;                    // `filter forged dm`: direct messages too
+  uint32_t forged_dm_total = 0;                  // direct messages only
 
   // airtime gate (`filter air gate`)
   bool     air_gate_enabled = false;
