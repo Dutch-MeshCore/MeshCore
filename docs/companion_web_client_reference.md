@@ -16,8 +16,10 @@ at once, and each gets every message and its own answers.
 | Board | Build |
 | --- | --- |
 | Heltec V4 | `heltec_v4_companion_radio_web` |
+| Heltec Wireless Tracker V1 and V1.1 | `Heltec_Wireless_Tracker_companion_radio_web` |
 
 These builds have Wi-Fi, and Bluetooth that is off at first. Other companion builds have no page and do not change.
+The Wireless Tracker has less memory: it keeps 150 contacts, and 32 messages for an app that is away.
 
 ## First start
 
@@ -241,10 +243,16 @@ A template holds values and no commands. The page checks each value and makes th
 
 ### Bluetooth, and the screen of the radio
 
-Bluetooth is off at first, because it takes about 100 KB of memory. Turn it on under Settings, on the screen, or with
+Bluetooth is off at first, because it takes about 50 KB of memory. Turn it on under Settings, on the screen, or with
 `set ble.enabled 1`. One app can then connect over Bluetooth, next to the page and an app on port 5000. The PIN is on
 the first page of the screen. The radio remembers the choice. Turning Bluetooth off ends the connection at once, but the
 memory only comes back after a restart.
+
+On a radio with little memory and Bluetooth on, a browser can briefly show "The radio is busy" while another one loads
+the page. It tries again by itself after two seconds.
+
+A phone that was paired with this radio on other firmware can refuse to connect. Let the phone forget the radio in its
+Bluetooth settings, and pair again.
 
 Radios with a screen have a page to switch each of these on or off with a long press: Bluetooth, CAD, the filter and
 the web page. They are the same settings as here.

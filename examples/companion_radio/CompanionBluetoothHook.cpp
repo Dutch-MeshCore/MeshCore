@@ -2,13 +2,13 @@
 #if defined(DMC_COMPANION_WEB) && defined(BLE_PIN_CODE)
 
 #include "CompanionBluetooth.h"
-#include <helpers/esp32/SerialBLEInterface.h>
+#include "CompanionNimBLE.h"
 #include <helpers/ui/ScreenSwitches.h>
 
 // DMC: Bluetooth next to the web client, see CompanionBluetooth.h.
 
 extern MyMesh the_mesh;
-extern SerialBLEInterface bluetooth_interface;
+extern CompanionNimBLE bluetooth_interface;
 
 static bool startBluetooth() {
   if (!CompanionBluetooth::fits(ESP.getFreeHeap(), ESP.getMaxAllocHeap())) {

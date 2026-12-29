@@ -24,7 +24,10 @@ CompanionInterfaces interface_manager;   // DMC: a MultiSerialInterface, or the 
 
 // include bluetooth interface
 #if defined(BLE_PIN_CODE)
-  #ifdef ESP32
+  #if defined(ESP32) && defined(DMC_COMPANION_WEB)
+    #include "CompanionNimBLE.h"   // DMC: less memory, next to Wi-Fi
+    CompanionNimBLE bluetooth_interface;
+  #elif defined(ESP32)
     // include esp32 bluetooth interface
     #include <helpers/esp32/SerialBLEInterface.h>
     SerialBLEInterface bluetooth_interface;

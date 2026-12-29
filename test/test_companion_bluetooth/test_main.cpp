@@ -92,8 +92,9 @@ TEST_F(BluetoothTest, Commands) {
 
 TEST_F(BluetoothTest, RoomForThePage) {
   EXPECT_TRUE(CompanionBluetooth::fits(220 * 1024, 110 * 1024));   // a V4 with the page
-  EXPECT_FALSE(CompanionBluetooth::fits(120 * 1024, 110 * 1024));
-  EXPECT_FALSE(CompanionBluetooth::fits(220 * 1024, 40 * 1024));
+  EXPECT_TRUE(CompanionBluetooth::fits(100 * 1024, 86 * 1024));    // a Wireless Tracker V1 with the page
+  EXPECT_FALSE(CompanionBluetooth::fits(80 * 1024, 70 * 1024));
+  EXPECT_FALSE(CompanionBluetooth::fits(220 * 1024, 30 * 1024));
 }
 
 int main(int argc, char** argv) {

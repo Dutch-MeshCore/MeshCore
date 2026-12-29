@@ -3,7 +3,7 @@
 #include <string.h>
 #include <helpers/BaseSerialInterface.h>
 
-// DMC: Bluetooth that can be switched off and on, in builds with the web client. It takes about 100 KB
+// DMC: Bluetooth that can be switched off and on, in builds with the web client. It takes about 50 KB
 // of memory as soon as it starts, so it only starts when somebody switches it on. Switching it off
 // ends the connection at once, but that memory only comes back with a restart.
 class CompanionBluetooth : public BaseSerialInterface {
@@ -49,9 +49,9 @@ public:
     return Command::Invalid;
   }
 
-  // Free internal memory, and the largest piece of it, that a start needs: about 100 KB, and what the
-  // page needs next to it.
-  static bool fits(size_t free, size_t block) { return free >= 150 * 1024 && block >= 70 * 1024; }
+  // Free internal memory, and the largest piece of it, that a start needs: about 50 KB, and what the
+  // page needs next to it. Without the check a start with too little memory never returns.
+  static bool fits(size_t free, size_t block) { return free >= 88 * 1024 && block >= 40 * 1024; }
 
 private:
   BaseSerialInterface& _link;
