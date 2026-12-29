@@ -77,4 +77,9 @@ struct SNMPFilterTotals {
   // .64 - .65: made-up hops, direct messages
   bool forged_dm = false;                  // `filter forged dm`
   uint32_t forged_dm_drops = 0;
+
+  // .66 - .68: sender and text rules
+  uint8_t sender_rules = 0;                // rules set
+  uint8_t text_rules = 0;
+  uint32_t rules_cut = 0;                  // messages on which not every pattern could be tried
 };

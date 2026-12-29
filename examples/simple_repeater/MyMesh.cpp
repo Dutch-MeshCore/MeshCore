@@ -2601,37 +2601,16 @@ void MyMesh::publishFilterStatsIfDue(uint32_t now) {
   }
   v.path_count = np;
 
-  // sender / text rules and the watch list (strings persist in prefs)
+  // sender / text totals and the watch list (names persist in prefs); the rules
+  // themselves come from FilterExport::fillRules()
   v.sender_total = c.sender;
   v.text_total = c.text;
-  int ns = 0, ntx = 0, nw = 0;
-  const SenderRule* senders = _filter.getSenderRules();
-  const TextRule* texts = _filter.getTextRules();
-  for (int i = 0; i < FILTER_OLD_RULES; i++) {   // the first ones; the view has no room for more
-    if (senders[i].name[0] != '\0') {
-      v.senders[ns].pattern = senders[i].name;
-      v.senders[ns].secs = senders[i].secs;
-      v.senders[ns].prob = senders[i].prob;
-      v.senders[ns].drops = c.sender_slot[i];
-      v.senders[ns].pass = c.sender_pass[i];
-      ns++;
-    }
-    if (texts[i].text[0] != '\0') {
-      v.texts[ntx].pattern = texts[i].text;
-      v.texts[ntx].secs = texts[i].secs;
-      v.texts[ntx].prob = texts[i].prob;
-      v.texts[ntx].drops = c.text_slot[i];
-      v.texts[ntx].pass = c.text_pass[i];
-      ntx++;
-    }
-  }
+  int nw = 0;
   for (int i = 0; i < FILTER_WATCH_COUNT; i++) {
     if (p.watch_channels[i].name[0] == '\0') continue;
     v.watch_private[nw] = p.watch_keylen[i] != 0;   // the key itself is never published
     v.watch[nw++] = p.watch_channels[i].name;
   }
-  v.sender_count = ns;
-  v.text_count = ntx;
   v.watch_count = nw;
 
   // allow exceptions, minimum SNR

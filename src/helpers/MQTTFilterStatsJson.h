@@ -277,6 +277,14 @@ namespace MQTTFilterStatsJson {
     // omitted when empty, as is the watch list.
     if (v.sender_count > 0) addRules(root["senders"].to<JsonArray>(), v.senders, v.sender_count);
     if (v.text_count > 0) addRules(root["texts"].to<JsonArray>(), v.texts, v.text_count);
+    if (v.senders_max > 0) {   // how many there are in all: the lists above show at most 8
+      JsonObject rules = root["rules"].to<JsonObject>();
+      rules["senders"] = v.senders_set;
+      rules["senders_max"] = v.senders_max;
+      rules["texts"] = v.texts_set;
+      rules["texts_max"] = v.texts_max;
+      rules["cut"] = v.rules_cut;
+    }
     if (v.watch_count > 0) {
       JsonArray watch = root["watch"].to<JsonArray>();
       for (int i = 0; i < v.watch_count; i++) watch.add(v.watch[i]);   // persists in prefs

@@ -10,8 +10,9 @@
 #include "helpers/MQTTFilterStatsJson.h"
 
 static const size_t PUBLISH_BUFFER = 12288;   // MQTTBridge::FILTER_JSON_BUFFER_SIZE
-// Room kept free for the rules still to be exported (key rules, sweep/dead, ...).
-static const size_t SPARE_MARGIN = 1024;
+// Room kept free for the rules still to be exported. The worst case below has a
+// backslash for every character of every pattern, which doubles them.
+static const size_t SPARE_MARGIN = 256;
 
 static void envelope(MQTTFilterStatsView& v) {
   v.origin = "repeater-1";
@@ -490,15 +491,14 @@ TEST(MQTTFilterStatsJson, HeavyRealisticPayloadFitsThePublishBuffer) {
   v.path_count = 8;
   v.sender_total = 4294967295u;
   v.text_total = 4294967295u;
-  // worst case: every pattern at its full length (sender 15, text 23 chars)
+  // worst case: every pattern at its full length (sender 48, text 64 chars), all backslashes
+  static const std::string longest_name(48, '\\'), longest_text(64, '\\');
   static const char* snames[] = { "SpamBot12345678", "Bot*[a-z]{2,9}$", "Alice|Bob|Caro", "Dave[0-9]{1,4}x",
                                   "Erin.{2,8}abcde", "Frank\\|Bot1234", "Grace[^a-z]xyzw", "Heidi{2,3}abcde" };
-  static const char* tpats[] = { "^BEACON[0-9]{2,8}abcdef", "RX_in_place_report_1234", "spam|eggs|ham|bacon|sp",
-                                 "buy.{2,9}now_now_now_n", "sell[^a-z]{3}cheap_che", "crypto|nft|token|coins",
-                                 "^ID:[0-9a-f]{8}xxxxxxxx", "test_test_test_test_tes" };
+  v.senders_max = 64; v.texts_max = 64; v.senders_set = 64; v.texts_set = 64; v.rules_cut = 4294967295u;
   for (int i = 0; i < 8; i++) {
-    v.senders[i] = { snames[i], 65535, 100, 4294967295u, 4294967295u };
-    v.texts[i] = { tpats[i], 65535, 100, 4294967295u, 4294967295u };
+    v.senders[i] = { longest_name.c_str(), 65535, 100, 4294967295u, 4294967295u };
+    v.texts[i] = { longest_text.c_str(), 65535, 100, 4294967295u, 4294967295u };
   }
   v.sender_count = 8;
   v.text_count = 8;

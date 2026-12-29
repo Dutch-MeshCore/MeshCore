@@ -538,6 +538,57 @@ TEST_F(ExportTest, ForgedDropsAreExported) {
   EXPECT_EQ(4, view().forged_listed) << "clearing the counters keeps the list";
 }
 
+// Up to 8 rules per kind are published, as ever. When there are more, those that
+// dropped the most, still in the order the filter tries them.
+TEST_F(ExportTest, ManyRulesArePublishedByTheMostDrops) {
+  run("filter on");
+  run("filter rate 5 0 60");
+  for (int i = 0; i < 20; i++) run(("filter text add t" + std::to_string(10 + i) + " 60 90").c_str());
+  run("filter sender add averylongsendername");
+  Counters& c = const_cast<Counters&>(filter.getCounters());
+  c.text_slot[3] = 5;
+  c.text_slot[17] = 9;
+  c.text_pass[17] = 2;
+  c.rules_cut = 6;
+
+  MQTTFilterStatsView v = view();
+  ASSERT_EQ(8, v.text_count);
+  std::string got;
+  for (int i = 0; i < 8; i++) got += std::string(v.texts[i].pattern) + " ";
+  EXPECT_EQ("t10 t11 t12 t13 t14 t15 t16 t27 ", got) << "equal counts: the first ones";
+  EXPECT_EQ(5u, v.texts[3].drops);
+  EXPECT_EQ(9u, v.texts[7].drops);
+  EXPECT_EQ(2u, v.texts[7].pass);
+  EXPECT_EQ(60, v.texts[7].secs);
+  EXPECT_EQ(90, v.texts[7].prob);
+  ASSERT_EQ(1, v.sender_count);
+  EXPECT_STREQ("averylongsendername", v.senders[0].pattern);
+
+  JsonDocument doc;
+  deserializeJson(doc, json());
+  EXPECT_EQ(8u, doc["texts"].size());
+  EXPECT_EQ(1, doc["rules"]["senders"] | -1);
+  EXPECT_EQ(FILTER_SENDER_RULES, doc["rules"]["senders_max"] | -1);
+  EXPECT_EQ(20, doc["rules"]["texts"] | -1);
+  EXPECT_EQ(FILTER_TEXT_RULES, doc["rules"]["texts_max"] | -1);
+  EXPECT_EQ(6, doc["rules"]["cut"] | -1);
+
+  EXPECT_EQ(1, snmp().sender_rules);
+  EXPECT_EQ(20, snmp().text_rules);
+  EXPECT_EQ(6u, snmp().rules_cut);
+}
+
+TEST_F(ExportTest, AFewRulesArePublishedInOrder) {
+  run("filter text add b");
+  run("filter text add a");
+  const_cast<Counters&>(filter.getCounters()).text_slot[1] = 3;
+  MQTTFilterStatsView v = view();
+  ASSERT_EQ(2, v.text_count);
+  EXPECT_STREQ("b", v.texts[0].pattern);
+  EXPECT_STREQ("a", v.texts[1].pattern);
+  EXPECT_EQ(0, v.sender_count);
+}
+
 // `filter forged dm`: a switch and a counter of its own. `forged` stays what it
 // was, channel floods only.
 TEST_F(ExportTest, ForgedDmIsExportedApartFromChannelDrops) {

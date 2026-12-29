@@ -72,6 +72,13 @@ struct MQTTFilterStatsView {
   Rule texts[8] = {};
   int text_count = 0;
 
+  // The lists above show at most 8 rules, those with the most drops.
+  uint8_t senders_set = 0;               // sender rules in use
+  uint8_t senders_max = 0;               // how many this board holds; 0 = the repeater did not say
+  uint8_t texts_set = 0;
+  uint8_t texts_max = 0;
+  uint32_t rules_cut = 0;                // messages on which not every pattern could be tried
+
   // channels the rules may read besides Public
   const char* watch[4] = {};
   bool watch_private[4] = {};            // per watch[] entry: a stored channel key (the key is never published)
