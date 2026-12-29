@@ -747,15 +747,15 @@ const cases = {
     await page.click("[data-view=device]");
     assert.equal(await page.inputValue("#tempFreq"), "915.125");
     assert(await page.isHidden("#tempStop"));
-    await page.selectOption("#tempPreset", "869.618");
+    await page.selectOption("#tempPreset", "869.618,62.5,8,8");
     await page.fill("#tempMinutes", "90");
     await page.click("#tempRadio .primary");
     await page.locator("#tempRadio output").getByText("Temporary radio started.", {exact:true}).waitFor();
-    assert((await localLines(page)).includes("tempradio 869.618,62.5,8,5,90"));
+    assert((await localLines(page)).includes("tempradio 869.618,62.5,8,8,90"));
     for (const view of ["contacts", "channels", "overview", "chats"]) {
       await page.click("[data-view=" + view + "]");
       assert.equal(await page.textContent("#tempNotice strong"), "Temporary radio · 1 h 30 min left");
-      assert.match(await page.textContent("#tempNotice"), /869\.618 MHz · 62\.5 kHz · SF8 · 4\/5\. Messages on the normal settings are missed\./);
+      assert.match(await page.textContent("#tempNotice"), /869\.618 MHz · 62\.5 kHz · SF8 · 4\/8\. Messages on the normal settings are missed\./);
       assert(await page.isVisible("#tempNotice"));
     }
     // The settings that the radio keeps are the same.

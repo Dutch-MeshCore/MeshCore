@@ -4,7 +4,7 @@
 // mock, so that it can run beside the other browser tests:
 //   python scripts/companion_web_mock.py --port 8087 --ws-port 8772 --interval 1000
 process.env.MOCK_URL ??= "http://127.0.0.1:8087";
-const {assert, login, freshRadio, localLines, until, ask, cli, answerOf, runCases} = require("./companion_web_smoke_common.js");
+const {assert, connected, login, freshRadio, localLines, until, ask, cli, answerOf, runCases} = require("./companion_web_smoke_common.js");
 
 const TOOLBOX = "https://toolbox.dutchmeshcore.nl/filter-templates/companion/";
 const template = (name, settings, more = {}) => JSON.stringify({type:"dmc-filter-template", version:1, id:"x", name, description:{en:"About " + name, nl:"Over " + name},
@@ -68,6 +68,138 @@ const cases = {
       await page.waitForTimeout(300);
     }
     assert.equal(await asked(), before + 1);
+  },
+
+  async "a short first screen in Settings"(_, open) {
+    const page = await open({folded:true});
+    await freshRadio(page);
+    await login(page);
+    await page.click("[data-view=device]");
+    const shown = () => page.evaluate(() => [...document.querySelectorAll("#panels :is(input,select,textarea)")].filter(el => el.checkVisibility()).map(el => el.id));
+    const first = ["name", "preset", "scopeName", "wifiName", "wifiPassword", "bleOn", "pin", "filterChoice", "newPassword", "language"];
+    await until(async () => (await shown()).join() === first.join(), "only the first settings");
+    const listed = () => page.locator("#sections button:visible").allTextContents();
+    assert.deepEqual((await listed()).slice(-5), ["Radio and region", "Filter rules and templates", "Contacts and telemetry", "This device", "Management"]);
+    // One step to each group, and the browser remembers it.
+    await page.click("#groupDevice > summary");
+    assert(await page.isVisible("#clock") && await page.isHidden("#localConsole"));
+    assert((await listed()).includes("Clock"));
+    await page.reload();
+    await connected(page);
+    await page.click("[data-view=device]");
+    assert(await page.isVisible("#clock"));
+    await page.click("#groupDevice > summary");
+    assert.equal((await listed()).includes("Clock"), false);
+    // From the list, and from a link elsewhere on the page.
+    await page.click("#sections button:text-is('Management')");
+    await page.click("#sections button:text-is('Local Console')");
+    assert(await page.isVisible("#localCommand"));
+    await page.click("#filterEdit");
+    assert(await page.isVisible("#senderForm"));
+    // A wrong value that is folded away comes in sight.
+    await page.click("#morePosition > summary");
+    await page.fill("#lat", "95");
+    await page.click("#morePosition > summary");
+    assert(await page.isHidden("#lat"));
+    await page.click("#identity .primary");
+    await page.locator("#lat").waitFor();
+    // A phone has one list with all of them.
+    await page.setViewportSize({width:375, height:800});
+    await page.selectOption("#jump", "tuning");
+    assert(await page.isVisible("#airtime"));
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  },
+
+  async "the radio settings of a country"(page) {
+    await freshRadio(page);
+    await login(page);
+    await page.click("[data-view=device]");
+    const names = await page.locator("#preset option").allTextContents();
+    assert.deepEqual(names.slice(0, 2), ["Netherlands, Hungary, Slovakia · 869.618 MHz · SF7",
+      "European Union, United Kingdom, Switzerland, Limburg · 869.618 MHz · SF8"]);
+    assert(names.includes("United States, Canada · 910.525 MHz · SF7"));
+    assert.equal(names.at(-1), "Own values");
+    const values = () => page.evaluate(() => ["freq", "bw", "sf", "cr"].map(id => document.getElementById(id).value).join());
+    // The values of this radio belong to no country.
+    assert.equal(await page.inputValue("#preset"), "");
+    assert(await page.isVisible("#presetNone"));
+    const before = await values();
+    await page.selectOption("#preset", {label:names[0]});
+    assert(await page.isHidden("#presetNone"));
+    assert.equal(await values(), "869.618,62.5,7,5");
+    await page.selectOption("#preset", "");
+    assert.equal(await values(), before);
+    await page.selectOption("#preset", {label:names[0]});
+    await page.fill("#sf", "9");
+    assert.equal(await page.inputValue("#preset"), "");
+    await page.fill("#sf", "7");
+    assert.equal(await page.inputValue("#preset"), "869.618,62.5,7,5");
+    await page.click("#radio .primary");
+    await page.locator("#radio output").getByText("Radio saved.", {exact:false}).waitFor();
+    // 869618 kHz and 62500 Hz.
+    assert.deepEqual(await page.evaluate(() => window.sent.filter(data => data[0] === 11).pop().slice(1, 11)), [242, 68, 13, 0, 36, 244, 0, 0, 7, 5]);
+    await page.reload();
+    await connected(page);
+    await page.click("[data-view=device]");
+    assert.equal(await page.inputValue("#preset"), "869.618,62.5,7,5");
+  },
+
+  async "the filter in one choice"(page) {
+    await freshRadio(page);
+    await toolbox(page, {"spam-dutch-channels.json":template("Dutch", {malformed:true, forgedHops:["011E", "0490"]})});
+    await open(page);
+    const choice = () => page.inputValue("#filterChoice"), says = text => page.locator("#filterQuick output").getByText(text, {exact:true}).waitFor();
+    const ready = () => page.locator("#filterChoice:enabled").waitFor();
+    const save = () => page.click("#filterQuick .primary");
+    await ready();
+    assert.equal(await choice(), "off");
+    // The latest list of the Toolbox.
+    await page.selectOption("#filterChoice", "spam-dutch-channels");
+    assert.match(await page.textContent("#filterAbout"), /made-up hops/);
+    await save();
+    await says("Filter saved.");
+    const orders = async () => (await localLines(page)).filter(line => / (add|on|run \d|off|reset|dryrun \w+|age \d+)\b/.test(line));
+    assert.deepEqual(await orders(), ["filter reset", "filter malformed on", "filter forged run 3", "filter forged add 011E,0490", "filter on"]);
+    assert.equal(await choice(), "spam-dutch-channels");
+    await page.reload();
+    await connected(page);
+    await page.click("[data-view=device]");
+    await ready();
+    assert.equal(await choice(), "spam-dutch-channels");
+    // Without internet the list of the firmware does, and no question is asked: these rules are not the user's.
+    await page.selectOption("#filterChoice", "spam-persona-names");
+    await save();
+    await says("Filter saved, with the list from this firmware. With internet you get the latest list.");
+    assert.equal(await page.locator("#senderRules code").count(), 6);
+    assert.equal(await choice(), "spam-persona-names");
+    // Another browser knows that list too.
+    await page.evaluate(() => localStorage.removeItem("filterChoice"));
+    // A rule of one's own.
+    await page.fill("#senderPattern", "Mine");
+    await page.click("#senderForm button");
+    await page.locator("#senderRules code").getByText("Mine", {exact:true}).waitFor();
+    assert.equal(await choice(), "own");
+    await page.selectOption("#filterChoice", "broken-and-late");
+    await save();
+    await page.click("dialog[open] #cancelAction, dialog[open] button:text-is('Cancel')");
+    await until(async () => await choice() === "own", "nothing changed");
+    assert.equal(await page.locator("#senderRules code").count(), 7);
+    // Off keeps them, and on again too.
+    for (const [id, text] of [["off", "The filter is off. Your rules stay on the radio."], ["own", "Filter saved."]]) {
+      await page.selectOption("#filterChoice", id);
+      await save();
+      await says(text);
+      assert.equal(await choice(), id);
+      assert.equal(await page.locator("#senderRules code").count(), 7);
+    }
+    await page.selectOption("#filterChoice", "broken-and-late");
+    await save();
+    await page.click("#approve");
+    await says("Filter saved, with the list from this firmware. With internet you get the latest list.");
+    assert.equal(await page.inputValue("#filterAge"), "60");
+    assert.equal(await page.locator("#senderRules code").count(), 0);
+    assert.equal(await choice(), "broken-and-late");
+    await freshRadio(page);
   },
 
   async "a template from the Toolbox"(page) {

@@ -120,16 +120,17 @@ function templateRows({malformed, ageMins, senders, texts, signatures, allows, p
   ].filter(([, value]) => value);
 }
 
+async function fetchTemplate(name, wait = 15000) {
+  const response = await fetch(TEMPLATES + name, {credentials:"omit", referrerPolicy:"no-referrer", cache:"no-cache", signal:AbortSignal.timeout(wait)});
+  if (!response.ok) throw Error(String(response.status));
+  return response.text();
+}
+
 // The templates of the Toolbox, asked for only when the user wants them. One that does not load is left out.
 async function fetchTemplates() {
-  const get = async name => {
-    const response = await fetch(TEMPLATES + name, {credentials:"omit", referrerPolicy:"no-referrer", cache:"no-cache", signal:AbortSignal.timeout(15000)});
-    if (!response.ok) throw Error(String(response.status));
-    return response.text();
-  };
   try {
-    const names = JSON.parse(await get("index.json")).templates.filter(name => /^[a-z0-9-]+\.json$/.test(name)).slice(0, 40);
-    const all = await Promise.allSettled(names.map(async name => readTemplate(await get(name))));
+    const names = JSON.parse(await fetchTemplate("index.json")).templates.filter(name => /^[a-z0-9-]+\.json$/.test(name)).slice(0, 40);
+    const all = await Promise.allSettled(names.map(async name => readTemplate(await fetchTemplate(name))));
     const found = all.filter(one => one.status === "fulfilled").map(one => one.value);
     if (found.length) return found;
   } catch {}

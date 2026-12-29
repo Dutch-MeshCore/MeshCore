@@ -5,6 +5,7 @@
 import base64
 import gzip
 import hashlib
+import json
 import io
 import os
 from pathlib import Path
@@ -82,6 +83,13 @@ def inputs_hash():
     return digest.hexdigest()
 
 
+def by_language(source):
+    """words.js with a list for each language instead of a row for each text, which packs 2 KB smaller."""
+    start, end = source.index("[\n"), source.rindex("];") + 1
+    columns = json.dumps(list(zip(*json.loads(source[start:end]))), ensure_ascii=False, separators=(",", ":"))
+    return source[:start] + "(all => all[0].map((_, i) => all.map(one => one[i])))(" + columns + ")" + source[end:]
+
+
 def shipped_page():
     sys.path.insert(0, str(ROOT / "scripts"))
     try:
@@ -91,6 +99,8 @@ def shipped_page():
     page = (SOURCE / "index.html").read_text(encoding="utf8")
     for marker, (name, tag) in ASSETS.items():
         content = (SOURCE / name).read_text(encoding="utf8")
+        if name == "words.js":
+            content = by_language(content)
         if page.count(marker) != 1 or "</" + tag in content.lower():
             raise ValueError("Cannot inline " + name)
         page = page.replace(marker, f"<{tag}>\n{content}\n</{tag}>")

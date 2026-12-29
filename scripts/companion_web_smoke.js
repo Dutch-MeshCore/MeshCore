@@ -1424,6 +1424,8 @@ async function test(browser) {
   browser.newPage = async options => {
     const page = await newPage(options);
     await page.addInitScript(() => { try { localStorage.setItem("aboutData", "read"); } catch {} });
+    // Everything in Settings unfolded. companion_web_smoke_status.js has the folds.
+    await page.addInitScript(() => { try { localStorage.setItem("open", '["morePosition","moreRadio","moreSave","groupRadio","groupFilter","groupContacts","groupDevice","groupTools"]'); } catch {} });
     return page;
   };
   try {

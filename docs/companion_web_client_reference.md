@@ -39,8 +39,10 @@ app that is away. The other boards keep 350 contacts and 256 messages.
    password and the address.
 2. Join that network with a phone. The phone may warn that there is no internet: stay connected.
 3. Open the address on the screen, `http://192.168.4.1`.
-4. Go to Settings, Wi-Fi. Enter the name and password of your network, save, and reboot the radio
-   from the page.
+4. Go to Settings, Wi-Fi. Enter the name and password of your network, save, and press Reboot next
+   to it.
+5. Still in Settings, choose your country under Radio Settings. Nodes only hear each other on the
+   same settings.
 
 The radio then joins your network and its own one is gone. Its screen shows the new address.
 `http://dmc-companion.local` works too on most devices.
@@ -97,8 +99,10 @@ everyone on the network can ask for it, as an app on port 5000 always could.
 | Temporary Radio | Other radio settings for 1 minute up to 7 days, under Settings. The radio goes back by itself. A bar above every page shows the time left and has a button to go back now, also when another app started it. Until then you miss the messages on your normal settings. Only with firmware that has `tempradio`. |
 | Status | How this radio is doing, on one page: battery, how long it is on, how busy the air is, noise, last signal, sending time, packets, time on air, the busiest senders, network, memory and what the filter hid. The numbers follow every 10 seconds while the page is open. |
 | History | Graphs on the Status page of the last hour, day, 7 days and 30 days, see below. |
+| Radio Settings | A list of countries with the settings that are used there, from the list of the MeshCore apps. "Own values" opens the frequency, bandwidth, spreading factor and coding rate. |
 | Default Region | The region that your messages carry, such as `nl-nh`. The name is enough: the key follows from it, as on a repeater. Names that start with `$` (private regions) are refused: repeaters cannot store a key for them yet. |
-| Message Filter | The [receive filter](companion_filter_reference.md) as a form, with counters. "My signatures" are rules with several conditions: a message is hidden only when all of them match. |
+| Message Filter | One choice of what to hide, see below. |
+| Filter Rules | Under Advanced: the [receive filter](companion_filter_reference.md) as a form, with counters. "My signatures" are rules with several conditions: a message is hidden only when all of them match. |
 | Filter Templates | Ready-made filter settings, see below. |
 | Screen and Buzzer, GPS, Battery | Forms for the board itself, under Settings. The page asks for them when you open Settings and shows only what the radio answers. See below. |
 | Save and Restore | The settings of the radio as a file, see below. |
@@ -225,9 +229,35 @@ only shows when the radio gives its value.
 packets, counted while the page is open. After a day the count starts again when you open the page. Copies through several repeaters count once. "Repeaters heard
 directly" counts the last hop of each flood packet, and adverts that came straight from a repeater.
 
+### The Settings page
+
+The first screen has what most people need: name, country, region, Wi-Fi, Bluetooth, message filter, web
+password, language, and Save and Restore. Everything else is under Advanced, in five groups that open with
+one tap: Radio and region, Filter rules and templates, Contacts and telemetry, This device, and
+Management. The browser remembers which groups are open. The list at the side, or "Jump to…" on a phone,
+goes to any part and opens its group.
+
+### Message filter
+
+Under Message Filter you choose what the radio hides:
+
+| Choice | Hides |
+| ------ | ----- |
+| Nothing, the filter is off | Nothing. Your rules stay on the radio. |
+| Broken and late messages | Damaged text, and messages more than an hour old or ahead. |
+| Known spam names | The names that the Dutch spam uses. |
+| Spam on the Dutch channels | Those names, damaged text, two patterns of spam text, and made-up hops. |
+| My own rules | What you made yourself under Filter Rules. |
+
+The second, third and fourth choice are templates of the Toolbox. "Save filter" loads the latest version. Without
+internet the page uses the copy in the firmware, and says so. A choice replaces the rules on the radio. When
+those are your own, the page asks first.
+
+The filter works on this radio only. It keeps your own chats readable, and does not make the mesh quieter.
+
 ### Filter templates
 
-In Settings, Filter Templates, "Get templates" loads the templates for companions from the
+In Settings, Advanced, Filter Templates, "Get templates" loads the templates for companions from the
 [DutchMeshCore Toolbox](https://toolbox.dutchmeshcore.nl/#/filter-templates). The phone or computer
 with the page needs internet for that, the radio does not. Nothing is asked from the Toolbox before
 you press the button.

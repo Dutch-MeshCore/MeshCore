@@ -89,7 +89,7 @@ const cases = {
       eye.click();
       return input.id + " " + types.join(" ");
     }));
-    assert.deepEqual(eyes, ["password", "remotePassword", "pin", "wifiPassword", "snmpCommunity", "newPassword", "secret"]
+    assert.deepEqual(eyes, ["password", "remotePassword", "wifiPassword", "pin", "newPassword", "snmpCommunity", "secret"]
       .map(id => id + " password text Hide password Show"));
     assert.equal(await page.getAttribute("#pin", "type"), "text");
     await page.click("[data-view=chats]");

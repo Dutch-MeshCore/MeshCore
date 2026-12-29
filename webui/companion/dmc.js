@@ -117,14 +117,36 @@ async function filterSwitches(cli) {
 
 // The whole filter with the names and the order of a template, and whether it only counts.
 async function readFilter(cli) {
-  const {on, dry, malformed, age, first} = await filterSwitches(cli);
-  const rules = {};
+  const switches = await filterSwitches(cli), rules = {};
   for (const kind of RULE_KINDS) rules[kind] = await filterRules(cli, kind);
-  const {hashes, run} = await forgedHops(cli);
+  return wholeFilter(switches, rules, await forgedHops(cli));
+}
+
+function wholeFilter({on, dry, malformed, age, first}, rules, {hashes, run}) {
   const pattern = rule => rule.pattern, timed = ({pattern, secs, share}) => ({pattern, secs, prob:share});
   return {enabled:on, malformed, ageMins:age, pathFirst:first, senders:rules.sender.map(timed), texts:rules.text.map(timed),
     signatures:rules.sig.map(pattern), allows:rules.allow.map(pattern), paths:rules.path.map(pattern), keyRules:rules.key.map(({pattern, secs}) => ({prefix:pattern, secs})),
     forgedHops:hashes, forgedRun:run, dry};
+}
+
+// The ready-made choices as this firmware has them, for a page without internet. The Toolbox has the latest of each.
+const NAMES_NL = ["DeBaron*", "VluggeJapie*", "Robin[0-9]*", "ClownBassie*", "Adriaan[0-9]*", "B2-[0-9]*"].map(pattern => ({pattern}));
+const FILTER_CHOICES = {
+  "broken-and-late":{enabled:true, malformed:true, ageMins:60},
+  "spam-persona-names":{enabled:true, senders:NAMES_NL},
+  "spam-dutch-channels":{enabled:true, malformed:true, senders:NAMES_NL, texts:[{pattern:"\\s\\s$"}, {pattern:"^[^!-~]{9,64}$"}],
+    forgedHops:FORGED_NL.split(/,\s*/)}
+};
+
+// Equal for filters that do the same.
+const filterPrint = filter => JSON.stringify([!!filter.dry, filter.malformed, filter.ageMins, filter.pathFirst, filter.forgedHops.length && filter.forgedRun,
+  ...["senders", "texts", "signatures", "allows", "paths", "keyRules", "forgedHops"].map(kind => filter[kind].map(rule => JSON.stringify(rule)).sort())]);
+const hasRules = filter => ["senders", "texts", "signatures", "allows", "paths", "keyRules", "forgedHops"].some(kind => filter[kind].length);
+// Which choice the radio has. last: {id, print} of the one that this browser set, for a list that changed since.
+function filterChoice(filter, last) {
+  const print = filterPrint(filter);
+  if (last?.print === print && FILTER_CHOICES[last.id]) return last.id;
+  return Object.keys(FILTER_CHOICES).find(id => filterPrint(filterSettings(FILTER_CHOICES[id], () => {}).settings) === print) || "own";
 }
 
 // Returns what loads the panels. Settings calls it when the user opens them, so that they do not slow a connection down.
@@ -141,8 +163,24 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
   // ---- Receive filter
   const RULES = 8;
   const filter = filterSummary(await probe("filter") || "");
-  $("messageFilter").hidden = $("filterTemplates").hidden = !filter;
-  const known = {};
+  $("filterQuick").hidden = $("messageFilter").hidden = $("filterTemplates").hidden = !filter;
+  const known = {}, full = {};
+
+  const lastChoice = () => { try { return JSON.parse(localStorage.getItem("filterChoice")); } catch {} };
+  const aboutChoice = () => $("filterAbout").textContent = {
+    "broken-and-late":T`Hides damaged messages, and messages more than an hour old or ahead. Senders with a wrong clock go missing too.`,
+    "spam-persona-names":T`Hides the names that the Dutch spam uses, such as DeBaron and VluggeJapie.`,
+    "spam-dutch-channels":T`Hides those names, damaged messages, and messages with made-up hops. Now and then a real sender goes missing too.`,
+    own:T`Uses the rules that you made yourself.`
+  }[$("filterChoice").value] || "";
+  const nowFilter = () => wholeFilter(full.switches, full, full.forged);
+  function showChoice() {
+    if (!full.switches || !full.forged || RULE_KINDS.some(kind => !full[kind])) return;
+    $("filterChoice").value = full.switches.on ? filterChoice(nowFilter(), lastChoice()) : "off";
+    $("filterChoice").disabled = false;
+    aboutChoice();
+    $("filterHidden").textContent = full.switches.on ? T`Hidden: ${full.switches.counts.reduce((sum, [, count]) => sum + Number(count), full.forged.hidden)}` : "";
+  }
 
   function ruleRow(kind, rule) {
     const name = rule.slot ? signatureText(rule.pattern) : patternIn(rule.pattern), row = element("li", ""), text = element("div", "", "grow");
@@ -168,6 +206,7 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
   async function loadRules(kind) {
     const rules = await filterRules(cli, kind);
     if (!isCurrent()) return;
+    full[kind] = rules;
     known[kind] = rules.map(rule => rule.pattern);
     const list = $(kind + "Rules"), rows = rules.map(rule => ruleRow(kind, rule));
     list.replaceChildren(...rows.map(([row]) => row));
@@ -176,6 +215,7 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
     if (!rows.length) list.append(element("li", T`No rules.`, "none"));
     $(kind + "Form").hidden = rules.length >= RULES;
     $(kind + "Full").hidden = rules.length < RULES;
+    showChoice();
   }
 
   const FORGED = 128;
@@ -185,17 +225,21 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
     const hidden = Number((await cli("filter stats forged")).match(/dropped (\d+)/)?.[1] || 0);
     if (!isCurrent()) return;
     known.forged = hashes;
+    full.forged = {hashes, run, hidden};
     $("forgedRun").value = run;
     $("forgedCount").textContent = (hashes.length ? T`${hashes.length} of ${FORGED} places in use.` : T`No hashes.`) +
       " " + T`Hidden: ${hidden}`;
     $("forgedWarning").textContent = T`These are real repeaters, so a real sender whose route starts with ${run} of them is hidden too.`;
     $("forgedList").textContent = hashes.join(" ");
     $("forgedClear").hidden = !hashes.length;
+    showChoice();
     return hidden;
   }
 
   async function loadFilter() {
-    const {on, dry, counts, malformed, age, first} = await filterSwitches(cli), madeUp = await loadForged();
+    const switches = await filterSwitches(cli), {on, dry, counts, malformed, age, first} = switches;
+    full.switches = switches;
+    const madeUp = await loadForged();
     if (!isCurrent()) return;
     $("filterOn").checked = on;
     $("filterMalformed").checked = malformed;
@@ -210,6 +254,39 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
 
   if (filter) {
     loaders.push(loadFilter);
+    $("filterChoice").disabled = true;
+    $("filterChoice").onchange = aboutChoice;
+    bind("filterQuick", async () => {
+      const id = $("filterChoice").value, start = FILTER_CHOICES[id];
+      if ($("filterChoice").disabled) throw Error(T`Wait for the current operation to finish, then try again.`);
+      if (!start) {
+        await cli("filter " + (id === "own" ? "on" : "off"));
+        await loadFilter();
+        if (id === "off") return T`The filter is off. Your rules stay on the radio.`;
+        return hasRules(nowFilter()) ? T`Filter saved.` : T`The filter is on, but it has no rules yet.`;
+      }
+      const now = nowFilter();
+      if (hasRules(now) && filterChoice(now, lastChoice()) === "own" &&
+        !await confirmAction(T`This replaces the filter rules that are on this radio now. To keep them, save them first with Save and Restore.`, T`Replace rules`)) return showChoice();
+      let settings, latest = true;
+      try {
+        settings = readTemplate(await fetchTemplate(id + ".json", 5000)).settings;
+      } catch {
+        latest = false;
+        settings = filterSettings(start, () => {}).settings;
+      }
+      if (!isCurrent()) return;
+      const lines = templateLines(settings, {sender:[], text:[], sig:[], allow:[], path:[], key:[], forged:[]});
+      try {
+        await cli("filter reset");
+        for (const line of lines) await cli(line);
+      } finally {
+        if (isCurrent()) await loadFilter();
+      }
+      try { localStorage.setItem("filterChoice", JSON.stringify({id, print:filterPrint(nowFilter())})); } catch {}
+      showChoice();
+      return latest ? T`Filter saved.` : T`Filter saved, with the list from this firmware. With internet you get the latest list.`;
+    });
     bind("filterMain", async () => {
       const age = $("filterAge").value;
       await cli("filter malformed " + ($("filterMalformed").checked ? "on" : "off"));

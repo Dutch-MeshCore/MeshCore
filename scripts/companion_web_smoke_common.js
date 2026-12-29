@@ -95,6 +95,11 @@ const blockStorage = page => page.addInitScript(() => {
   sessionStorage.setItem("aboutData", "read");   // else its window comes back at every visit
 });
 
+// Everything in Settings unfolded, as this browser would remember it. The cases of the folds themselves start without.
+const unfolded = context => context.addInitScript(() => {
+  try { if (localStorage.getItem("open") === null) localStorage.setItem("open", '["morePosition","moreRadio","moreSave","groupRadio","groupFilter","groupContacts","groupDevice","groupTools"]'); } catch {}
+});
+
 // Raw frames to the mock, without the page's link. Takes a browser place while it runs.
 // Returns the reply frames of each request.
 async function ask(page, frames) {
@@ -164,6 +169,7 @@ async function runCases(cases) {
     const open = async options => {
       const context = await browser.newContext({viewport:{width:1280, height:800}, ...options});
       if (!options?.firstVisit) await context.addInitScript(() => { try { localStorage.setItem("aboutData", "read"); } catch {} });
+      if (!options?.folded) await unfolded(context);
       context.on("page", watch);
       contexts.push(context);
       return context.newPage();

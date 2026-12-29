@@ -30,7 +30,51 @@ function statusRows({remote, core = remote, radio = remote, packets = remote}) {
   return device.concat(traffic);
 }
 
-const radioPreset = freq => freq && {freq, bw:62.5, sf:freq === "910.525" ? 7 : 8, cr:5};
+// The radio settings per country, from the list of the MeshCore apps (api.meshcore.nz/api/v1/config).
+const RADIOS = `NL,HU,SK 869.618 62.5 7 5
+EU,GB,CH 869.618 62.5 8 8 Limburg
+CZ 869.432 62.5 7 5
+PT 869.618 62.5 7 6
+PT 433.375 62.5 9 6
+EU 433.65 62.5 8 8
+EU 433.65 250 11 5
+US,CA 910.525 62.5 7 5
+US 927.875 62.5 7 5 Southern California
+CR 910.525 125 11 5
+BR 923.125 62.5 8 8 South Australia, Western Australia
+AU 923.125 62.5 8 5 Queensland
+AU 916.575 62.5 7 7
+AU 915.075 125 9 5
+AU 915.8 250 10 5
+NZ 917.375 62.5 7 5
+NZ 917.375 250 11 5 Gisborne
+TH 921 62.5 7 5
+VN 920.25 62.5 8 5`;
+
+// Fills a list of countries and keeps it in step with its four fields. start: the values of the radio itself.
+function setupPreset(select, fields, start, changed) {
+  const country = new Intl.DisplayNames(T.locale, {type:"region"});
+  const rows = RADIOS.split("\n").map(row => {
+    const [, codes, freq, bw, sf, cr, place] = row.match(/^(\S+) (\S+) (\S+) (\S+) (\S+) ?(.*)$/);
+    return [[...codes.split(",").map(code => country.of(code)), ...(place ? [place] : [])].join(", ") + " · " + freq + " MHz · SF" + sf, [freq, bw, sf, cr].join()];
+  });
+  // The Netherlands first, the rest by name.
+  const [ours, limburg, ...others] = rows;
+  select.replaceChildren(...[ours, limburg, ...others.sort((a, b) => a[0].localeCompare(b[0], T.locale)), [T`Own values`, ""]].map(row => new Option(...row)));
+  const show = () => {
+    const now = fields.map(field => Number(field.value)).join();
+    select.value = rows.some(([, value]) => value === now) ? now : "";
+    changed?.(select.value);
+  };
+  for (const field of fields) field.oninput = show;
+  select.onchange = () => {
+    const own = !select.value, values = own ? start : select.value.split(",");
+    fields.forEach((field, i) => field.value = values[i]);
+    show();
+    if (own) changed?.("", true);
+  };
+  show();
+}
 
 async function setupSettings({link, device, self, firmware, $, element, readings, now, clearHistory, confirmAction, notice, isCurrent, app}) {
   const {cmd} = Companion;
@@ -38,8 +82,8 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   const version = device.version;
   const check = id => $(id).checked;
   const panels = $("panels");
-  for (const panel of panels.children) {
-    if (["localConsole","messageFilter","filterTemplates","wifi","clock","firmwareUpdate","snmp","tempRadio","screen","gps","battery"].includes(panel.id)) {
+  for (const panel of panels.querySelectorAll(".panel")) {
+    if (["localConsole","filterQuick","messageFilter","filterTemplates","wifi","clock","firmwareUpdate","snmp","tempRadio","screen","gps","battery"].includes(panel.id)) {
       // The last three show up when the radio answers.
       panel.hidden = version < 14 || ["screen","gps","battery"].includes(panel.id);
       continue;
@@ -300,14 +344,10 @@ async function setupSettings({link, device, self, firmware, $, element, readings
     return T`Public info saved.`;
   });
 
-  $("preset").value = "";
-  $("preset").onchange = () => {
-    const choice = $("preset").value;
-    if (!choice) return;
-    const values = choice === "current" ? self : radioPreset(choice);
-    for (const key of ["freq","bw","sf","cr"]) $(key).value = values[key];
-    $("preset").value = "";
-  };
+  setupPreset($("preset"), ["freq","bw","sf","cr"].map($), [self.freq, self.bw, self.sf, self.cr], (value, own) => {
+    $("presetNone").hidden = !!value;
+    if (own) $("moreRadio").open = true;
+  });
   $("power").max = self.maxPower;
   $("pathMode").parentElement.hidden = device.pathMode === undefined;
   $("pathMode").value = device.pathMode;
@@ -485,23 +525,60 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   };
   $("endSession").onclick = () => $("logout").click();
   bind("clear", clearHistory);
+  // Opens what a field or a panel is folded in.
+  const unfold = el => { while (el = el.parentElement?.closest("details")) el.open = true; };
   function jump(panel) {
+    unfold(panel);
     panel.scrollIntoView({block:"start"});
-    panel.querySelector("h3").focus({preventScroll:true});
+    panel.querySelector("h3, summary").focus({preventScroll:true});
   }
+  $("filterEdit").onclick = () => jump($("messageFilter"));
+  $("wifiReboot").onclick = () => $("reboot").click();
+  // A field that is not right cannot be shown while it is folded away.
+  panels.addEventListener("invalid", event => unfold(event.target), true);
+
+  // The browser keeps which parts are open.
+  const folds = [...panels.querySelectorAll("details")];
+  try {
+    const open = JSON.parse(localStorage.getItem("open")) || [];
+    for (const fold of folds) fold.open = open.includes(fold.id);
+  } catch {}
+  for (const fold of folds) fold.ontoggle = () => {
+    try { localStorage.setItem("open", JSON.stringify(folds.filter(one => one.open).map(one => one.id))); } catch {}
+    showSections();
+    highlight();
+  };
+  const showSections = () => { for (const button of $("sections").children) button.hidden = !!button.group && !button.group.open; };
   function listPanels() {
     $("sections").replaceChildren();
     $("jump").replaceChildren(new Option(T`Jump to…`, ""));
-    for (const panel of panels.children) {
-      if (panel.hidden) continue;
-      const title = panel.querySelector("h3");
+    const add = (panel, title, group, list) => {
       const shortcut = element("button", title.textContent);
       title.tabIndex = -1;
-      shortcut.panel = panel;
-      shortcut.onclick = () => jump(panel);
+      Object.assign(shortcut, {panel, group, onclick:() => jump(panel)});
+      if (group) shortcut.className = "sub";
       $("sections").append(shortcut);
-      $("jump").add(new Option(title.textContent, panel.id));
+      list.append(new Option(title.textContent, panel.id));
+    };
+    for (const part of panels.children) {
+      if (part.matches(".panel")) {
+        if (!part.hidden) add(part, part.querySelector("h3"), null, $("jump"));
+      } else if (part.matches(".group")) {
+        const inside = [...part.querySelectorAll(".panel")].filter(panel => !panel.hidden), list = document.createElement("optgroup");
+        part.hidden = !inside.length;
+        if (part.hidden) continue;
+        const title = part.querySelector("summary"), shortcut = element("button", title.textContent);
+        list.label = title.textContent;
+        Object.assign(shortcut, {panel:part, onclick() {
+          part.open = true;
+          jump(part);
+        }});
+        $("sections").append(shortcut);
+        for (const panel of inside) add(panel, panel.querySelector("h3"), part, list);
+        $("jump").append(list);
+      }
     }
+    showSections();
   }
   listPanels();
   $("jump").onchange = () => {
@@ -510,7 +587,7 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   };
   function highlight() {
     const top = panels.getBoundingClientRect().top + 32;
-    const links = [...$("sections").children];
+    const links = [...$("sections").children].filter(button => !button.hidden);
     const atEnd = panels.scrollTop + panels.clientHeight >= panels.scrollHeight - 1;
     let current = links[0];
     for (const button of links) {

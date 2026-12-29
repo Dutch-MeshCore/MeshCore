@@ -58,11 +58,7 @@ async function setupTempRadio({link, read, bind, $, self, notice, isCurrent}) {
   const fields = {tempFreq:"freq", tempBw:"bw", tempSf:"sf", tempCr:"cr"};
   for (const id in fields) $(id).value = self[fields[id]];
   $("tempMinutes").value = 60;
-  $("tempPreset").replaceChildren(...[...$("preset").options].filter(option => option.value !== "current").map(option => option.cloneNode(true)));
-  $("tempPreset").onchange = () => {
-    const values = radioPreset($("tempPreset").value);
-    for (const id in fields) if (values) $(id).value = values[fields[id]];
-  };
+  setupPreset($("tempPreset"), Object.keys(fields).map($), Object.values(fields).map(name => self[name]));
   bind("tempRadio", async () => {
     const [freq, bw, sf, cr, minutes] = [...Object.keys(fields), "tempMinutes"].map(id => Number($(id).value));
     await cli("tempradio " + [freq, bw, sf, cr, minutes].join());
