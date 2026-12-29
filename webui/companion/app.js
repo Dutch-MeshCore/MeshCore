@@ -233,10 +233,13 @@
         // A push can hold what somebody sent over the mesh. One that makes no sense must not end the connection.
         const pushed = new Uint8Array(event.data)[0] >= 128;
         try {
-          const data = long.join(event.data);
+          const data = long.join(event.data, performance.now()), at = Date.now() - long.late;
           if (!data) return this.watch();
           const frame = parse(data);
-          if (frame.code === 0x88) sampler?.heard.hear(data,Date.now(),contacts.values());
+          if (frame.code === 0x88) {
+            frame.at = at;
+            sampler?.heard.hear(data,at,contacts.values());
+          }
           if (frame.line !== undefined) return this.update(frame.line);
           if (this.updating) this.update();
           this.watch();
@@ -515,7 +518,7 @@
 
     push(frame) {
       if (frame.code === 0x88) {
-        packetLog.add(frame.raw);
+        packetLog.add(frame.raw, frame.at);
         if (!frame.rx) return;
         const at = Date.now();
         frame.rx.region = regions.find(frame.rx);

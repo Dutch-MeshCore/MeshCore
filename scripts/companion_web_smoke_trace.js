@@ -398,14 +398,38 @@ const cases = {
     await radio({hears:long});
     await packetRow(page, 0).getByText("Channel message", {exact:true}).waitFor();
     assert.match(await packetRow(page, 0).innerText(), /-2\.75 dB · -95 dBm[\s\S]*a571 → Summit 0202 → 6ba1 · 255 bytes/);
+    // Firmware with long packets and without the time.
+    await radio({rx_log:1});
+    await page.reload();
+    await connected(page);
+    await openLog(page);
+    await radio({hears:long});
+    await until(async () => await page.locator("#packetRows button").count() === 2, "a second long packet");
     // Older firmware refuses the question, and the page works as before.
-    await radio({parts:false});
+    await radio({rx_log:0});
     await page.reload();
     await connected(page);
     await openLog(page);
     await radio({hears:long});
     await radio({hears:"8807a6"});
-    await until(async () => await page.locator("#packetRows button").count() === 2, "the long packet of before and a new one");
+    await until(async () => await page.locator("#packetRows button").count() === 3, "the long packets of before and a new one");
+  },
+
+  // It waited in the radio for the connection: the list has the time that the radio heard it.
+  async "a packet that comes late"(page) {
+    await enter(page);
+    await openLog(page);
+    const seconds = async () => {
+      const [h, m, s] = (await packetRow(page, 0).locator("time").textContent()).match(/\d\d/g).map(Number);
+      return h * 3600 + m * 60 + s;
+    };
+    await radio({hears:"150001"});
+    await until(async () => await page.locator("#packetRows button").count() === 1, "a packet at once");
+    const first = await seconds();
+    await radio({hears:"150002", late:25});
+    await until(async () => await page.locator("#packetRows button").count() === 2, "a packet that was late");
+    const age = (first - await seconds() + 86400) % 86400;
+    assert(age >= 20 && age <= 25, `the late packet is ${age} s before the other one`);
   },
 
   async "what was heard stays when the page loads again"(page) {

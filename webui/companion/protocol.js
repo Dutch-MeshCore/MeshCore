@@ -249,7 +249,7 @@ const Companion = (() => {
     stats: type => bytes(56, type),
     samples: first => bytes(56, 208, word(first)),
     // For this connection, until the next start().
-    longPackets: () => bytes(56, 209, 1),
+    longPackets: () => bytes(56, 209, 3),
     telemetry: () => bytes(39, 0, 0, 0),
     login: (key, password) => bytes(26, unhex(key,32), password === "" ? [] : text(password,15)),
     logout: key => bytes(29, unhex(key,32)),
@@ -353,25 +353,43 @@ const Companion = (() => {
     }
   };
 
-  // The radio sends a packet of more than 170 bytes in parts, see docs/companion_rx_log_reference.md.
+  // The radio sends each packet with the time that it heard it, and a long one in parts. Other firmware does less, see
+  // docs/companion_rx_log_reference.md.
   class LongPackets {
-    // The bytes of a frame. A long packet looks like any other (code 0x88), and there is none until its last part.
-    join(data) {
-      const b = new Uint8Array(data);
-      if (b[0] !== 0xd1) return b;
-      const number = b[3], size = b[4], at = b[5];
-      if (at === 0) this.part = {number, frame:new Uint8Array(3 + size), next:0};
+    // The bytes of a frame that came in at `at`, in ms. A packet looks like any other (code 0x88), and there is none until
+    // its last part. After that `late` is how many ms ago the radio heard it.
+    join(data, at) {
+      const b = new Uint8Array(data), timed = b[0] === 0xd2, head = timed ? 10 : 6;
+      const time = i => new DataView(b.buffer, b.byteOffset).getUint32(i, true);
+      this.late = 0;
+      if (b[0] === 24 && b[1] === 209 && b.length >= 8) {
+        this.least = undefined;
+        this.clock(time(4), at);
+      }
+      if (b[0] !== 0xd1 && !timed) return b;
+      const number = b[3], size = b[4], from = b[5];
+      if (from === 0) this.part = {number, frame:new Uint8Array(3 + size), next:0};
       const part = this.part;
-      if (b.length < 7 || !part || part.number !== number || part.next !== at || at + b.length - 6 > size) {
+      if (b.length <= head || !part || part.number !== number || part.next !== from || from + b.length - head > size) {
         this.part = undefined;
         return;
       }
-      if (at === 0) part.frame.set([0x88, b[1], b[2]]);
-      part.frame.set(b.subarray(6), 3 + at);
-      part.next += b.length - 6;
+      if (timed) this.clock(time(6), at);
+      if (from === 0) part.frame.set([0x88, b[1], b[2]]);
+      part.frame.set(b.subarray(head), 3 + from);
+      part.next += b.length - head;
       if (part.next < size) return;
       this.part = undefined;
       return part.frame;
+    }
+
+    // The quickest frame tells how the two clocks lie. They can run apart by 100 ppm.
+    clock(ms, at) {
+      const first = this.least === undefined, now = first ? ms : this.ms + (ms - this.ms | 0), lag = at - now;
+      this.least = first ? lag : Math.min(lag, this.least + (at - this.at) * 1e-4);
+      this.ms = now;
+      this.at = at;
+      this.late = lag - this.least;
     }
   }
 

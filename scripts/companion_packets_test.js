@@ -55,7 +55,7 @@ log.clear();
 assert.deepEqual([log.shown(), log.fresh], [[], 0]);
 
 // A packet over 170 bytes comes in parts (CompanionRxLog.h): signal, strength, number, size, place, bytes.
-assert.deepEqual([...Companion.cmd.longPackets()], [56, 209, 1]);
+assert.deepEqual([...Companion.cmd.longPackets()], [56, 209, 3]);
 const long = Uint8Array.from({length:255}, (_, i) => i ? i * 7 & 255 : 0x15), whole = [0x88, 0xf5, 0xa1, ...long];
 const part = (number, at, end = Math.min(at + 167, 255)) => Uint8Array.of(0xd1, 0xf5, 0xa1, number, 255, at, ...long.subarray(at, end)).buffer;
 let joiner = new Companion.LongPackets();
@@ -74,5 +74,51 @@ assert.deepEqual(joined(part(10, 167)), []);
 const seen = Companion.parse(Uint8Array.from(whole).buffer);
 assert.deepEqual([seen.code, seen.raw.length], [0x88, 258]);
 assert.equal(readPacket(seen.raw).size, 255);
+
+// With the time of the radio, in ms since its start, every packet looks like this. `late`: how long ago it was heard.
+const timed = (number, ms, raw, at = 0) => {
+  const b = new Uint8Array(10 + Math.min(raw.length - at, 163));
+  b.set([0xd2, 0xf5, 0xa1, number, raw.length, at]);
+  new DataView(b.buffer).setUint32(6, ms, true);
+  b.set(raw.subarray(at, at + 163), 10);
+  return b.buffer;
+};
+const answer = ms => Uint8Array.of(24, 209, 1, 3, ms, ms >>> 8, ms >>> 16, ms >>> 24).buffer;
+const short = Uint8Array.of(0x15, 0, 1);
+joiner = new Companion.LongPackets();
+assert.deepEqual([...joiner.join(timed(0, 5000, short), 100000)], [0x88, 0xf5, 0xa1, ...short]);
+assert.equal(joiner.late, 0);
+joiner.join(timed(1, 6000, short), 105000);         // waited 4 s for the connection
+assert.ok(joiner.late > 3990 && joiner.late <= 4000, joiner.late);
+joiner.join(timed(2, 10000, short), 105000);        // a quick one again
+assert.ok(joiner.late < 10, joiner.late);
+assert.equal(joiner.join(timed(3, 11000, long), 106000), undefined);
+assert.deepEqual([...joiner.join(timed(3, 11000, long, 163), 108000)], whole);
+assert.ok(joiner.late > 1990 && joiner.late <= 2000, joiner.late);
+// The answer to the question comes at once, so it corrects a first packet that was late.
+joiner = new Companion.LongPackets();
+joiner.join(answer(5000), 100000);
+joiner.join(timed(0, 4000, short), 109000);
+assert.ok(joiner.late > 9990 && joiner.late <= 10000, joiner.late);
+// The clock of the radio starts again after 49 days.
+joiner = new Companion.LongPackets();
+joiner.join(answer(0xffffff00), 100000);
+joiner.join(timed(0, 0x100, short), 100512);
+assert.ok(joiner.late < 1, joiner.late);
+joiner.join(timed(1, 0x200, short), 101768);
+assert.ok(joiner.late > 990 && joiner.late <= 1000, joiner.late);
+// A slow clock in the radio, 50 ppm: after a day a packet that came at once is still not late.
+joiner = new Companion.LongPackets();
+for (let hour = 0; hour <= 24; hour++) joiner.join(timed(hour, hour * 3600000 * .99995, short), hour * 3600000);
+assert.ok(joiner.late < 1, joiner.late);
+// A packet without a time, from other firmware.
+joiner.join(push("88 07 a6 15 00 01").buffer, 1e9);
+assert.equal(joiner.late, 0);
+// A radio that started again counts from 0, and the page asks again.
+joiner = new Companion.LongPackets();
+joiner.join(answer(9000000), 100000);
+joiner.join(answer(3000), 200000);
+joiner.join(timed(0, 4000, short), 201000);
+assert.ok(joiner.late < 1, joiner.late);
 
 console.log("Packet log passed.");

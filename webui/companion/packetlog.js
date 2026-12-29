@@ -176,8 +176,8 @@ function setupPacketLog({$, element, readings, nameOf, channelOf, regions, pathL
   $("packetClear").onclick = () => cleared();
 
   return {
-    add(push) {
-      log.add(push, Date.now());
+    add(push, at) {
+      log.add(push, at);
       changed();
       if (!timer && visible()) later();
     },
