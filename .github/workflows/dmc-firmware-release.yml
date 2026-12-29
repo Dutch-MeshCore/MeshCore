@@ -18,12 +18,14 @@ name: DMC Firmware Release
 #   companion-web       dmc-dev-companion-web  *_companion_radio_web       Test: DMC companion with a web page
 #   test-rx8a3-repeater dmc-dev              *_repeater                    Test firmware: 0x8A3 receive fix (SX1262)
 #   test-rx8a3-observer dmc-observer-dev     *_repeater_observer_mqtt      (same release)
+#   test-rx8a3-companion-web  dmc-dev-companion-web  *_companion_radio_web (same release)
 #
 # test-rx8a3-* is the DMC dev firmware with the other AGC lockup fix of meshcore-dev/MeshCore
 # issue 4172 (SX126X_REGISTER_PATCH=2, register 0x8A3), for the boards with an SX1262 or
-# STM32WL. Dev-channel only. Both sets share the prerelease test-rx8a3; each one replaces its
+# STM32WL. Dev-channel only. The sets share the prerelease test-rx8a3; each one replaces its
 # own files and its own "Current build" line. The boards are those of a versioned release:
-# everything except the on_request tier, plus the core list of the set itself. "-rx8A3" is
+# everything except the on_request tier, plus the core list of the set itself; companion-web
+# has no tiers and builds all its boards. "-rx8A3" is
 # part of the version, so also of the file names. That is on purpose: the OTA server gives
 # every observer file with a usual name to the STABLE nodes, whatever the release is called.
 # An observer of this set pulls its next update from the normal dev channel.
@@ -115,6 +117,7 @@ on:
           - companion-web
           - test-rx8a3-repeater
           - test-rx8a3-observer
+          - test-rx8a3-companion-web
       channel:
         description: "dev = refresh the rolling prerelease (MQTT: observer-mqtt only; observer-mqtt-poll, companion-web and test-* are dev only); release = new versioned draft; check = compile every board, publish nothing"
         type: choice
@@ -202,6 +205,7 @@ jobs:
             companion-web)      REF=dmc-dev-companion-web; PATTERN='_companion_radio_web$';   TITLE='Test: DMC companion with a web page' ;;
             test-rx8a3-repeater) REF=dmc-dev;          PATTERN='_repeater$';                  TITLE='Test firmware: 0x8A3 receive fix (SX1262)' ;;
             test-rx8a3-observer) REF=dmc-observer-dev; PATTERN='_repeater_observer_mqtt$';    TITLE='Test firmware: 0x8A3 receive fix (SX1262)'; VARIANT_TAG='-observer-mqtt' ;;
+            test-rx8a3-companion-web) REF=dmc-dev-companion-web; PATTERN='_companion_radio_web$'; TITLE='Test firmware: 0x8A3 receive fix (SX1262)' ;;
             *) echo "::error::unknown firmware '$FIRMWARE'"; exit 1 ;;
           esac
           if [ -n "$REF_OVERRIDE" ]; then REF="$REF_OVERRIDE"; fi
@@ -295,10 +299,13 @@ jobs:
           ref: ${{ steps.cfg.outputs.ref }}
 
       # Without this change the STM32WL boards ignore the flag, and the fix is gone as soon
-      # as receive power save is on.
+      # as receive power save is on. A companion has neither: it only needs the option.
       - name: Check that the commit has the whole 0x8A3 fix
         if: startsWith(inputs.firmware, 'test-rx8a3-')
         run: |
+          grep -q 'SX126X_REGISTER_PATCH == 2' src/helpers/radiolib/CustomSX1262.h || {
+            echo "::error::this commit has no 0x8A3 option"; exit 1; }
+          [ "${{ inputs.firmware }}" != test-rx8a3-companion-web ] || exit 0
           grep -q 'SX126X_REGISTER_PATCH == 2' src/helpers/radiolib/CustomSTM32WLx.h &&
           grep -q 'RX_GAIN_RETENTION_0' src/helpers/radiolib/CustomSX1262.h || {
             echo "::error::this commit does not have the 0x8A3 fix for the STM32WL and receive power save"; exit 1; }
@@ -613,7 +620,7 @@ jobs:
 
       # In the Python of PlatformIO, whose extra scripts pack the web page.
       - name: Install the packer of the web page
-        if: inputs.firmware == 'companion-web'
+        if: endsWith(inputs.firmware, 'companion-web')
         run: |
           set -euo pipefail
           version=$(sed -n 's/^ZOPFLI = "\([0-9.]*\)".*/\1/p' scripts/generate_companion_web.py)

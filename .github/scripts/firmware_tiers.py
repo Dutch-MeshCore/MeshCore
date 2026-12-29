@@ -7,7 +7,7 @@
 
 An env in neither list is built for releases, not for dev. That is where a new board
 starts, so an upstream sync never drops one silently. A set without an entry
-(room-server, observer-mqtt-poll, companion-web) always builds every env.
+(room-server, observer-mqtt-poll, companion-web, test-rx8a3-companion-web) always builds every env.
 """
 import json
 import re
