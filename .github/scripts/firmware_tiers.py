@@ -15,6 +15,10 @@ import re
 # The two per-role MQTT sets are halves of observer-mqtt.
 SHARED = {"repeater-mqtt": "observer-mqtt", "room-server-mqtt": "observer-mqtt"}
 
+# Test firmware takes the boards of a versioned release of another set. Its own core list
+# in firmware-tiers.json adds boards that set only builds on request.
+TESTS = {"test-rx8a3-repeater": "repeater", "test-rx8a3-observer": "observer-mqtt"}
+
 # What follows the board name in an env.
 ROLE = re.compile(r"_(repeater|room_server|companion_radio_(ble|wifi|web)|companion_observer_wifi)"
                   r"(_observer_mqtt)?$", re.I)
@@ -57,6 +61,10 @@ def select(envs, firmware, channel, tiers, boards="", all_boards=False):
             raise TierError(f"not a board of {firmware}: {' '.join(unknown)}. "
                             f"Boards: {' '.join(sorted(set(short.values())))}")
         return [e for e in envs if e.lower() in names or short[e] in names]
+    if firmware in TESTS:
+        extra = {e.lower() for e in tiers.get(firmware, {"core": []})["core"]}
+        usual = select(envs, TESTS[firmware], "release", tiers, all_boards=all_boards or channel == "check")
+        return [e for e in envs if e in usual or e.lower() in extra]
     lists = tiers.get(SHARED.get(firmware, firmware))
     if all_boards or channel == "check" or lists is None:
         return list(envs)
@@ -67,13 +75,17 @@ def select(envs, firmware, channel, tiers, boards="", all_boards=False):
     return [e for e in envs if e.lower() not in on_request]
 
 
-def stale(existing, new, envs=None):
+def stale(existing, new, envs=None, own=""):
     """Release assets to delete after `new` was uploaded.
 
     A tier build owns the whole rolling release, so everything else goes. A build of named
-    boards passes their envs and only replaces the older files of those.
+    boards passes their envs and only replaces the older files of those. Sets that share a
+    release pass `own`, a pattern for their envs, and leave all other files alone.
     """
     old = [n for n in existing if n not in set(new)]
+    if own:
+        env = {n: re.match(r"(.+?)-v\d", n) for n in old}
+        old = [n for n in old if env[n] and re.search(own, env[n].group(1), re.I)]
     if envs is None:
         return old
     return [n for n in old if any(re.match(re.escape(e) + r"-v\d", n) for e in envs)]
