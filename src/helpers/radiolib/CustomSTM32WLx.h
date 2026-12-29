@@ -11,6 +11,17 @@ class CustomSTM32WLx : public STM32WLx {
   public:
     CustomSTM32WLx(STM32WLx_Module *mod) : STM32WLx(mod) { }
 
+  #if SX126X_REGISTER_PATCH == 2
+    // The AGC lockup fix of CustomSX1262.h. ST's own driver does this on this chip before every
+    // LoRa reception. The default (register 0x8B5) was never tried here, so it stays off.
+    void applyAgcLockupFix() {
+      uint8_t r_data = 0;
+      readRegister(0x8A3, &r_data, 1);
+      r_data &= 0x01;
+      writeRegister(0x8A3, &r_data, 1);
+    }
+  #endif
+
     int16_t startReceive() override {
       // include the PREAMBLE_DETECTED irq bit in reported flags
       return STM32WLx::startReceive(RADIOLIB_SX126X_RX_TIMEOUT_INF, RADIOLIB_IRQ_RX_DEFAULT_FLAGS | (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED), RADIOLIB_IRQ_RX_DEFAULT_MASK, 0);
