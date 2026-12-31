@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "FilterFeatures.h"
+
 // Sender and text rules for decrypted group text: block, throttle (one match
 // per N seconds slips past, the excess is dropped) and probabilistic dosing
 // (the rule decides only that share of its matches). Rules are evaluated top
@@ -12,30 +14,72 @@
 // pass) leaves the decision to the next rule, and the first rule that decides
 // drops the packet. Header-only and dependency-free so it runs on `native`.
 
-#define FILTER_RULE_COUNT  8    // sender rules, and separately text rules
-#define FILTER_SENDER_LEN  16   // sender pattern incl. NUL
-#define FILTER_TEXT_LEN    24   // text pattern incl. NUL
+// The rule lists as every firmware stores them in /filter_prefs. This layout is
+// fixed. A board with room for more keeps its lists in RuleStore.h's files, and
+// here only the first rules that fit, for older firmware.
+#define FILTER_OLD_RULES      8
+#define FILTER_OLD_SENDER_LEN 16   // incl. NUL, like every length here
+#define FILTER_OLD_TEXT_LEN   24
+
 #define FILTER_WATCH_COUNT 4    // extra channels decrypted for the rules (Public is always)
 #define FILTER_ALLOW_COUNT 8    // sender exceptions that skip the sender/text rules
+#define FILTER_ALLOW_LEN   16   // their pattern; stored in /filter_prefs too
 
-struct SenderRule {
-  char name[FILTER_SENDER_LEN];   // exact name, or prefix when it ends in '*'; '' = empty slot
-  uint16_t secs;                  // 0 = block, else throttle: one pass per secs
-  uint8_t prob;                   // 1..100: share of matches the rule decides
+struct OldSenderRule {
+  char name[FILTER_OLD_SENDER_LEN];   // exact name, or prefix when it ends in '*'; '' = empty slot
+  uint16_t secs;                      // 0 = block, else throttle: one pass per secs
+  uint8_t prob;                       // 1..100: share of matches the rule decides
   uint8_t reserved;
 };
 
-struct TextRule {
-  char text[FILTER_TEXT_LEN];     // substring, or prefix when it starts with '^'; '' = empty slot
+struct OldTextRule {
+  char text[FILTER_OLD_TEXT_LEN];     // substring, or prefix when it starts with '^'; '' = empty slot
   uint16_t secs;
   uint8_t prob;
   uint8_t reserved;
 };
 
+#ifdef DMC_NO_FILTER_BIG_RULES
+  #define FILTER_SENDER_RULES FILTER_OLD_RULES
+  #define FILTER_TEXT_RULES   FILTER_OLD_RULES
+  #define FILTER_SENDER_LEN   FILTER_OLD_SENDER_LEN
+  #define FILTER_TEXT_LEN     FILTER_OLD_TEXT_LEN
+  typedef OldSenderRule SenderRule;
+  typedef OldTextRule TextRule;
+#else
+  #define FILTER_SENDER_LEN   49
+  #define FILTER_TEXT_LEN     65
+  // The settings of an nRF52 share 28 KB of flash, and a list is written beside
+  // the old one. Text rules are the ones that run out, so those get the room. A
+  // companion (it sets MAX_CONTACTS) also has its contacts and channels to keep.
+  #if defined(NRF52_PLATFORM) && defined(MAX_CONTACTS)
+    #define FILTER_SENDER_RULES 16
+    #define FILTER_TEXT_RULES   32
+  #elif defined(NRF52_PLATFORM)
+    #define FILTER_SENDER_RULES 32
+    #define FILTER_TEXT_RULES   64
+  #else
+    #define FILTER_SENDER_RULES 64
+    #define FILTER_TEXT_RULES   64
+  #endif
+
+struct SenderRule {
+  char name[FILTER_SENDER_LEN];
+  uint8_t prob;
+  uint16_t secs;
+};
+
+struct TextRule {
+  char text[FILTER_TEXT_LEN];
+  uint8_t prob;
+  uint16_t secs;
+};
+#endif
+
 // A sender let through on a channel even when a sender or text rule would
 // drop its message. `name` takes the same patterns as a sender rule.
 struct AllowRule {
-  char name[FILTER_SENDER_LEN];   // sender pattern; '' = empty slot
+  char name[FILTER_ALLOW_LEN];    // sender pattern; '' = empty slot
   uint8_t channel;                // channel hash byte the exception applies to
   uint8_t any;                    // 1 = every watched channel (channel unused)
 };
@@ -44,6 +88,10 @@ namespace FilterRules {
 
   inline const char* patternOf(const SenderRule& r) { return r.name; }
   inline const char* patternOf(const TextRule& r) { return r.text; }
+#ifndef DMC_NO_FILTER_BIG_RULES
+  inline const char* patternOf(const OldSenderRule& r) { return r.name; }
+  inline const char* patternOf(const OldTextRule& r) { return r.text; }
+#endif
 
   struct GroupText {
     const char* sender;
@@ -96,9 +144,28 @@ namespace FilterRules {
   // meaning it always had, and takes the old byte-compare path. Matching is
   // byte-wise and case-sensitive. A hard step budget bounds the backtracking:
   // a pattern that runs out of it counts as no match (the packet is forwarded).
+  // All patterns tried on one message share a second budget, see Budget.
 
-  static const int MATCH_STEPS = 4096;
+  static const int MATCH_STEPS = 4096;       // one pattern
+  // All patterns on one message. An nRF52 does this many in about 35 ms at worst
+  // (counted instructions, 64 MHz), an ESP32 in less.
+#if defined(DMC_NO_FILTER_BIG_RULES)
+  static const int MESSAGE_STEPS = (3 * FILTER_OLD_RULES) * MATCH_STEPS;   // 8 rules each: no shared limit
+#elif defined(NRF52_PLATFORM)
+  static const int MESSAGE_STEPS = 4 * MATCH_STEPS;
+#else
+  static const int MESSAGE_STEPS = 8 * MATCH_STEPS;
+#endif
   static const int COUNT_MAX = 64;
+
+  // What is left for this message. A radio must not miss packets because someone
+  // sends a text that its patterns are slow on, so once this is used up the rest
+  // of the extended patterns do not match. Plain patterns cost next to nothing
+  // and are always tried.
+  struct Budget {
+    int left = MESSAGE_STEPS;
+    bool cut = false;   // a pattern ran out of steps, its own or the shared ones
+  };
 
   // True when the pattern uses any of the extended syntax above.
   inline bool isExtended(const char* p) {
@@ -228,29 +295,65 @@ namespace FilterRules {
     return c == a.lit;
   }
 
+  // The nRF52 boards build for speed, and the compiler then puts a copy of the matcher in every
+  // caller, 6 KB each. One copy is fast enough for a name and a line of text.
+#define FILTER_ONE_COPY __attribute__((noinline, noclone))
+
+  // An item that may still give back bytes: `next` is what follows it, `at` where
+  // it started, `k` the count to try next.
+  struct Choice {
+    const char* next;
+    int16_t at, k, min;
+  };
+  // Only an item with a count range makes a choice, and the shortest is "a{1,}".
+  static const int MAX_CHOICES = 80 / 5;
+  static_assert(FILTER_TEXT_LEN <= 80 && FILTER_SENDER_LEN <= 80, "MAX_CHOICES is too small for a longer pattern");
+
   // Does the item sequence [p, end) match s from i, ending at n when anchored?
-  inline bool matchSeq(const char* p, const char* end, const char* s, size_t n, size_t i,
+  // A loop and not a recursion per item: the nRF52 loop task has 4 KB of stack.
+  FILTER_ONE_COPY inline bool matchSeq(const char* p, const char* end, const char* s, size_t n, size_t i,
                        bool anchor_end, int* steps) {
-    if (--(*steps) < 0) return false;
-    if (p >= end) return !anchor_end || i == n;
-
-    Atom a;
-    const char* next = parseAtom(p, end, &a);
-    if (next == nullptr) return false;
-
-    // greedy: take as many as allowed, then give back one at a time
-    size_t k = 0;
-    while (k < a.max && i + k < n) {
+    Choice open[MAX_CHOICES];
+    int depth = 0;
+    for (;;) {
       if (--(*steps) < 0) return false;
-      if (!atomHas(a, (uint8_t)s[i + k])) break;
-      k++;
+      bool fits;
+      if (p >= end) {
+        if (!anchor_end || i == n) return true;
+        fits = false;
+      } else {
+        Atom a;
+        const char* next = parseAtom(p, end, &a);
+        if (next == nullptr) return false;
+
+        // greedy: take as many as allowed, then give back one at a time
+        size_t k = 0;
+        while (k < a.max && i + k < n) {
+          if (--(*steps) < 0) return false;
+          if (!atomHas(a, (uint8_t)s[i + k])) break;
+          k++;
+        }
+        fits = k >= a.min;
+        if (fits) {
+          if (k > a.min) {
+            if (depth == MAX_CHOICES) return false;
+            open[depth].next = next;
+            open[depth].at = (int16_t)i;
+            open[depth].k = (int16_t)(k - 1);
+            open[depth].min = a.min;
+            depth++;
+          }
+          i += k;
+          p = next;
+        }
+      }
+      if (fits) continue;
+      if (depth == 0) return false;
+      Choice& c = open[depth - 1];
+      i = (size_t)(c.at + c.k);
+      p = c.next;
+      if (c.k-- == c.min) depth--;
     }
-    if (k < a.min) return false;
-    for (size_t c = k + 1; c-- > a.min;) {
-      if (matchSeq(next, end, s, n, i + c, anchor_end, steps)) return true;
-      if (*steps < 0) return false;
-    }
-    return false;
   }
 
   // Number of backslashes right before `at`: odd means `at` is escaped.
@@ -274,7 +377,15 @@ namespace FilterRules {
       if (p == end) return false;
     }
     if (anchor_start) return matchSeq(p, end, s, n, 0, anchor_end, steps);
+
+    // Most positions fail on the first item. Pass over those here: it is a
+    // fraction of the work, so a step counts for eight of them.
+    Atom first;
+    if (parseAtom(p, end, &first) == nullptr) return false;
+    bool skip = first.min > 0;
+    if (skip && (*steps -= (int)(n / 8) + 1) < 0) return false;
     for (size_t i = 0; i < n; i++) {
+      if (skip && !atomHas(first, (uint8_t)s[i])) continue;
       if (matchSeq(p, end, s, n, i, anchor_end, steps)) return true;
       if (*steps < 0) return false;
     }
@@ -300,15 +411,22 @@ namespace FilterRules {
     return p;
   }
 
-  inline bool matchPattern(const char* pattern, const char* s, size_t n, bool name) {
-    int steps = MATCH_STEPS;
+  FILTER_ONE_COPY inline bool matchPattern(const char* pattern, const char* s, size_t n, bool name, Budget* budget) {
+    int start = budget != nullptr && budget->left < MATCH_STEPS ? budget->left : MATCH_STEPS;
+    int steps = start;
+    bool hit = false;
     const char* p = pattern;
-    for (;;) {
+    while (steps > 0) {
       const char* e = altEnd(p);
-      if (matchAlt(p, e, s, n, name, &steps)) return true;
-      if (steps < 0 || *e != '|') return false;
+      hit = matchAlt(p, e, s, n, name, &steps);
+      if (hit || steps < 0 || *e != '|') break;
       p = e + 1;
     }
+    if (budget != nullptr) {
+      if (!hit && steps <= 0) budget->cut = true;
+      budget->left -= start - (steps > 0 ? steps : 0);
+    }
+    return hit;
   }
 
   // Syntax check for the CLI: every alternative non-empty and well-formed.
@@ -335,9 +453,9 @@ namespace FilterRules {
 
   // Exact match, or prefix match when the pattern ends in '*' (a lone '*'
   // matches every sender), plus the extended syntax above. Case-sensitive.
-  inline bool matchName(const char* pattern, const char* s, size_t n) {
+  inline bool matchName(const char* pattern, const char* s, size_t n, Budget* budget = nullptr) {
     if (pattern == nullptr || pattern[0] == '\0' || s == nullptr) return false;
-    if (isExtended(pattern)) return matchPattern(pattern, s, n, true);
+    if (isExtended(pattern)) return matchPattern(pattern, s, n, true, budget);
     size_t plen = strlen(pattern);
     if (pattern[plen - 1] == '*') {
       plen--;
@@ -348,9 +466,9 @@ namespace FilterRules {
 
   // Substring match, or prefix match when the pattern starts with '^', plus
   // the extended syntax above. Case-sensitive; `s` need not be NUL-terminated.
-  inline bool matchText(const char* pattern, const char* s, size_t n) {
+  inline bool matchText(const char* pattern, const char* s, size_t n, Budget* budget = nullptr) {
     if (pattern == nullptr || pattern[0] == '\0' || s == nullptr) return false;
-    if (isExtended(pattern)) return matchPattern(pattern, s, n, false);
+    if (isExtended(pattern)) return matchPattern(pattern, s, n, false, budget);
     if (pattern[0] == '^') {
       const char* p = pattern + 1;
       size_t plen = strlen(p);
@@ -360,7 +478,7 @@ namespace FilterRules {
     size_t plen = strlen(pattern);
     if (plen > n) return false;
     for (size_t i = 0; i + plen <= n; i++) {
-      if (memcmp(s + i, pattern, plen) == 0) return true;
+      if (s[i] == pattern[0] && memcmp(s + i, pattern, plen) == 0) return true;
     }
     return false;
   }
@@ -398,6 +516,12 @@ namespace FilterRules {
   inline char* patternBuf(TextRule& r) { return r.text; }
   inline size_t patternMax(const SenderRule&) { return FILTER_SENDER_LEN - 1; }
   inline size_t patternMax(const TextRule&) { return FILTER_TEXT_LEN - 1; }
+#ifndef DMC_NO_FILTER_BIG_RULES
+  inline char* patternBuf(OldSenderRule& r) { return r.name; }
+  inline char* patternBuf(OldTextRule& r) { return r.text; }
+  inline size_t patternMax(const OldSenderRule&) { return FILTER_OLD_SENDER_LEN - 1; }
+  inline size_t patternMax(const OldTextRule&) { return FILTER_OLD_TEXT_LEN - 1; }
+#endif
 
   // Stores a rule in the first free slot. Fails on an empty or over-long
   // pattern, a pattern already present, or a full list.
@@ -450,6 +574,22 @@ namespace FilterRules {
     return false;
   }
 
+  template <typename Rule>
+  inline int countRules(const Rule* rules, int count) {
+    int used = 0;
+    for (int i = 0; i < count; i++) used += patternOf(rules[i])[0] != '\0';
+    return used;
+  }
+
+  // After a load: whatever the file held, a pattern ends and a share is 1-100.
+  template <typename Rule>
+  inline void sanitizeRules(Rule* rules, int count) {
+    for (int i = 0; i < count; i++) {
+      patternBuf(rules[i])[patternMax(rules[i])] = '\0';
+      if (rules[i].prob == 0 || rules[i].prob > 100) rules[i].prob = 100;
+    }
+  }
+
   inline bool parseUint(const char* s, long max, long* out) {
     if (s == nullptr || s[0] == '\0') return false;
     for (const char* p = s; *p; p++) {
@@ -500,7 +640,7 @@ namespace FilterRules {
   // Stores an exception in the first free slot. Fails on a bad pattern, the
   // same pattern already present for the same channel scope, or a full list.
   inline bool addAllow(AllowRule* rules, int count, const char* pattern, uint8_t channel, bool any) {
-    if (rules == nullptr || pattern == nullptr || !validPattern(pattern) || strlen(pattern) > FILTER_SENDER_LEN - 1) return false;
+    if (rules == nullptr || pattern == nullptr || !validPattern(pattern) || strlen(pattern) > FILTER_ALLOW_LEN - 1) return false;
     int free_slot = -1;
     for (int i = 0; i < count; i++) {
       if (rules[i].name[0] == '\0') {
@@ -512,7 +652,7 @@ namespace FilterRules {
     if (free_slot < 0) return false;
     AllowRule& r = rules[free_slot];
     memset(&r, 0, sizeof(r));
-    strncpy(r.name, pattern, FILTER_SENDER_LEN - 1);
+    strncpy(r.name, pattern, FILTER_ALLOW_LEN - 1);
     r.channel = any ? 0 : channel;
     r.any = any ? 1 : 0;
     return true;
@@ -530,14 +670,22 @@ namespace FilterRules {
     return -1;
   }
 
+  inline bool anyAllow(const AllowRule* rules, int count) {
+    for (int i = 0; i < count; i++) {
+      if (rules[i].name[0] != '\0') return true;
+    }
+    return false;
+  }
+
   // Slot of the first exception covering this sender on this channel, or -1.
-  inline int findAllow(const AllowRule* rules, int count, uint8_t channel, const char* sender, size_t len) {
+  inline int findAllow(const AllowRule* rules, int count, uint8_t channel, const char* sender, size_t len,
+                       Budget* budget = nullptr) {
     if (rules == nullptr) return -1;
     for (int i = 0; i < count; i++) {
       const AllowRule& r = rules[i];
       if (r.name[0] == '\0') continue;
       if (!r.any && r.channel != channel) continue;
-      if (matchName(r.name, sender, len)) return i;
+      if (matchName(r.name, sender, len, budget)) return i;
     }
     return -1;
   }

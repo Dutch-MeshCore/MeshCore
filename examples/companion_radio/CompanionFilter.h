@@ -28,6 +28,7 @@
 // `filter ...` CLI, reachable over the companion protocol (CMD_RUN_CLI_COMMAND).
 
 #define CFILTER_PREFS_FILE "/cfilter.json"
+#define CFILTER_NEW_FILE   "/cfilter.new"
 
 // The tightest reply buffer is remote CLI over the mesh: the reply sits at
 // offset 5 of a 166-byte buffer (161 bytes), after an optional 3-byte "xx|"
@@ -46,10 +47,17 @@ public:
   bool malformed = false;
   uint16_t age_mins = 0;                                // 0 = off
   PathPrefix path_block[FILTER_PATH_COUNT] = {};
-  SenderRule sender_rules[FILTER_RULE_COUNT] = {};
-  TextRule text_rules[FILTER_RULE_COUNT] = {};
+  SenderRule sender_rules[FILTER_SENDER_RULES] = {};
+  TextRule text_rules[FILTER_TEXT_RULES] = {};
 
-  CompanionFilterPrefs() : _sender(sender_rules), _text(text_rules) { }
+  CompanionFilterPrefs() : _sender(sender_rules, FILTER_SENDER_RULES), _text(text_rules, FILTER_TEXT_RULES)
+#ifndef DMC_NO_FILTER_BIG_RULES
+      , _sender2(sender_rules, FILTER_SENDER_RULES, true), _text2(text_rules, FILTER_TEXT_RULES, true)
+#endif
+      { }
+  // Is the saved file all there? A full flash is not always reported on writing.
+  static bool isWhole(Stream& s);
+
   CompanionFilterPrefs(const CompanionFilterPrefs&) = delete;   // the list serializers point into this object
   CompanionFilterPrefs& operator=(const CompanionFilterPrefs&) = delete;
 
@@ -71,27 +79,47 @@ private:
   };
 
   // A rule list as {"0":{...},"3":{...}}, keyed by slot; empty slots are not written.
+  // Rules that older firmware cannot hold (`more`: a slot past its 8, or a longer
+  // pattern) go in a second object it skips: it would clip such a pattern, and half
+  // a pattern hides far more than the whole one.
   template <typename Rule>
   class RuleListSer : public ConfigSerializer {
     Rule* _rules;
-    RuleSer<Rule> _items[FILTER_RULE_COUNT];
+    int _count;
+    bool _more;
+    RuleSer<Rule> _item;
+    bool mine(int slot) const {
+      const char* pattern = FilterRules::patternOf(_rules[slot]);
+      return pattern[0] != '\0' && _more == (slot >= FILTER_OLD_RULES || strlen(pattern) >= oldLen(_rules[slot]));
+    }
+    static size_t oldLen(const SenderRule&) { return FILTER_OLD_SENDER_LEN; }
+    static size_t oldLen(const TextRule&) { return FILTER_OLD_TEXT_LEN; }
   public:
-    explicit RuleListSer(Rule* rules) : _rules(rules) {
-      for (int i = 0; i < FILTER_RULE_COUNT; i++) _items[i].rule = &_rules[i];
+    RuleListSer(Rule* rules, int count, bool more = false) : _rules(rules), _count(count), _more(more) { }
+    bool any() const {
+      for (int i = 0; i < _count; i++) {
+        if (mine(i)) return true;
+      }
+      return false;
     }
   protected:
     void structure() override {
-      static const char* const KEYS[] = { "0", "1", "2", "3", "4", "5", "6", "7" };
-      static_assert(FILTER_RULE_COUNT <= sizeof(KEYS) / sizeof(KEYS[0]), "add keys for the extra rule slots");
-      for (int i = 0; i < FILTER_RULE_COUNT; i++) {
-        if (_context->op() == OP::WRITE && FilterRules::patternOf(_rules[i])[0] == '\0') continue;
-        def(KEYS[i], _items[i]);
+      char key[4];
+      for (int i = 0; i < _count; i++) {
+        if (_context->op() == OP::WRITE && !mine(i)) continue;
+        snprintf(key, sizeof(key), "%u", (unsigned)(uint8_t)i);
+        _item.rule = &_rules[i];
+        def(key, _item);
       }
     }
   };
 
   RuleListSer<SenderRule> _sender;
   RuleListSer<TextRule> _text;
+#ifndef DMC_NO_FILTER_BIG_RULES
+  RuleListSer<SenderRule> _sender2;
+  RuleListSer<TextRule> _text2;
+#endif
 
 protected:
   void structure() override {
@@ -101,14 +129,20 @@ protected:
     def("path", (void*)path_block, sizeof(path_block));
     def("sender", _sender);
     def("text", _text);
+#ifndef DMC_NO_FILTER_BIG_RULES
+    // Written only when set: a file without them is the one older versions wrote.
+    bool write = _context->op() == OP::WRITE;
+    if (!write || _sender2.any()) def("sender2", _sender2);
+    if (!write || _text2.any()) def("text2", _text2);
+#endif
   }
 };
 
 class CompanionFilter {
   CompanionFilterPrefs _prefs;
   Counters _cnt;
-  uint32_t _sender_last[FILTER_RULE_COUNT];   // throttle state per sender rule (millis, 0 = never)
-  uint32_t _text_last[FILTER_RULE_COUNT];     // throttle state per text rule
+  uint32_t _sender_last[FILTER_SENDER_RULES];   // throttle state per sender rule (millis, 0 = never)
+  uint32_t _text_last[FILTER_TEXT_RULES];     // throttle state per text rule
   uint8_t _judged[CFILTER_JUDGED_COUNT][MAX_HASH_SIZE];
   uint8_t _judged_count = 0;
   uint8_t _judged_next = 0;

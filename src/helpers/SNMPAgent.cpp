@@ -65,6 +65,11 @@ MeshSNMPAgent::MeshSNMPAgent()
     _filter_air_gate_limit(0),
     _filter_air_gate(0),
     _filter_air_gate_over(0),
+    _filter_forged_dm(0),
+    _filter_forged_dm_drops(0),
+    _filter_sender_rules(0),
+    _filter_text_rules(0),
+    _filter_rules_cut(0),
     _bat_gate_enabled(0), _bat_gate_suspended(0), _bat_gate_mv(0), _bat_gate_cut_mv(0),
     _bat_gate_resume_mv(0), _bat_gate_suspends(0), _bat_gate_held(0),
     _neighbour_count(0)
@@ -203,6 +208,11 @@ void MeshSNMPAgent::begin(const char* community) {
     _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.61.0", &_filter_air_gate_limit);
     _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.62.0", &_filter_air_gate);
     _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.63.0", &_filter_air_gate_over);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.64.0", &_filter_forged_dm);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.65.0", &_filter_forged_dm_drops);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.66.0", &_filter_sender_rules);
+    _snmp.addIntegerHandler(MESHCORE_OID_BASE ".7.67.0", &_filter_text_rules);
+    _snmp.addCounter32Handler(MESHCORE_OID_BASE ".7.68.0", &_filter_rules_cut);
 
     // Battery gate group (.11.x.0). .9 and .10 are companion-only.
     _snmp.addIntegerHandler(MESHCORE_OID_BASE ".11.1.0", &_bat_gate_enabled);
@@ -367,6 +377,11 @@ void MeshSNMPAgent::updateFilterStats(const SNMPFilterTotals& t) {
   _filter_air_gate_limit = t.air_gate_limit;
   _filter_air_gate = t.air_gate;
   _filter_air_gate_over = t.air_gate_over;
+  _filter_forged_dm = t.forged_dm ? 1 : 0;
+  _filter_forged_dm_drops = t.forged_dm_drops;
+  _filter_sender_rules = t.sender_rules;
+  _filter_text_rules = t.text_rules;
+  _filter_rules_cut = t.rules_cut;
 }
 
 void MeshSNMPAgent::setNodeName(const char* name) {

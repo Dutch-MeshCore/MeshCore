@@ -90,8 +90,8 @@ static SenderRule rule(const char* name, uint16_t secs = 0, uint8_t prob = 100) 
 }
 
 struct Eval {
-  uint32_t last_pass[FILTER_RULE_COUNT] = {};
-  uint32_t passes[FILTER_RULE_COUNT] = {};
+  uint32_t last_pass[FILTER_SENDER_RULES] = {};
+  uint32_t passes[FILTER_SENDER_RULES] = {};
 
   int run(const SenderRule* rules, int count, const char* sender, uint32_t now_ms, uint8_t rnd100 = 0) {
     size_t n = strlen(sender);

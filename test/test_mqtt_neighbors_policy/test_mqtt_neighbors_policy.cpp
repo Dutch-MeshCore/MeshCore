@@ -50,8 +50,8 @@ TEST(MQTTNeighborsPolicy, RejectsUnknownModesWithoutTouchingTheOutput) {
 }
 
 TEST(MQTTNeighborsPolicy, OptInPresets) {
-  for (const char* name : {"cascadiamesh", "chimesh", "comchan", "meshat.se", "meshmapper",
-                           "rflab", "virginiamesh"}) {
+  for (const char* name : {"cascadiamesh", "chimesh", "comchan", "dutchmeshcore-1", "dutchmeshcore-2",
+                           "meshat.se", "meshcore-analyzer-eu", "meshmapper", "rflab", "virginiamesh"}) {
     ASSERT_NE(nullptr, findMQTTPreset(name)) << name;  // a renamed preset would silently drop out
     EXPECT_TRUE(mqttPresetWantsNeighbors(findMQTTPreset(name))) << name;
   }
@@ -69,7 +69,7 @@ TEST(MQTTNeighborsPolicy, OptInCountMatchesTheTable) {
   for (int i = 0; i < MQTT_PRESET_COUNT; i++) {
     if (mqttPresetWantsNeighbors(&MQTT_PRESETS[i])) opted_in++;
   }
-  EXPECT_EQ(7, opted_in);  // every name in the opt-in list resolves to exactly one preset
+  EXPECT_EQ(10, opted_in);  // every name in the opt-in list resolves to exactly one preset
 }
 
 TEST(MQTTNeighborsPolicy, AutoCollectsOnlyWithAnOptedInSlot) {
@@ -78,6 +78,17 @@ TEST(MQTTNeighborsPolicy, AutoCollectsOnlyWithAnOptedInSlot) {
 
   MQTTPrefs with_comchan = prefsWith(MQTT_NEIGHBORS_AUTO, "analyzer-us", "comchan");
   EXPECT_TRUE(mqttNeighborsCollectionEnabled(&with_comchan, RUNTIME_MQTT_SLOTS));
+}
+
+TEST(MQTTNeighborsPolicy, UntouchedObserverPublishesToTheDefaultSlots) {
+  // Slots 1-3 of a new install, see MQTT_DEFAULT_SLOT1..3_PRESET in MQTTDefaults.h.
+  MQTTPrefs prefs = prefsWith(MQTT_NEIGHBORS_AUTO, "dutchmeshcore-1", "dutchmeshcore-2");
+  strcpy(prefs.mqtt_slot_preset[2], "meshcore-analyzer-eu");
+  EXPECT_TRUE(mqttNeighborsCollectionEnabled(&prefs, RUNTIME_MQTT_SLOTS));
+  EXPECT_EQ(0b111, mqttNeighborsSlotMask(&prefs, 3, true));
+
+  prefs.mqtt_neighbors_enabled = MQTT_NEIGHBORS_OFF;  // an owner who turned it off keeps it off
+  EXPECT_FALSE(mqttNeighborsCollectionEnabled(&prefs, RUNTIME_MQTT_SLOTS));
 }
 
 TEST(MQTTNeighborsPolicy, AutoIgnoresSlotsBeyondTheRuntimeCount) {

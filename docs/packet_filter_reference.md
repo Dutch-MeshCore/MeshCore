@@ -14,7 +14,8 @@ The filter can selectively block forwarded packets based on:
 * Blocked path prefixes (isolate one upstream repeater)
 * Full public key of an advert's origin or a login's sender (block or throttle
   one node)
-* Channel floods whose first hops are all on a list of made-up hops
+* Channel floods, and optionally flooded direct messages, whose first hops are
+  all on a list of made-up hops
 * Airtime: channel traffic and adverts from a neighbour that used up its hourly
   airtime
 * Minimum path hash size
@@ -59,6 +60,7 @@ which leaves these out:
 | Full-key rules | `filter key ...` | `key` |
 | Made-up hops | `filter forged ...` | `forged` |
 | Airtime per neighbour | `filter air ...` | `air gate` |
+| Many and long sender and text rules: these boards keep 8 of each, of 15 and 23 characters | `filter rules`, `filter sender\|text clear`, a number after `list` | the number after `sender` / `text` |
 
 Everything else stays: hops, rate (with soft cutoff), snr, message age, advert
 window, path, loop, hash, channel block list, sender and text rules, malformed,
@@ -133,14 +135,16 @@ effect, so a file moved between boards loses nothing.
 | `filter forged add <hash,...>` / `filter forged remove <hash,...>` | Add or remove 2- or 3-byte hop hashes, comma separated (see [Made-Up Hops](#made-up-hops)) |
 | `filter forged clear` | Empty the list |
 | `filter forged run <2-8>` | How many hops from the start must all be listed (default 3) |
+| `filter forged dm [on\|off]` | Also drop flooded direct messages that start with listed hops (default off; see [Direct messages](#direct-messages)) |
 | `filter air` | Airtime per neighbour over the past hour, busiest first (see [Airtime per Neighbour](#airtime-per-neighbour)) |
 | `filter air gate <on\|off>` | Stop relaying channel traffic and adverts from a neighbour at the limit (default off) |
 | `filter air limit <1-100\|auto>` | The limit, in percent of an hour (default `auto`: the legal one) |
 | `filter air clear` | Forget every neighbour's airtime |
-| `filter sender list` | Sender rules, in evaluation order |
+| `filter rules` | How many sender and text rules are in use, and how many and how long they can be on this board |
+| `filter sender list` / `filter sender list <n>` | Sender rules, in evaluation order; with a number a page that starts at rule `n` |
 | `filter sender add <name> [secs] [prob]` | Block, throttle or dose a sender (see [Sender and text rules](#sender-and-text-rules)) |
-| `filter sender remove <name>` | Remove a sender rule |
-| `filter text list` / `filter text add <pattern> [secs] [prob]` / `filter text remove <pattern>` | The same for message text |
+| `filter sender remove <name>` / `filter sender clear` | Remove one sender rule, or all of them |
+| `filter text list [n]` / `filter text add <pattern> [secs] [prob]` / `filter text remove <pattern>` / `filter text clear` | The same for message text |
 | `filter watch list` | Channels the rules can read (Public plus the watch list) |
 | `filter watch add <#name>` / `filter watch remove <#name>` | Add or remove a channel the rules read |
 | `filter watch add <name> <hex key>` | Add a private channel by its key (see [Private channels](#private-channels)) |
@@ -1001,8 +1005,9 @@ filter forged clear
   3-byte hop `011E8D`. Paths with 1-byte hops never match.
 * `filter forged run <2-8>` sets how many hops from the start must be listed
   (default 3). A path shorter than that is relayed.
-* Adverts, direct messages, logins and every other type are left alone, and so are
-  direct-routed packets.
+* Direct messages are left alone unless you turn on
+  [`filter forged dm`](#direct-messages). Adverts, requests, logins and every other
+  type are always left alone, and so are direct-routed packets.
 * Nothing is decrypted, so it also works on channels this repeater has no key for.
   For the same reason `filter allow` cannot make an exception to it.
 * A long list is read in pages: a reply ending in `more: <n>` goes on with
@@ -1011,6 +1016,61 @@ filter forged clear
 This differs from [`filter path`](#blocked-path-prefixes), which drops a flood of
 any type when any **one** hop matches. Do not put this list there: these are real
 repeaters, and everything passing through them would be dropped.
+
+## Direct messages
+
+```text
+filter forged dm on
+> Filter: forged dm on
+```
+
+The same kind of generator also floods direct messages. Those are encrypted, so
+no text or sender rule can read them: the path is the only thing to go by. The
+other tool, a rate limit on type `02`, slows real direct messages down too.
+
+With `filter forged dm on` a **flooded** direct message (TXT_MSG) whose first `run`
+hops are all listed is dropped like a channel message: the same list, the same
+`run`, the same place in the order of checks, and it follows `filter on`/`off` and
+`filter dryrun`. It is **off** by default, and `filter forged dm off` turns it off
+again without touching the list.
+
+* **Never dropped:** direct-routed messages, and requests, responses, path returns,
+  acks, adverts and logins, whatever their route.
+* **Access-list contacts pass.** A message to or from a contact on this repeater's
+  access list is relayed before this rule is reached. The match is on the 1-byte
+  hashes of sender and receiver, so each contact also lets through about 1 in 128
+  unrelated messages.
+* **You cannot lock yourself out of this repeater.** Messages addressed to it are
+  handled before the filter, which only decides what is relayed. Commands to
+  *another* repeater do travel through the filter: if you manage one over a flood
+  that starts with listed repeaters, be on this repeater's access list or keep
+  the option off.
+
+Measured with the [list of 52 hashes below](#list-for-the-dutch-spam-generator) on
+packets heard in the Netherlands (2-byte hashes, flooded, 3 or more hops):
+
+| | Direct messages | First 3 hops all listed |
+| --- | --- | --- |
+| Flood of 5/6 December 2026 | 13,902 | 12,382 (89%) |
+| Flood of 14 December 2026 | 3,488 | 3,107 (89%) |
+| Flood of 18 December 2026 | 6,567 | 5,821 (89%) |
+| Flood of 29 December 2026, 06:40-08:50 UTC | 4,641 | 4,084 (88%) |
+| Ordinary, 1 November to 29 December without those floods | 67,274 | 176 (0.26%) |
+
+So expect about 1 in 400 ordinary flooded direct messages to be dropped as well.
+Adding the two hashes that list leaves out raises that to 280 (0.42%), and the
+extra ones repeat the same few routes, so they look like real traffic.
+
+Requests are not included on purpose: real ones start with listed hops now and
+then, spread over nearly every day.
+
+**The list belongs to real repeaters**, so a real message can match. Run with
+`filter dryrun on` first and look at the second line of `filter stats forged`. The
+sender can change its hops at any time; then this stops working until the list is
+replaced.
+
+With the option on, [`filter air`](#airtime-per-neighbour) also stops counting
+direct messages made up entirely of listed hops against the last one.
 
 ## List for the Dutch spam generator
 
@@ -1084,8 +1144,8 @@ filter air limit
   `filter dryrun on` (which holds for the whole filter).
 * **Hops can be made up.** Someone in direct range can end a path with another
   repeater's hash and use up its airtime here. Channel floods made up entirely of
-  hops on the [`filter forged`](#made-up-hops) list are not counted, so fill that
-  list; other made-up hops are.
+  hops on the [`filter forged`](#made-up-hops) list are not counted (nor are direct
+  messages, with `filter forged dm on`), so fill that list; other made-up hops are.
 * **It is an indication, not proof.** Packets that name no sender are missed, and
   the EU rules allow other techniques instead of a duty cycle.
 
@@ -1110,8 +1170,8 @@ filter text add <pattern> [secs] [prob]
 
 | Argument | Meaning |
 | -------- | ------- |
-| `name` | Sender name, exact and case-sensitive. End it with `*` for a prefix (`Bot*` matches `Bot1`, `BotXY`); a lone `*` matches every sender. Up to 15 characters. See also [Pattern syntax](#pattern-syntax). |
-| `pattern` | Text to find anywhere in the message, case-sensitive. Start it with `^` to match only at the beginning, end it with `$` to match only at the end. No literal spaces (the CLI splits at them): write `\s` for a space. Up to 23 characters. See also [Pattern syntax](#pattern-syntax). |
+| `name` | Sender name, exact and case-sensitive. End it with `*` for a prefix (`Bot*` matches `Bot1`, `BotXY`); a lone `*` matches every sender. Up to 48 characters ([15 on some boards](#how-many-rules)). See also [Pattern syntax](#pattern-syntax). |
+| `pattern` | Text to find anywhere in the message, case-sensitive. Start it with `^` to match only at the beginning, end it with `$` to match only at the end. No literal spaces (the CLI splits at them): write `\s` for a space. Up to 64 characters ([23 on some boards](#how-many-rules)). See also [Pattern syntax](#pattern-syntax). |
 | `secs` | `0` (default) blocks. `1`–`65535` throttles: one matching message per that many seconds passes, the excess is dropped. |
 | `prob` | `1`–`100` (default `100`): the share of matches the rule decides. `50` drops half. `0` is rejected: remove the rule instead. |
 
@@ -1140,8 +1200,50 @@ How the rules are applied:
   cutoff; a retransmitted copy rolls again.
 * Only **plain** group texts carry a `Sender: text` shape. Binary group data,
   adverts and everything else never match a sender or text rule.
-* Up to **8 sender rules** and **8 text rules**. Adding a rule that already
-  exists, or beyond the limit, fails.
+* Adding a rule that already exists, or beyond the [limit of the
+  board](#how-many-rules), fails.
+
+## How many rules
+
+| Board | Sender rules | Text rules | Sender pattern | Text pattern |
+| ----- | ------------ | ---------- | -------------- | ------------ |
+| ESP32 (all kinds), RP2040 | 64 | 64 | 48 | 64 |
+| nRF52 | 32 | 64 | 48 | 64 |
+| STM32 ([list](#stm32-repeaters-256-kb-flash)) | 8 | 8 | 15 | 23 |
+
+An nRF52 keeps all its settings in 28 KB of flash, so it has fewer sender rules;
+the text rules are the ones that run out. `filter rules` shows what the radio at
+hand can do and how much of it is in use:
+
+```text
+filter rules
+> Rules: sender 3/64 max 48, text 40/64 max 64, cut short 0
+```
+
+To hide many phrases, put several in one rule with `|`: phrases of about 20
+characters fit three to a rule, so 64 rules hold close to 200 of them.
+
+A list that does not fit in one reply is read in pages. The last item of a page is
+`more: <n>`, the number to go on with:
+
+```text
+filter text list 1
+goedemorgen\sallemaal|wie\sis\ser\swakker block,test\s[0-9]{1,3}$ block,more: 3
+filter text list 3
+koop\snu throttle 600s
+```
+
+`filter stats sender <n>` and `filter stats text <n>` work the same way. Without a
+number both commands reply as they always did: what fits, with `..` at the end when
+that is not everything.
+
+**A limit on the work per message.** A radio that is busy with patterns can miss the
+next packet. All patterns together therefore get a fixed amount of work per message:
+about 35 ms at worst on an nRF52, less on an ESP32. That is plenty for 64 rules with
+ordinary phrases. When it runs out, the remaining patterns with special characters count
+as *no match* and the message is forwarded; plain patterns are always tried. `cut short`
+in `filter rules` counts those messages. If it goes up, look for patterns with several
+wide counts such as `.{0,64}` and make them narrower. `clear stats` sets it to zero.
 
 ## Pattern syntax
 
@@ -1163,7 +1265,7 @@ multi-byte emoji. Before `\s` existed, `\s` meant a plain `s`; a rule
 written that way now matches whitespace instead. A pattern with broken syntax (`Bot[0-9`, `a{2`) is refused
 with `> Filter: error bad <pattern> syntax`. The matcher works within a fixed
 step budget, so no pattern can stall the repeater: one that runs out counts
-as *no match* and the message is forwarded.
+as *no match* and the message is forwarded (see [How many rules](#how-many-rules)).
 
 Names that end in a space look like an existing name and are a common way to
 impersonate someone. To drop them, and the replies that mention them:
@@ -1184,7 +1286,7 @@ filter allow remove <sender> [channel]
 filter allow list
 ```
 
-`sender` takes the same patterns as a sender rule. `channel` is `Public`, a
+`sender` takes the same patterns as a sender rule, up to 15 characters. `channel` is `Public`, a
 channel on the watch list (a private one by its name), or a `#name`; leave it
 out (or write `any`) for every channel the rules read. Remove an exception
 with the same channel it was added with.
@@ -1892,9 +1994,11 @@ A1B2: 412, C3: 0
 ```text
 filter stats forged
 > Forged: 52 hashes, run 3, dropped 17
+  Direct messages: on, dropped 230
 ```
 
-With nothing listed the reply is `> Filter: forged list empty, inactive`.
+The first line counts channel floods, the second says whether
+[`filter forged dm`](#direct-messages) is on and counts direct messages. With nothing listed the reply is `> Filter: forged list empty, inactive`.
 
 ### air gate
 
@@ -1954,7 +2058,7 @@ counter set plus the per-type configuration is sent uncut.
 
 The message carries: an identity envelope (`origin`, `origin_id`, `timestamp`,
 `uptime_secs`, `boot_id`, `enabled`, `dryrun`); `totals` per reason (`hops`,
-`rate`, `channel`, `hash`, `malformed`, `advert`, `path`, `sender`, `text`, `age`, `snr`, `allow`, `loop`, `whitelist`, `unscoped`, `multipart`, `advert_time`, `flow`, `key`, `sweep`, `dead`, `forged`, `air_gate`); `air_ms`, the
+`rate`, `channel`, `hash`, `malformed`, `advert`, `path`, `sender`, `text`, `age`, `snr`, `allow`, `loop`, `whitelist`, `unscoped`, `multipart`, `advert_time`, `flow`, `key`, `sweep`, `dead`, `forged`, `forged_dm`, `air_gate`); `air_ms`, the
 estimated time-on-air the drops saved; per-type `hops` and `rate` drops
 (non-zero types only); the `hash` size split and top blocked types;
 `malformed` reasons; per-channel `channels`; the worst `top_sources`; the
@@ -1994,7 +2098,8 @@ the [made-up hops](#made-up-hops), the [airtime gate](#airtime-per-neighbour) an
 | `advert.cache` / `advert.cache_size` | Origins currently remembered and the cache capacity; `cache` at capacity means the oldest origins are being forgotten early. |
 | `paths[]` | One entry per blocked prefix (upper-case hex) with its drops. Omitted when nothing is blocked. |
 | `totals.sender` / `totals.text` | Drops by the [sender and text rules](#sender-and-text-rules). |
-| `senders[]` / `texts[]` | One entry per rule, in evaluation order: `pattern`, `secs` (0 = block), `prob`, `drops`, and `pass` (throttle passes within budget). Omitted when no rule is set. |
+| `senders[]` / `texts[]` | One entry per rule, in evaluation order: `pattern`, `secs` (0 = block), `prob`, `drops`, and `pass` (throttle passes within budget). At most 8 of each: with more rules, those with the most drops. Omitted when no rule is set. |
+| `rules` | `senders` and `texts`: how many rules are in use. `senders_max` and `texts_max`: how many this board [can hold](#how-many-rules). `cut`: messages for which not every pattern could be tried, `cut short` in `filter rules`. |
 | `watch[]` | Channel names the rules may read besides Public. Omitted when empty. |
 | `watch_private[]` | The names from `watch[]` that are [private channels](#private-channels) (a stored key). The key itself is never published. Omitted when there are none. |
 | `totals.allow` / `allow[]` | Group texts an [allow exception](#allow-exceptions) kept from the sender/text rules, in total and per exception: `pattern`, `channel` (`any`, `Public`, a watched channel's name, or `null` when the channel is no longer on the watch list), `hash` (the channel hash byte, absent for `any`) and `hits`. `allow[]` is omitted when none is set. |
@@ -2079,7 +2184,7 @@ is set, and each rule's drop total is in `totals` next to the older rules. Setti
 
 ```json
 "totals": { "loop": 30, "whitelist": 44, "unscoped": 9, "multipart": 0, "advert_time": 15, "flow": 307,
-            "key": 12, "sweep": 3, "dead": 41, "forged": 17, "air_gate": 8 },
+            "key": 12, "sweep": 3, "dead": 41, "forged": 17, "forged_dm": 230, "air_gate": 8 },
 "loop": { "enabled": true, "types": { "02": 20, "05": 10 } },
 "whitelist": { "enabled": true, "channels": 3,
                "limit": { "per_day": 20, "hour": 0, "passed": 61, "over": 44, "checks": 2, "blocked": 1 } },
@@ -2097,7 +2202,7 @@ is set, and each rule's drop total is in `totals` next to the older rules. Setti
           "sweep": { "targets": 3, "mins": 60, "drops": 3, "tracked": 2 },
           "dead": { "requests": 5, "mins": 10, "drops": 41, "revived": 2, "tracked": 9, "held": 1 } },
 "path_first": { "hops": 1, "later": 6 },
-"forged": { "listed": 52, "run": 3 },
+"forged": { "listed": 52, "run": 3, "dm": true },
 "air_gate": { "enabled": true, "limit": 10, "over": 1 },
 "keys": [ { "prefix": "A1B2C3D4", "secs": 0, "drops": 9 },
           { "prefix": "0102030405060708", "secs": 30, "drops": 3 } ]
@@ -2125,7 +2230,8 @@ is set, and each rule's drop total is in `totals` next to the older rules. Setti
 | `totals.dead` / `flow.dead` | Requests dropped by the [dead-target hold](#dead-targets). `requests` is the unanswered count that starts a hold (`0` = off), `mins` the hold period, `revived` the held flows a reply brought back, `tracked` the flows watched and `held` those held now. |
 | `whitelist.limit` | The [daily limit for unlisted channels](#daily-limit-for-unlisted-channels): `per_day` group packets per hash byte (`0` = off), `hour` of the UTC check, `passed` relayed within the budget, `over` dropped as over budget or blocked, `checks` daily checks since boot, `blocked` hash bytes blocked now. The `over` packets are also in `totals.whitelist`. |
 | `path_first` | `filter path first`: `hops` is how many hops from the origin a blocked prefix counts on (`0` = any hop), `later` the packets relayed because the prefix only sits further on. Drops stay in `totals.path`. |
-| `totals.forged` / `forged` | Channel floods dropped because they start with [made-up hops](#made-up-hops). `listed` is the number of hashes on the list (`0` = inactive), `run` how many hops from the start must all be listed. The hashes themselves are not published. |
+| `totals.forged` / `forged` | Channel floods dropped because they start with [made-up hops](#made-up-hops); direct messages are not in this count. `listed` is the number of hashes on the list (`0` = inactive), `run` how many hops from the start must all be listed. The hashes themselves are not published. |
+| `totals.forged_dm` / `forged.dm` | Direct messages dropped by the same rule, and whether [`filter forged dm`](#direct-messages) is on. Both are always present; a firmware without them does not have the option. |
 | `totals.air_gate` / `air_gate` | Channel traffic and adverts dropped by the [airtime gate](#airtime-per-neighbour). `limit` is in percent of an hour, `null` when the frequency has no legal limit and none is set (nothing is dropped then); `over` is the number of neighbours at the limit now, counted with the gate off too. |
 | `totals.key` / `keys[]` | Packets dropped by the [full-key rules](#full-key-rules), in total and per rule in slot order: `prefix` (upper-case hex, 8 to 16 digits), `secs` (`0` = block, else one packet per `secs`) and `drops`. `keys` is omitted when no rule is set. |
 
@@ -2242,11 +2348,16 @@ like the CLI counters. Integer 0/1 values are flags. Values are refreshed every 
 | `.55` / `.56` | Integer | dead-target flows tracked now / held now |
 | `.57` | Integer | hashes on the made-up hops list (`0` = inactive) |
 | `.58` | Integer | hops from the start that must all be listed |
-| `.59` | Counter32 | made-up hops drops |
+| `.59` | Counter32 | made-up hops drops, channel floods only |
 | `.60` | Integer | airtime gate on |
 | `.61` | Integer | airtime limit in tenths of a percent of an hour (`100` = 10%, `0` = no limit) |
 | `.62` | Counter32 | airtime gate drops |
 | `.63` | Integer | neighbours at the airtime limit now |
+| `.64` | Integer | made-up hops rule also drops direct messages (`filter forged dm`) |
+| `.65` | Counter32 | made-up hops drops, direct messages only |
+| `.66` | Integer | sender rules in use |
+| `.67` | Integer | text rules in use |
+| `.68` | Counter32 | messages for which not every sender and text pattern could be tried |
 
 The battery gate has its own group, `.11.x.0` (see
 [Battery gate](cli_commands.md#battery-gate-repeater-only)).
@@ -2273,7 +2384,7 @@ The following settings persist across reboots:
 * Dry-run
 * Advert window (hours)
 * Blocked path prefixes and `filter path first`
-* The list of made-up hops and its run
+* The list of made-up hops, its run and `filter forged dm`
 * The airtime gate and its limit
 * Sender rules, text rules, allow exceptions and the watch list (including private channel keys)
 * Minimum SNR
@@ -2282,7 +2393,23 @@ The following settings persist across reboots:
 * Per-flow limits (on/off, class buckets, direct, ACL multiplier)
 
 Files written by older firmware are shorter; the settings they do not contain
-load at their defaults. The advert origin cache, the flow table and the
+load at their defaults.
+
+Up to 8 sender rules of at most 15 characters, and up to 8 text rules of at most 23,
+are in `/filter_prefs`. A longer list, or one with a longer pattern, gets a file of
+its own: `/filter_senders` or `/filter_texts`. Such a file is written next to the old
+one, checked, and only then takes its place, so a power cut while saving costs at most
+the last change. Adding a rule writes that one list and nothing else. With the storage
+full, `add` replies `> Filter: error rules not saved, storage full` and the rule is not
+added.
+
+* **After an update** the rules you had are there, unchanged.
+* **Back to older firmware:** it reads the first 8 rules that are short enough for it.
+  A longer pattern is left out and never cut short, because half a pattern would block
+  far more messages. The long lists stay in their files. Update again and they are
+  back, together with what you changed in the meantime.
+* **A damaged file** is not used. The radio then has the same first 8 short rules.
+ The advert origin cache, the flow table and the
 whitelist limit's counts and blocks are not persisted.
 
 ---
@@ -2388,7 +2515,7 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 * Malformed message validation only applies to `GRP_TXT` packets.
 * Rate limits are applied per packet type, not per sender. The advert window (per origin) and the per-flow limits (per conversation) are the exceptions.
 * Path prefixes are matched against one path entry at a time; a prefix longer than a 2- or 3-byte hash matches an entry equal to its first bytes, and is never cut down to a 1-byte entry.
-* The made-up hops rule only drops channel floods (`GRP_TXT`, `GRP_DATA`), and only compares hops with list entries of the same width.
+* The made-up hops rule only drops channel floods (`GRP_TXT`, `GRP_DATA`) and, with `filter forged dm on`, flooded direct messages (`TXT_MSG`), and only compares hops with list entries of the same width.
 * The airtime gate only drops channel traffic and adverts, and only knows the neighbour a packet was heard from, not who wrote it.
 * Sender and text rules read only Public and watched channels (`#name` or private), only plain group texts, and match names as text, not verified identities.
 * The minimum SNR applies to every relayed flood; direct-routed and priority packets bypass it.
@@ -2420,7 +2547,8 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 | `> Filter: error <minutes> range is 1-10080, or off` | Message age limit out of range or not a number |
 | `> Filter: error path prefix is 2-8 hex digits` | Path prefix empty, odd-length, longer than 4 bytes, or not hex |
 | `> Filter: error <secs> range is 0-65535, <prob> range is 1-100` | Sender/text rule argument out of range or not a number |
-| `> Filter: error <pattern> max 15 chars` / `max 23 chars` | Sender name or text pattern too long |
+| `> Filter: error <pattern> max 48 chars` / `max 64 chars` | Sender name or text pattern too long (15 and 23 on STM32 boards) |
+| `> Filter: error rules not saved, storage full` | No room on flash for the list of sender or text rules; an added rule is taken back |
 | `> Filter: error bad <pattern> syntax` | Unclosed `[` or `{`, a bad count or an empty alternative |
 | `> Filter: error <sender> max 15 chars` | Allow exception sender pattern too long |
 | `> Filter: error <hex key> is 32 or 64 hex digits` | Private channel key of the wrong length or not hex |
