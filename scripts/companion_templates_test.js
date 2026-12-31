@@ -3,7 +3,9 @@
 const assert = require("node:assert/strict");
 globalThis.T = require("../webui/companion/text.js");
 globalThis.Companion = require("../webui/companion/protocol.js");
-const {readTemplate, templateLines, templateText} = require("../webui/companion/templates.js");
+const {placesOf, readTemplate, templateLines, templateText} = require("../webui/companion/templates.js");
+globalThis.placesOf = placesOf;
+const {filterRules} = require("../webui/companion/dmc.js");
 
 const file = (settings, more = {}) => JSON.stringify({type:"dmc-filter-template", version:1, id:"x", name:{en:"Name", nl:"Naam"},
   description:"What it does", author:"Me", minFirmware:"v1.19.0.1-dev", tags:[], settings:{enabled:true, ...settings}, ...more});
@@ -40,8 +42,13 @@ for (const wrong of ["", "sender=", "who=me", "sender=a sender=b", "sender=a\nre
 }
 
 // No room: before anything is sent.
-const seven = Array.from({length:7}, (_, i) => "Own" + i);
-assert.throws(() => templateLines(all.settings, {...empty, sender:seven}), /room for 8 .*1 too many/);
+const own = length => Array.from({length}, (_, i) => "Own" + i);
+assert.throws(() => templateLines(all.settings, {...empty, sender:own(63)}), /room for 64 .*1 too many/);
+assert.throws(() => templateLines(settings({allows:[{sender:"Bob"}]}), {...empty, allow:own(8)}), /room for 8 .*1 too many/);
+// Longer than before: 48 characters for a sender and 64 for a text. The other lists stay short.
+assert.deepEqual(templateLines(settings({senders:[{pattern:"s".repeat(48)}], texts:[{pattern:"t".repeat(64)}]}), empty),
+  ["filter sender add " + "s".repeat(48) + " 0 100", "filter text add " + "t".repeat(64) + " 0 100", "filter on"]);
+assert.throws(() => settings({allows:[{sender:"x".repeat(16)}]}));
 assert.throws(() => templateLines(settings({forgedHops:["FFFF"]}), {...empty, forged:Array.from({length:128}, (_, i) => String(1000 + i))}), /1 too many/);
 const long = templateLines(settings({forgedHops:Array.from({length:128}, (_, i) => (0xA00000 + i).toString(16))}), empty);
 for (const line of long) assert(line.length < 158);
@@ -57,8 +64,8 @@ assert.deepEqual(channel.settings.allows, []);
 assert.throws(() => readTemplate(file({perType:[{hops:24}]})), {message:"Nothing in this template works on a companion."});
 
 // Every value becomes a part of a command, so nothing else than a value gets through.
-for (const wrong of [{senders:[{pattern:"a b"}]}, {senders:[{pattern:"a\nreboot"}]}, {senders:[{pattern:"x".repeat(16)}]}, {senders:[{pattern:""}]},
-    {senders:[{pattern:"\u00e9".repeat(8)}]}, {senders:[{pattern:"a\u0000"}]}, {senders:[{pattern:"a\u007f"}]}, {senders:[{}]}, {senders:[null]}, {senders:"Bot*"}, {texts:[{pattern:"x".repeat(24)}]},
+for (const wrong of [{senders:[{pattern:"a b"}]}, {senders:[{pattern:"a\nreboot"}]}, {senders:[{pattern:"x".repeat(49)}]}, {senders:[{pattern:""}]},
+    {senders:[{pattern:"\u00e9".repeat(25)}]}, {senders:[{pattern:"a\u0000"}]}, {senders:[{pattern:"a\u007f"}]}, {senders:[{}]}, {senders:[null]}, {senders:"Bot*"}, {texts:[{pattern:"x".repeat(65)}]},
     {senders:[{pattern:"a", secs:-1}]}, {senders:[{pattern:"a", secs:"5 5"}]}, {senders:[{pattern:"a", prob:0}]}, {senders:[{pattern:"a", secs:1.5}]},
     {ageMins:10081}, {ageMins:"60"}, {malformed:"on"}, {enabled:1}, {pathFirst:4}, {paths:["A1B"]}, {paths:["A1B2C3D4E5"]}, {paths:["A1\n"]}, {forgedHops:["01C"]}, {forgedHops:[7]},
     {forgedHops:["011E"], forgedRun:9}, {keyRules:[{prefix:"A1B2"}]}, {keyRules:[{prefix:"A1B2C3D4", secs:70000}]}, {allows:[{sender:"x y"}]}]) {
@@ -69,4 +76,22 @@ for (const wrong of ["", "{", "null", "[]", "<!doctype html>", JSON.stringify({t
   assert.throws(() => readTemplate(wrong), {message:"This is not a filter template, or it is damaged."}, wrong.slice(0, 60));
 }
 
-console.log("Filter templates passed.");
+// Save and Restore erases the filter first, so it has to read every rule that the radio has.
+(async () => {
+  for (const [kind, most, used] of [["sender", 64, 64], ["text", 64, 9], ["text", 64, 0], ["allow", 8, 3], ["sig", 8, 8]]) {
+    const asked = [], radio = async line => {
+      asked.push(line);
+      if (line === "filter rules") return `Rules: sender ${used}/64 max 48, text ${used}/64 max 64, cut short 0`;
+      const at = Number(line.match(/^filter \w+ get (\d+)$/)[1]);
+      assert(at <= most, line);
+      return at > used ? "empty" : kind === "sender" || kind === "text" ? `0 100 5 0 Rule${at}` : `5 Rule${at}`;
+    };
+    const rules = await filterRules(radio, kind);
+    assert.deepEqual(rules.map(rule => rule.pattern), Array.from({length:used}, (_, i) => "Rule" + (i + 1)), kind);
+    assert(asked.length <= most + 1);
+    if (kind !== "sender") continue;
+    const again = settings({senders:rules.map(({pattern, secs, share}) => ({pattern, secs, prob:share}))});
+    assert.equal(templateLines(again, empty).filter(line => line.startsWith("filter sender add ")).length, 64);
+  }
+  console.log("Filter templates passed.");
+})();

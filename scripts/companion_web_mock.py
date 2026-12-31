@@ -58,6 +58,7 @@ FILTER_GROUPS = {"limits": "> filter [age]\n> filter stats [age]",
                  "route": "> filter [path|key|forged]\n> filter stats [path|key|forged]",
                  "content": "> filter [sender|text|sig|allow|malformed]\n> filter stats [sender|text|sig|allow|malformed]"}
 # ForgedHops.h and KeyRules.h, shared with the repeater.
+FILTER_PLACES, FILTER_LONGEST = 64, {"sender": 48, "text": 64}   # an ESP32, SenderRules.h
 FILTER_FORGED_HELP = "> filter forged [ list [from] | clear | add <hash,hash,...> | remove <hash,...> | run <2-8> ]"
 FILTER_KEY_HELP = "> filter key [ list [from] | clear | add <hex 8-16 digits> [secs] | remove <hex> ]"
 FILTER_REPLY = 158
@@ -632,6 +633,9 @@ class Radio:
                 return "> Filter: malformed text scan " + ("on" if rules["malformed"] else "off")
             if sub == "age":
                 return self.filter_age()
+            if sub == "rules":
+                return "> Rules: " + "".join(f"{kind} {len(rules[kind])}/{FILTER_PLACES} max {longest}, "
+                                             for kind, longest in FILTER_LONGEST.items()) + "cut short 0"
             return {"help": FILTER_HELP, "stats": FILTER_STATS_HELP, "path": FILTER_PATH_HELP,
                     "sender": FILTER_RULE_HELP, "text": FILTER_RULE_HELP, "allow": FILTER_ALLOW_HELP, "sig": FILTER_SIG_HELP,
                     "forged": FILTER_FORGED_HELP, "key": FILTER_KEY_HELP}.get(sub, "> Filter: command error")
@@ -703,8 +707,8 @@ class Radio:
         if sub not in ("sender", "text"):
             return "> Filter: command error"
         if arg == "get":
-            if len(args) < 2 or args[1] not in "12345678":
-                return "> Filter: error <rule> range is 1-8"
+            if len(args) < 2 or not args[1].isdecimal() or not 1 <= int(args[1]) <= FILTER_PLACES:
+                return f"> Filter: error <rule> range is 1-{FILTER_PLACES}"
             row = [*rules[sub].items()][int(args[1])-1:][:1]
             return f"> {row[0][1][0]} {row[0][1][1]} 0 0 {row[0][0]}" if row else "> empty"
         if arg == "list":
@@ -718,6 +722,10 @@ class Radio:
             if rules[sub].pop(pattern, None) is None:
                 return "Failed"
             return f"> Filter: {sub} {pattern} removed"
+        if len(pattern.encode()) > FILTER_LONGEST[sub]:
+            return f"> Filter: error <pattern> max {FILTER_LONGEST[sub]} chars"
+        if pattern not in rules[sub] and len(rules[sub]) >= FILTER_PLACES:
+            return "Failed"
         secs, prob = (args[2:4] + ["0", "100"][len(args[2:4]):])
         if not (secs.isdecimal() and int(secs) <= 65535 and prob.isdecimal() and 0 < int(prob) <= 100):
             return "> Filter: error <secs> range is 0-65535, <prob> range is 1-100"
