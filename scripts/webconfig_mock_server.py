@@ -179,7 +179,7 @@ def default_config(setup_mode):
 def _slot():
     return {"preset": "none", "server": "", "port": 8883, "username": "",
             "password": "", "token": "", "topic": "", "audience": "",
-            "filter": "all", "iata": "", "neighbors": "auto"}
+            "filter": "all", "iata": "", "neighbors": "auto", "freqerror": "auto"}
 
 
 class State:
@@ -583,11 +583,11 @@ def apply_slot_set(cfg, idx, field, val):
             return False, "Error: IATA code must be exactly 3 letters/digits (e.g. DEN)"
         slot["iata"] = val.upper()
         return True, "OK - slot %d IATA: %s" % (idx + 1, slot["iata"])
-    if field == "neighbors":
+    if field in ("neighbors", "freqerror"):
         if val not in ("auto", "on", "off"):
             return False, "Error: use auto, on, or off"
-        slot["neighbors"] = val
-        return True, "OK - slot %d neighbors: %s" % (idx + 1, val)
+        slot[field] = val
+        return True, "OK - slot %d %s: %s" % (idx + 1, field, val)
     if field == "filter":
         canonical = canonical_packet_filter(val)
         if canonical is None:

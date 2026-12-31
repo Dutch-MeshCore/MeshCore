@@ -144,6 +144,9 @@ Alleen op ESP32 observer-builds.
   `set mqtt.neighbors <auto|on|off>` (standaard `auto`: alleen naar slots waarvan de preset
   erom vraagt), `set mqtt<N>.neighbors <auto|on|off>` (per slot) en
   `set mqtt.neighbors.interval <uren>` (alleen met PSRAM)
+- **Frequentieafwijking**: `set mqtt<N>.freqerror <auto|on|off>` / `get mqtt<N>.freqerror` (per slot: hoe
+  ver naast onze frequentie elk pakket is verzonden, in de pakketberichten; standaard `auto`: alleen
+  naar de DutchMeshCore-brokers en de EU-analyzer)
 - **Herverbinden en self-heal**: `set mqtt.breaker.interval <10-30>` (minuten tussen pogingen
   zodra een slot niet meer herverbindt; standaard 30), `set mqtt.selfheal <on|off>` (herstart
   als MQTT vastzit in een toestand die alleen een herstart oplost; standaard `off`)

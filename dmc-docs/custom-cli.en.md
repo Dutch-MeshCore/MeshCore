@@ -140,6 +140,9 @@ ESP32 observer builds only.
   `set mqtt.neighbors <auto|on|off>` (default `auto`: only to slots whose preset asks for
   it), `set mqtt<N>.neighbors <auto|on|off>` (per slot) and
   `set mqtt.neighbors.interval <hours>` (PSRAM only)
+- **Frequency error**: `set mqtt<N>.freqerror <auto|on|off>` / `get mqtt<N>.freqerror` (per slot: how
+  far beside our frequency each packet was sent, in the packet messages; default `auto`: only to the
+  DutchMeshCore brokers and the EU analyzer)
 - **Reconnects and self-heal**: `set mqtt.breaker.interval <10-30>` (minutes between retries
   once a slot stopped reconnecting; default 30), `set mqtt.selfheal <on|off>` (reboot when
   MQTT is stuck in a state only a reboot clears; default `off`)

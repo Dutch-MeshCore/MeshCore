@@ -208,7 +208,15 @@ struct MQTTPrefs {
   // Start the LAN web panel on every boot once the network is up (webconfig.autostart).
   // Runtime only, like display_timeout_secs; default 0.
   uint8_t webconfig_autostart;
+
+  // DMC: per slot, the frequency error in the packet messages (mqttN.freqerror). Runtime only, like the one above.
+  uint8_t mqtt_slot_freq_error[MQTT_PREFS_SLOT_COUNT];
 };
+
+// Values of MQTTPrefs::mqtt_slot_freq_error.
+static const uint8_t MQTT_FREQ_ERROR_AUTO = 0;   // only our own brokers, see MQTTFrequencyError.h
+static const uint8_t MQTT_FREQ_ERROR_ON = 1;
+static const uint8_t MQTT_FREQ_ERROR_OFF = 2;
 
 // Per-slot DMC extension-topic mask (MQTTPrefs::mqtt_slot_extras).
 static const uint8_t MQTT_SLOT_EXTRA_FILTER = 0x01;
