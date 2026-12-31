@@ -23,6 +23,7 @@
 #endif
 
 #include "CompanionFilter.h"
+#include "CompanionRxLog.h"     // DMC: long packets in the receive log
 #include "CompanionNet.h"
 #include "CompanionSamples.h"
 #include "CompanionTempRadio.h"
@@ -72,7 +73,6 @@
 #endif
 
 #include "CompanionClients.h"   // DMC: two apps side by side
-#include "CompanionRxLog.h"     // DMC: long packets in the receive log
 #include <helpers/BaseChatMesh.h>
 #include <helpers/TransportKeyStore.h>
 #include <helpers/MeshEventListener.h>
@@ -146,7 +146,7 @@ protected:
   CompanionNetPrefs _cnet;
 
   // DMC long packets in the receive log (CompanionRxLogHook.cpp)
-  // Also the time at which a packet was heard.
+  // Also the time at which a packet was heard, and how far beside our frequency it was.
   bool dmcLogRx(float snr, float rssi, const uint8_t* raw, int len);
   bool dmcRxLogCommand(size_t len);   // false: not a question for it
   CompanionRxLog _rx_log;

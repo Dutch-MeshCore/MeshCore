@@ -40,6 +40,8 @@ base (currently synced to upstream `v1.18.0`, embedded firmware version `v1.18.0
 - a **frequency-derived duty-cycle default** (`set dutycycle auto`) — `src/helpers/DutyCycleLimits.{cpp,h}`.
 - a **companion receive filter** (`filter ...` on companions) — `examples/companion_radio/CompanionFilter*`,
   reusing the repeater filter's header-only rule engine; see `docs/companion_filter_reference.md`.
+- **more about each heard packet on a companion**, for an app that asks (no command) — `examples/companion_radio/CompanionRxLog*`:
+  long packets, reception time and frequency error; see `docs/companion_rx_log_reference.md`.
 - **mesh clock sync** (`clock mesh ...` on repeaters, opt-in) — header-only `src/helpers/MeshClock.h`,
   tested in `test/test_mesh_clock/`: sets an unset clock from the median of signed advert timestamps.
 - **two apps on one companion** (ESP32 builds with two links, no command) — `examples/companion_radio/Companion{Clients,ClientHook}*`
@@ -84,6 +86,8 @@ companion clients examples/companion_radio/{MyMesh.{cpp,h},main.cpp},
                   src/helpers/wifi/SerialWifiInterface.{cpp,h},
                   src/helpers/ethernet/{SerialEthernetInterface,ch390/CH390EthernetInterface}.{cpp,h}
 companion rx log  examples/companion_radio/MyMesh.{cpp,h}
+frequency error   src/Dispatcher.h, src/helpers/radiolib/RadioLibWrappers.{cpp,h},
+                  src/helpers/radiolib/Custom{SX1262,SX1268,LLCC68,SX1276}Wrapper.h
 mesh clock sync   src/helpers/CommonCLI.h (NodePrefs "clock"), examples/simple_repeater/MyMesh.{cpp,h},
                   docs/cli_commands.md
 web page          examples/companion_radio/{MyMesh.{cpp,h},main.cpp} (DMC_COMPANION_WEB),

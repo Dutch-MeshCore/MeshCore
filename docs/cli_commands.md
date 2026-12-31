@@ -14,6 +14,7 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 - [Fleet Jobs](#fleet-jobs-repeater-only)
 - [Companion Receive Filter](#companion-receive-filter-companion-only)
 - [Companion Temporary Radio Settings](#companion-temporary-radio-settings-companion-only)
+- [Companion Packet Log](#companion-packet-log-companion-only)
 - [Companion SNMP, OTA and MAC](#companion-snmp-ota-and-mac-companion-only)
 - [Configuration](#configuration)
   - [Radio](#radio)
@@ -782,6 +783,12 @@ The DMC companion firmware can use other radio settings for a while, as a repeat
 **Note:** Messages on the normal settings are missed in that time. A second `tempradio` replaces the first. Saving new radio settings, in an app or with `set radio`, ends it and puts the saved settings on the radio.
 
 **Note:** An automatic duty cycle follows the frequency in use. `get radio`, `get dutycycle`, `get af` and the settings in an app stay those of the saved frequency. A companion that repeats only does so on the frequencies where an app can turn that on.
+
+---
+
+## Companion Packet Log (Companion Only)
+
+An app can ask for more about each packet that a companion hears: packets over 173 bytes, the time that it was heard, and how far beside our own frequency it was sent. There is no command for it: see [companion_rx_log_reference.md](companion_rx_log_reference.md).
 
 ---
 
