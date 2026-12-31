@@ -30,6 +30,12 @@ public:
     ((CustomSX1262 *)_radio)->getLoRaRxHeaderInfo(NULL, &crc);
     return crc;
   }
+  // DMC: a register that Semtech does not describe for this chip
+  bool measuresFrequencyError() const override { return true; }
+  bool readFrequencyError(float& hz) override {
+    hz = ((CustomSX1262 *)_radio)->getFrequencyError();
+    return true;
+  }
   bool isReceivingPacket() override { 
     return ((CustomSX1262 *)_radio)->isReceiving();
   }
@@ -50,7 +56,9 @@ public:
 
   bool supportsRxBoostedGain() const override { return true; }
   bool setRxBoostedGainMode(bool en) override {
-    return ((CustomSX1262 *)_radio)->setRxBoostedGainMode(en) == RADIOLIB_ERR_NONE;
+    bool ok = ((CustomSX1262 *)_radio)->setRxBoostedGainMode(en) == RADIOLIB_ERR_NONE;
+    ((CustomSX1262 *)_radio)->applyAgcLockupFix();   // RadioLib just reset the retention list to the RX gain only
+    return ok;
   }
   bool getRxBoostedGainMode() const override {
     return ((CustomSX1262 *)_radio)->getRxBoostedGainMode();

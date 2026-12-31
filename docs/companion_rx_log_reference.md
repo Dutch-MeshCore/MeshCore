@@ -11,6 +11,7 @@ those too, to an app that asks.
 - An app that does not ask sees no change.
 - It works over Bluetooth, USB, TCP and the web page, and on every DMC companion.
 - It can also give the time at which the radio heard each packet.
+- On an SX1262 it can give the frequency error of each packet as well. **This is a test.**
 - The web page asks for both by itself. Its Packets page has the long packets, and the time that each was heard.
 
 ---
@@ -95,6 +96,38 @@ From then on every packet comes as `0xD2`, the short ones too, and there is no `
 - **It is the moment that the radio took the packet in,** just after its last byte. That can be some milliseconds
   later when the radio is busy. It is not precise enough to calculate a distance from.
 - **A gap in the numbers is a packet that did not reach you.** Here each packet has a number, so you see it at once.
+
+### How far beside the frequency was it?
+
+Every transmitter is a little beside the exact frequency, and a repeater sends with its own radio. So the
+frequency error can tell which radio a packet came from, also when its path is made up. Whether it is steady
+enough for that is what this has to show.
+
+Send `56, 209, 7`. The answer has 7 as its fourth byte when the radio can measure it (SX1262), and 3 when not.
+From then on every packet comes as `0xD3`. That is `0xD2` with 4 bytes more in the header:
+
+| Offset | Size | `0xD3` |
+| --- | --- | --- |
+| 0 | 10 | as `0xD2`, with `0xD3` as the first byte |
+| 10 | 4 | frequency error in Hz, signed. `0x80000000` = not measured |
+| 14 | rest | bytes of the packet, up to 159 |
+
+- It is our own frequency minus that of the transmitter: above 0 when the transmitter is lower than we are.
+- So two radios give different values for one transmitter. Only compare values of the same radio.
+- At 62.5 kHz it goes in steps of 7 to 8 Hz.
+- Both drift when they get warmer or colder. Our own drift moves all transmitters by the same amount.
+- Tried on a Wireless Tracker with two Heltec V4s: each stayed within 2 steps for a minute or two, the two were only
+  1 step apart, and 1 kHz more on the Tracker gave 1054 Hz more for both.
+- Semtech does not describe this register for the SX1262, and RadioLib says to use it with caution.
+
+`scripts/frequency_error.py` logs it and checks on repeaters how well it works:
+
+```bash
+python scripts/frequency_error.py log 192.168.1.50 drive.csv
+python scripts/frequency_error.py report drive.csv
+```
+
+It reads who sent a packet from the last hop of its path, and leaves out hops of 1 byte.
 
 ---
 

@@ -379,7 +379,7 @@ TEST(WsQueue, DropsEmptyAndTooLongFrames) {
 }
 
 TEST(WsQueue, DropsLogFramesWhenHalfFull) {
-  for (const Bytes& log : {Bytes{0x88, 1, 2, 3}, Bytes{0xD1, 1, 2, 3}, Bytes{0xD2, 1, 2, 3}}) {   // also those of CompanionRxLog.h
+  for (const Bytes& log : {Bytes{0x88, 1, 2, 3}, Bytes{0xD1, 1, 2, 3}, Bytes{0xD2, 1, 2, 3}, Bytes{0xD3, 1, 2, 3}}) {   // also those of CompanionRxLog.h
     for (int waiting = 0; waiting <= 8; ++waiting) {
       Queue q;
       for (int i = 0; i < waiting; ++i) ASSERT_EQ(P::Queued, push(q, pattern(4)));

@@ -170,7 +170,8 @@ namespace FilterForged {
     if (len == 0) snprintf(out, cap, "None");
   }
 
-  // ---- `filter forged`, the same on the repeater and the companion ----------------
+  // ---- `filter forged`, the same on the repeater and the companion; the repeater
+  // adds `filter forged dm` in Filter.cpp and passes its own help ----------------
 
   static const char HELP[] =
       "> filter forged [ list [from] | clear | add <hash,hash,...> | remove <hash,...> | run <2-8> ]";
@@ -186,7 +187,8 @@ namespace FilterForged {
 
   // `filter forged <what> ...`, with <what> in parts[2]. Returns true when `p`
   // changed and must be saved.
-  inline bool command(ForgedPrefs& p, const char* const* parts, int n, char* out, size_t cap) {
+  inline bool command(ForgedPrefs& p, const char* const* parts, int n, char* out, size_t cap,
+                      const char* help = HELP) {
     const char* arg = parts[2];
     long num;
 
@@ -212,7 +214,7 @@ namespace FilterForged {
     }
     bool is_add = strcmp(arg, "add") == 0;
     if ((!is_add && strcmp(arg, "remove") != 0) || n != 4) {   // n > 4: a list with spaces
-      snprintf(out, cap, "%s", HELP);
+      snprintf(out, cap, "%s", help);
       return false;
     }
     if (!valid(parts[3])) {

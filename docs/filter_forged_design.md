@@ -37,6 +37,13 @@ hops (default 3) and the first `run` are all on the operator's list, in any orde
   after the path block list and before the channel lists, rate limit and decryption.
 - Follows `filter on|off` and `filter dryrun`.
 
+- **Direct messages, optional** (added 2026-12-29, `filter forged dm on|off`, off by
+  default). The generator floods direct messages too, and nothing in them can be
+  read. With the recommended 52 hashes it catches 88 to 89% of four floods in
+  December, and 176 of 67,274 ordinary ones (0.26%). Requests stay out: real ones
+  match now and then, on nearly every day. The switch is one byte at the end of
+  `/filter_prefs`, aligned past the padding that ended the file before it.
+
 ## Commands
 
 `filter forged list [from] | add <hash,...> | remove <hash,...> | clear | run <2-8>`
