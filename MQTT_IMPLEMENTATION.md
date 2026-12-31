@@ -615,7 +615,8 @@ when periodic neighbors run. Which slots get the periodic snapshot:
 - `mqttN.neighbors on` or `off` decides for that slot.
 - `mqttN.neighbors auto` (the default) follows the node: `mqtt.neighbors on` sends to
   the slot; `mqtt.neighbors auto` (the default) sends only if the slot's preset asks
-  for neighbor data (`cascadiamesh`, `chimesh`, `comchan`, `meshat.se`, `meshmapper`,
+  for neighbor data (`cascadiamesh`, `chimesh`, `comchan`, `dutchmeshcore-1`,
+  `dutchmeshcore-2`, `meshat.se`, `meshcore-analyzer-eu`, `meshmapper`,
   `rflab`, `virginiamesh`).
 - `mqtt.neighbors off` stops periodic snapshots on every slot.
 

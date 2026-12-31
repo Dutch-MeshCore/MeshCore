@@ -2184,7 +2184,8 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 
 **Parameters:**
 - `auto`: run the periodic cycle only while a slot uses a preset whose broker asks for
-  neighbor data (`cascadiamesh`, `chimesh`, `comchan`, `meshat.se`, `meshmapper`,
+  neighbor data (`cascadiamesh`, `chimesh`, `comchan`, `dutchmeshcore-1`,
+  `dutchmeshcore-2`, `meshat.se`, `meshcore-analyzer-eu`, `meshmapper`,
   `rflab`, `virginiamesh`) or is set with
   `mqtt<N>.neighbors on`, and publish it only to those slots
 - `on`: periodically discover neighbor scopes and publish the neighbor table to every
