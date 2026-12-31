@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <type_traits>
+
 // Only Packet.h is pulled in, for the PAYLOAD_TYPE_* constants. It depends on
 // nothing beyond MeshCore.h, so this header stays compilable on the `native`
 // env and the counting and formatting logic can be unit-tested off-device.
@@ -64,10 +66,10 @@ struct Counters {
 
   uint32_t sender = 0;                                   // drops by sender rules
   uint32_t text = 0;                                     // drops by text rules
-  uint32_t sender_slot[FILTER_RULE_COUNT] = {};          // drops per sender rule
-  uint32_t text_slot[FILTER_RULE_COUNT] = {};            // drops per text rule
-  uint32_t sender_pass[FILTER_RULE_COUNT] = {};          // within-budget throttle passes per sender rule
-  uint32_t text_pass[FILTER_RULE_COUNT] = {};            // within-budget throttle passes per text rule
+  uint32_t sender_slot[FILTER_SENDER_RULES] = {};          // drops per sender rule
+  uint32_t text_slot[FILTER_TEXT_RULES] = {};            // drops per text rule
+  uint32_t sender_pass[FILTER_SENDER_RULES] = {};          // within-budget throttle passes per sender rule
+  uint32_t text_pass[FILTER_TEXT_RULES] = {};            // within-budget throttle passes per text rule
 
   uint32_t age = 0;                                      // group texts dropped by `filter age`
 
@@ -81,7 +83,15 @@ struct Counters {
   uint32_t path_later = 0;                               // relayed by `filter path first`: a blocked prefix only further on
   uint32_t forged = 0;                                   // channel floods that start with listed made-up hops
 
-  void reset() { *this = Counters(); }
+#ifndef DMC_NO_FILTER_BIG_RULES
+  uint32_t rules_cut = 0;                                // messages on which a pattern ran out of steps
+#endif
+
+  // In place: a temporary is over 2 KB, on an nRF52 stack of 4 KB.
+  void reset() {
+    static_assert(std::is_trivially_copyable<Counters>::value, "reset() clears the bytes");
+    memset((void*)this, 0, sizeof(*this));
+  }
 };
 
 namespace FilterStat {
@@ -138,12 +148,12 @@ namespace FilterStat {
 
   inline void recordSender(Counters& c, int slot) {
     bump(c.sender);
-    if (slot >= 0 && slot < FILTER_RULE_COUNT) bump(c.sender_slot[slot]);
+    if (slot >= 0 && slot < FILTER_SENDER_RULES) bump(c.sender_slot[slot]);
   }
 
   inline void recordText(Counters& c, int slot) {
     bump(c.text);
-    if (slot >= 0 && slot < FILTER_RULE_COUNT) bump(c.text_slot[slot]);
+    if (slot >= 0 && slot < FILTER_TEXT_RULES) bump(c.text_slot[slot]);
   }
 
   inline void recordAge(Counters& c) {
@@ -182,8 +192,8 @@ namespace FilterStat {
   }
 
   template <typename Rule>
-  inline void forgetEmptyRules(const Rule* rules, uint32_t* drops, uint32_t* passes) {
-    for (int i = 0; i < FILTER_RULE_COUNT; i++) {
+  inline void forgetEmptyRules(const Rule* rules, int count, uint32_t* drops, uint32_t* passes) {
+    for (int i = 0; i < count; i++) {
       if (FilterRules::patternOf(rules[i])[0] != '\0') continue;
       drops[i] = 0;
       passes[i] = 0;
@@ -574,6 +584,60 @@ namespace FilterStat {
     b.markTruncated("..");
   }
 
+  // One rule as the two lists below show it.
+  template <typename Rule>
+  inline void addRuleEntry(Buf& b, const Rule* rules, int i, const uint32_t* drops, const uint32_t* passes) {
+    const char* pat = FilterRules::patternOf(rules[i]);
+    if (drops != nullptr) {
+      b.add("%s: %lu", pat, (unsigned long)drops[i]);
+      if (passes != nullptr && passes[i] > 0) b.add(" (pass %lu)", (unsigned long)passes[i]);
+      return;
+    }
+    if (rules[i].secs > 0) {
+      b.add("%s throttle %us", pat, (unsigned)rules[i].secs);
+    } else {
+      b.add("%s block", pat);
+    }
+    if (rules[i].prob < 100) b.add(" %u%%", (unsigned)rules[i].prob);
+  }
+
+#ifndef DMC_NO_FILTER_BIG_RULES
+  // The same lists in pages (`filter sender|text list <from>`, `filter stats
+  // sender|text <from>`): from the `from`-th rule on, as many as fit whole. When
+  // that is not all, the reply ends in "more: <n>" and the same command goes on
+  // from there, as with `filter key` and `filter forged`.
+  template <typename Rule>
+  inline void formatRulePage(char* out, size_t cap, const Rule* rules, int count,
+                             const uint32_t* drops, const uint32_t* passes, long from) {
+    const char* sep = drops != nullptr ? ", " : ",";
+    const size_t MORE_ROOM = 12;   // ", more: 64" plus the terminator
+    char item[FILTER_TEXT_LEN + 32];
+    size_t len = 0;
+    int rank = 0;
+    out[0] = '\0';
+    for (int i = 0; i < count; i++) {
+      if (FilterRules::patternOf(rules[i])[0] == '\0' || ++rank < from) continue;
+      Buf b(item, sizeof(item));
+      addRuleEntry(b, rules, i, drops, passes);
+      const char* before = len > 0 ? sep : "";
+      if (len + strlen(before) + b.len() + MORE_ROOM > cap) {
+        snprintf(out + len, cap - len, "%smore: %d", before, rank);
+        return;
+      }
+      len += snprintf(out + len, cap - len, "%s%s", before, item);
+    }
+    if (len == 0) snprintf(out, cap, "None");
+  }
+
+  // `filter rules`: what is in use, and what this board can hold.
+  inline void formatRules(char* out, size_t cap, const SenderRule* senders, const TextRule* texts, const Counters& c) {
+    snprintf(out, cap, "> Rules: sender %d/%d max %d, text %d/%d max %d, cut short %lu",
+             FilterRules::countRules(senders, FILTER_SENDER_RULES), FILTER_SENDER_RULES, FILTER_SENDER_LEN - 1,
+             FilterRules::countRules(texts, FILTER_TEXT_RULES), FILTER_TEXT_RULES, FILTER_TEXT_LEN - 1,
+             (unsigned long)c.rules_cut);
+  }
+#endif
+
   // `filter sender|text list` (drops == nullptr: pattern + mode) and
   // `filter stats sender|text` (drops per rule, with throttle passes when any).
   template <typename Rule>
@@ -583,20 +647,9 @@ namespace FilterStat {
     int listed = 0;
 
     for (int i = 0; i < count; i++) {
-      const char* pat = FilterRules::patternOf(rules[i]);
-      if (pat[0] == '\0') continue;
+      if (FilterRules::patternOf(rules[i])[0] == '\0') continue;
       if (listed > 0) b.add(drops != nullptr ? ", " : ",");
-      if (drops != nullptr) {
-        b.add("%s: %lu", pat, (unsigned long)drops[i]);
-        if (passes != nullptr && passes[i] > 0) b.add(" (pass %lu)", (unsigned long)passes[i]);
-      } else {
-        if (rules[i].secs > 0) {
-          b.add("%s throttle %us", pat, (unsigned)rules[i].secs);
-        } else {
-          b.add("%s block", pat);
-        }
-        if (rules[i].prob < 100) b.add(" %u%%", (unsigned)rules[i].prob);
-      }
+      addRuleEntry(b, rules, i, drops, passes);
       listed++;
     }
 

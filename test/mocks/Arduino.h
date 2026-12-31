@@ -69,9 +69,11 @@ static inline char* ltoa(long value, char* result, int base) {
 class File {
   std::vector<uint8_t>* _data;
   size_t _pos;
+  bool _lost = false;   // says it was written, and it is not
+  size_t* _room;   // bytes the file system can still take, nullptr = no limit
 public:
-  File() : _data(nullptr), _pos(0) {}
-  explicit File(std::vector<uint8_t>* data) : _data(data), _pos(0) {}
+  File() : _data(nullptr), _pos(0), _room(nullptr) {}
+  explicit File(std::vector<uint8_t>* data, size_t* room = nullptr, bool lost = false) : _data(data), _pos(0), _lost(lost), _room(room) {}
   operator bool() const { return _data != nullptr; }
   int read(uint8_t* buf, size_t len) {
     if (_data == nullptr) return 0;
@@ -83,7 +85,11 @@ public:
   }
   size_t write(const uint8_t* buf, size_t len) {
     if (_data == nullptr) return 0;
-    _data->insert(_data->end(), buf, buf + len);
+    if (_room != nullptr) {
+      if (len > *_room) len = *_room;
+      *_room -= len;
+    }
+    if (!_lost) _data->insert(_data->end(), buf, buf + len);
     return len;
   }
   void close() {}
@@ -92,18 +98,37 @@ public:
 class FsMock {
   bool _keep;
   std::map<std::string, std::vector<uint8_t>> _files;
+  bool _limited = false;
+  size_t _room = 0;
+  std::string _losing;
 
   File openFor(const char* path, bool write) {
     if (!_keep) return File();
     if (write) {
       _files[path].clear();
-      return File(&_files[path]);
+      writes[path]++;
+      return File(&_files[path], _limited ? &_room : nullptr, _losing == path);
     }
     auto it = _files.find(path);
     return it == _files.end() ? File() : File(&it->second);
   }
 public:
+  std::map<std::string, int> writes;   // times each path was opened for writing
+
   explicit FsMock(bool keep = false) : _keep(keep) {}
+  // From now on only `bytes` more can be written, in all files together.
+  void limitWrites(size_t bytes) { _limited = true; _room = bytes; }
+  void unlimitWrites() { _limited = false; }
+  // What is written to this file does not arrive, and nothing says so.
+  void loseWrites(const char* path) { _losing = path; }
+  void keepWrites() { _losing.clear(); }
+  // As SPIFFS does it: refused when the new name is taken.
+  bool rename(const char* from, const char* to) {
+    if (!_keep || _files.count(from) == 0 || _files.count(to) > 0) return false;
+    _files[to] = _files[from];
+    _files.erase(from);
+    return true;
+  }
   bool exists(const char* path) { return _keep && _files.count(path) > 0; }
   bool remove(const char* path) { return _keep && _files.erase(path) > 0; }
   bool mkdir(const char* path) { (void)path; return false; }

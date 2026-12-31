@@ -190,6 +190,20 @@ TEST_F(AirTest, MadeUpHopsAreNotCredited) {
   EXPECT_NE(std::string::npos, run("filter air").find("A1B2 2.0%")) << "the repeater that relayed it did send";
 }
 
+// The same for its direct messages, once the made-up hops rule covers those.
+TEST_F(AirTest, MadeUpHopsOfDirectMessagesFollowForgedDm) {
+  run("filter forged add 011e,01c8,0490");
+  const Path made_up = { 0x01, 0x1E, 0x01, 0xC8, 0x04, 0x90 };
+  hear(made_up, 36000, PAYLOAD_TYPE_TXT_MSG);
+  EXPECT_NE(std::string::npos, run("filter air").find("0490 1.0%")) << "dm is off";
+  run("filter air clear");
+  run("filter forged dm on");
+  hear(made_up, 36000, PAYLOAD_TYPE_TXT_MSG);
+  EXPECT_NE(std::string::npos, run("filter air").find("no neighbours heard"));
+  hear(made_up, 36000, PAYLOAD_TYPE_REQ);
+  EXPECT_NE(std::string::npos, run("filter air").find("0490 1.0%")) << "requests still count";
+}
+
 TEST_F(AirTest, WhitelistedChannelsPass) {
   run("filter air limit 5");
   run("filter air gate on");

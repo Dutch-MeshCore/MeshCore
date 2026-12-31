@@ -61,13 +61,17 @@ filter path list
 filter path add <hex>
 filter path remove <hex>
 
-filter sender list
+filter sender list [from]
 filter sender add <name> [secs] [prob]
 filter sender remove <name>
+filter sender clear
 
-filter text list
+filter text list [from]
 filter text add <pattern> [secs] [prob]
 filter text remove <pattern>
+filter text clear
+
+filter rules
 
 filter stats
 filter stats malformed|age|path|sender|text
@@ -145,13 +149,29 @@ filter text add ^!ping 300
 > Filter: text ^!ping added
 ```
 
-Up to 8 sender rules and 8 text rules, checked top to bottom; the first rule that
-decides hides the message.
+Rules are checked top to bottom; the first rule that decides hides the message.
+
+| Board | Sender rules | Text rules | Sender pattern | Text pattern |
+| --- | --- | --- | --- | --- |
+| ESP32, RP2040 | 64 | 64 | 48 | 64 |
+| nRF52 | 16 | 32 | 48 | 64 |
+| STM32 | 8 | 8 | 15 | 23 |
+
+An nRF52 companion has 28 KB of flash for its settings, contacts and channels
+together, which is why it holds fewer. `filter rules` shows what fits and what is in use:
+
+```text
+filter rules
+> Rules: sender 2/64 max 48, text 12/64 max 64, cut short 0
+```
+
+`cut short` counts messages for which not every pattern could be tried; see
+[How many rules](packet_filter_reference.md#how-many-rules).
 
 * **Sender**: exact name, or a prefix when it ends in `*`. Case-sensitive. Up
-  to 15 characters.
+  to 48 characters.
 * **Text**: substring, or the start of the message when it begins with `^`,
-  or the end when it ends in `$`. Case-sensitive. Up to 23 characters. Write a
+  or the end when it ends in `$`. Case-sensitive. Up to 64 characters. Write a
   space as `\s`, since the CLI splits commands at spaces.
 * Both take the repeater filter's extended syntax as well: `a|b` alternatives,
   `[a-z]` / `[^0-9]` classes, `{n,m}` counts, `.{n,m}` for any characters,
@@ -170,6 +190,10 @@ decides hides the message.
 filter text list
 ^!ping throttle 300s
 ```
+
+A list that does not fit in one reply ends in `..`. With a number, as in
+`filter text list 1`, you get a page that ends in `more: <n>`: go on with that number.
+`filter stats text 1` works the same way.
 
 ---
 
@@ -205,7 +229,15 @@ added in its place starts from zero.
 
 Settings are stored as JSON in `/cfilter.json` on the companion's internal
 filesystem, apart from the main `/prefs.json`. A missing file means defaults
-(off). Out-of-range values in a hand-edited file are clamped on load.
+(off). Out-of-range values in a hand-edited file are clamped on load. A file of an
+older version loads unchanged.
+
+A new file is written as `/cfilter.new`, checked, and then takes the place of the old
+one, so a power cut while saving does not cost you the rules.
+
+Older firmware knows 8 rules of each kind with patterns of 15 and 23 characters. Rules
+beyond that are in separate parts of the file (`sender2` and `text2`), which it skips,
+so it never works with half a pattern. When it saves the file, those rules are gone.
 
 ---
 
@@ -217,7 +249,7 @@ filesystem, apart from the main `/prefs.json`. A missing file means defaults
 | `> Filter: syntax error 'filter malformed <on \| off>'` | bad `malformed` argument |
 | `> Filter: error <minutes> range is 1-10080, or off` | bad `age` argument |
 | `> Filter: error path prefix is 2-8 hex digits` | bad path prefix |
-| `> Filter: error <pattern> max N chars` | sender pattern over 15, text pattern over 23 characters |
+| `> Filter: error <pattern> max N chars` | sender pattern over 48, text pattern over 64 characters (15 and 23 on STM32) |
 | `> Filter: error <secs> range is 0-65535, <prob> range is 1-100` | bad rule arguments |
 | `> Filter: error bad <pattern> syntax` | unclosed `[` or `{`, a bad count or an empty alternative |
 | `Failed` | duplicate entry, list full, or nothing to remove |

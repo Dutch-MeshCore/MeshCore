@@ -21,7 +21,8 @@
 //   .7.x.0  = filter      (packet filter drop totals and rule state; repeater only)
 //                         .1-.13 first release, .14-.37 loop/whitelist/unscoped/multipart/advert time/flow,
 //                         .38-.56 whitelist limit/path first/key rules/login sweep/dead target,
-//                         .57-.63 made-up hops/airtime gate
+//                         .57-.63 made-up hops/airtime gate, .64-.65 made-up hops in direct messages,
+//                         .66-.68 sender/text rules
 //   .8.x.0  = neighbours  (neighbour count)
 //
 // Levels are INTEGER. Running totals added after the first release are Counter32, so
@@ -205,6 +206,11 @@ private:
   int _filter_air_gate_limit;
   uint32_t _filter_air_gate;
   int _filter_air_gate_over;
+  int _filter_forged_dm;
+  uint32_t _filter_forged_dm_drops;
+  int _filter_sender_rules;
+  int _filter_text_rules;
+  uint32_t _filter_rules_cut;
 
   // Battery gate OIDs (repeater only)
   int _bat_gate_enabled;

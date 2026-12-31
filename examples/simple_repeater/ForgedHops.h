@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "PathBlock.h"
+#include "SenderRules.h"
 
 // Made-up hops: a spam generator that puts hops from one fixed list in front of
 // its path, so its floods look relayed. One listed hop says nothing (the hashes
@@ -167,5 +168,67 @@ namespace FilterForged {
       }
     }
     if (len == 0) snprintf(out, cap, "None");
+  }
+
+  // ---- `filter forged`, the same on the repeater and the companion; the repeater
+  // adds `filter forged dm` in Filter.cpp and passes its own help ----------------
+
+  static const char HELP[] =
+      "> filter forged [ list [from] | clear | add <hash,hash,...> | remove <hash,...> | run <2-8> ]";
+
+  // `filter stats forged`
+  inline void formatStats(char* out, size_t cap, const ForgedPrefs& p, uint32_t drops) {
+    if (count(p) == 0) {
+      snprintf(out, cap, "> Filter: forged list empty, inactive");
+    } else {
+      snprintf(out, cap, "> Forged: %d hashes, run %u, dropped %lu", count(p), (unsigned)p.run, (unsigned long)drops);
+    }
+  }
+
+  // `filter forged <what> ...`, with <what> in parts[2]. Returns true when `p`
+  // changed and must be saved.
+  inline bool command(ForgedPrefs& p, const char* const* parts, int n, char* out, size_t cap,
+                      const char* help = HELP) {
+    const char* arg = parts[2];
+    long num;
+
+    if (strcmp(arg, "list") == 0) {
+      formatList(out, cap, p, n >= 4 && FilterRules::parseLong(parts[3], &num) ? num : 1);
+      return false;
+    }
+    if (strcmp(arg, "clear") == 0) {
+      clear(p);
+      snprintf(out, cap, "> Filter: forged list cleared");
+      return true;
+    }
+    if (strcmp(arg, "run") == 0) {
+      if (n >= 4) {
+        if (!FilterRules::parseLong(parts[3], &num) || num < FILTER_FORGED_RUN_MIN || num > FILTER_FORGED_RUN_MAX) {
+          snprintf(out, cap, "> Filter: error forged run is 2-8");
+          return false;
+        }
+        p.run = (uint8_t)num;
+      }
+      snprintf(out, cap, "> Filter: forged run %u", (unsigned)p.run);
+      return n >= 4;
+    }
+    bool is_add = strcmp(arg, "add") == 0;
+    if ((!is_add && strcmp(arg, "remove") != 0) || n != 4) {   // n > 4: a list with spaces
+      snprintf(out, cap, "%s", help);
+      return false;
+    }
+    if (!valid(parts[3])) {
+      snprintf(out, cap, "> Filter: error forged hash is 4 or 6 hex digits, comma separated");
+      return false;
+    }
+    int other;
+    int changed = is_add ? add(p, parts[3], &other) : remove(p, parts[3], &other);
+    if (changed < 0) {
+      snprintf(out, cap, "> Filter: error forged list is full (%d/%d), nothing added", count(p), FILTER_FORGED_COUNT);
+      return false;
+    }
+    snprintf(out, cap, "> Filter: forged %s %d, %s listed %d, total %d/%d", is_add ? "added" : "removed",
+             changed, is_add ? "already" : "not", other, count(p), FILTER_FORGED_COUNT);
+    return changed > 0;
   }
 }
