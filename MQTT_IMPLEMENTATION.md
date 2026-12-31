@@ -215,6 +215,7 @@ Commands work over serial and over a remote admin login unless marked *serial on
 | `get/set mqttN.filter <all\|none\|list>` | Packet types sent to this slot |
 | `get/set mqttN.extras <none\|filter\|config\|all>` | Which DMC extension topics this slot receives |
 | `get/set mqttN.neighbors auto\|on\|off` | Neighbor snapshots for this slot; `auto` follows `mqtt.neighbors` (neighbors builds) |
+| `get/set mqttN.freqerror auto\|on\|off` | Frequency error in the packet messages for this slot; `auto` sends it to the DutchMeshCore brokers and the EU analyzer only |
 | `get mqttN.diag` | Last connection error and timing for the slot |
 | `mqttN recover` | Request one reconnect for this broker |
 
@@ -716,6 +717,10 @@ published (or on `clear crash`), so it survives boots where MQTT never connects.
 - `timestamp`, `time` and `date` tell when the radio received or sent the packet, also when the message had to
   wait for a retry or a broker. The same goes for the `timestamp` of a raw message. Older firmware put the moment
   of publishing there.
+- `freq_error` (not in the example) is how far beside our own frequency the packet was sent, in Hz,
+  e.g. `"freq_error":"-112"`: our frequency minus that of the transmitter. Only brokers that
+  `mqttN.freqerror` selects get it, on RX packets only, and only from an SX1262, SX1268, LLCC68 or
+  SX1276. Treat it as optional: a missing field means not measured, and `"0"` is a measured value.
 - `SNR`, `RSSI`, and `score` appear on RX packets only. `score` is the rebroadcast score
   ×1000 (0-1000), the same number the serial RX log prints.
 - `path` appears on direct-route packets: one lowercase hex token per hop, matching

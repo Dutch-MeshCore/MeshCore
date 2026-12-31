@@ -264,6 +264,7 @@ private:
     bool is_tx;
     float snr;
     float rssi;
+    int32_t freq_error;           // DMC: Hz, or MQTT_FREQ_ERROR_UNKNOWN
     // Raw radio bytes embedded at enqueue time (Core 1), never shared across cores.
     // On non-PSRAM boards the queue is smaller (6 items) to offset the per-item cost.
     uint8_t raw_data[256];
@@ -416,6 +417,7 @@ private:
   int     _staged_raw_len   = 0;
   float   _staged_snr       = 0.0f;
   float   _staged_rssi      = 0.0f;
+  int32_t _staged_freq_error = 0;   // DMC
   bool    _staged_raw_valid = false;
 
   // Core 0-owned copy of the most recent raw data — written only by processPacketQueue()
@@ -670,7 +672,8 @@ private:
   bool publishPacket(mesh::Packet* packet, bool is_tx, bool& has_eligible_target,
                      const struct timeval& heard,
                      const uint8_t* raw_data = nullptr, int raw_len = 0,
-                     float snr = 0.0f, float rssi = 0.0f);
+                     float snr = 0.0f, float rssi = 0.0f,
+                     int32_t freq_error = INT32_MIN);   // DMC: MQTT_FREQ_ERROR_UNKNOWN
   bool publishRaw(mesh::Packet* packet, bool& has_eligible_target, const struct timeval& heard);
 #if defined(WITH_MQTT_NEIGHBORS)
   // Publishes the pending _neighbors_json_buffer to the neighbors topic of each
