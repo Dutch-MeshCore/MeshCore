@@ -2,6 +2,7 @@
 #include <helpers/TxtDataHelpers.h>
 #include "target.h"
 #include "u8g2_icons.h"
+#include "DmcBootLogoTiny.h"
 
 #ifdef ENABLE_WIFI_INTERFACE
   #include <WiFi.h>
@@ -56,10 +57,8 @@ public:
 
   int render(DisplayDriver& display) override {
     if (millis() < version_after) {
-    // meshcore logo
     display.setColor(UIColor::corp_blue);
-    int logoWidth = 72;
-    display.drawXbm(0, 0, meshcore_logo, 72, 36);
+    display.drawXbm(0, 0, dmc_boot_logo_tiny, 72, 36);
     } else {
 
     // meshcore website

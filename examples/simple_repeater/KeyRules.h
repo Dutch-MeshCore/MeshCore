@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "SenderRules.h"
+
 // Full-key rules for the repeater packet filter: block or throttle one node by
 // its public key, not by the 1-byte hash every other rule has to work with.
 //
@@ -211,3 +213,87 @@ public:
     return t;
   }
 };
+
+// ---- `filter key`, the same on the repeater and the companion --------------------
+
+namespace FilterKeys {
+
+  static const char HELP[] =
+      "> filter key [ list [from] | clear | add <hex 8-16 digits> [secs] | remove <hex> ]";
+
+  // `filter key list [from]`, and `filter stats key [from]` with `drops`. The
+  // rules do not all fit one reply, so the list is read in pages: whatever does
+  // not fit is announced as "more: <n>", and the same command goes on from there.
+  inline void formatList(char* out, size_t cap, const KeyRule* list, int count, const KeyRuleState* drops, long from) {
+    const size_t MORE_ROOM = 12;   // ", more: 16" plus the terminator
+    char item[2 * FILTER_KEY_MAX_LEN + 32];
+    char hex[2 * FILTER_KEY_MAX_LEN + 1];
+    size_t len = 0;
+    int rank = 0, listed = 0;
+    out[0] = '\0';
+    for (int i = 0; i < count; i++) {
+      const KeyRule& r = list[i];
+      if (r.len == 0) continue;
+      if (++rank < from) continue;
+      format(hex, sizeof(hex), r);
+      int n = snprintf(item, sizeof(item), "%s%s ", listed > 0 ? ", " : "", hex);
+      n += r.secs == 0 ? snprintf(item + n, sizeof(item) - n, "block")
+                       : snprintf(item + n, sizeof(item) - n, "%us", (unsigned)r.secs);
+      if (drops != nullptr) snprintf(item + n, sizeof(item) - n, ": %lu", (unsigned long)drops->drops(i));
+      size_t item_len = strlen(item);
+      if (len + item_len + MORE_ROOM > cap) {
+        snprintf(out + len, cap - len, "%smore: %d", listed > 0 ? ", " : "", rank);
+        return;
+      }
+      memcpy(out + len, item, item_len + 1);
+      len += item_len;
+      listed++;
+    }
+    if (listed == 0) snprintf(out, cap, "None");
+  }
+
+  // `filter key <what> ...`, with <what> in parts[2]. Returns true when `list`
+  // changed and must be saved.
+  inline bool command(KeyRule* list, int count, KeyRuleState& state, const char* const* parts, int n, char* out, size_t cap) {
+    const char* arg = parts[2];
+    long num = 0;
+
+    if (strcmp(arg, "list") == 0) {
+      formatList(out, cap, list, count, nullptr, n >= 4 && FilterRules::parseLong(parts[3], &num) ? num : 1);
+      return false;
+    }
+    if (strcmp(arg, "clear") == 0) {
+      memset(list, 0, (size_t)count * sizeof(KeyRule));
+      state.clear();
+      state.resetStats();
+      snprintf(out, cap, "> Filter: key rules cleared");
+      return true;
+    }
+    bool is_add = strcmp(arg, "add") == 0;
+    if ((!is_add && strcmp(arg, "remove") != 0) || n < 4) {
+      snprintf(out, cap, "%s", HELP);
+      return false;
+    }
+    KeyRule rule;
+    if (!parse(parts[3], &rule)) {
+      snprintf(out, cap, "> Filter: error key prefix is 8-16 hex digits");
+      return false;
+    }
+    if (is_add && n >= 5 && (!FilterRules::parseLong(parts[4], &num) || num < 0 || num > 65535)) {
+      snprintf(out, cap, "> Filter: error <secs> range is 0-65535 (0 = block)");
+      return false;
+    }
+    rule.secs = (uint16_t)num;
+    int slot = is_add ? add(list, count, rule) : remove(list, count, rule);
+    if (slot < 0) {
+      snprintf(out, cap, is_add ? "> Filter: error key list is full" : "Failed");
+      return false;
+    }
+    state.forget(slot);   // a changed or removed rule starts with a clean slate
+    char hex[2 * FILTER_KEY_MAX_LEN + 1];
+    format(hex, sizeof(hex), rule);
+    snprintf(out, cap, "> Filter: key %s %s", hex, is_add ? "added" : "removed");
+    return true;
+  }
+
+}  // namespace FilterKeys

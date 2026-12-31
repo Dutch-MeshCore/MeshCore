@@ -26,9 +26,12 @@
 #include "MessageContent.h"
 #include "PathBlock.h"
 #include "PathLoop.h"
+#include "RuleStore.h"
 #include "SenderRules.h"
 
 #define FILTER_PREFS_FILE    "/filter_prefs"
+#define FILTER_SENDERS_FILE  "/filter_senders"   // RuleStore.h; only for a list /filter_prefs cannot hold
+#define FILTER_TEXTS_FILE    "/filter_texts"
 
 // Size of the `reply` buffer every CLI command writes into, both over serial
 // (main.cpp) and over the mesh (MyMesh.cpp).
@@ -86,8 +89,8 @@ struct FilterPrefs {
   uint16_t advert_hours = 0;                       // per-origin advert window, 0 = off
   uint8_t dryrun = false;                          // count drops but still forward
   PathPrefix path_block[FILTER_PATH_COUNT] = {};   // blocked path-ID prefixes
-  SenderRule sender_rules[FILTER_RULE_COUNT] = {};  // group-text sender rules (ordered)
-  TextRule text_rules[FILTER_RULE_COUNT] = {};      // group-text text rules (ordered)
+  OldSenderRule sender_rules[FILTER_OLD_RULES] = {};  // group-text sender rules (ordered)
+  OldTextRule text_rules[FILTER_OLD_RULES] = {};      // group-text text rules (ordered)
   FilterChannel watch_channels[FILTER_WATCH_COUNT]; // channels decrypted for the rules, besides Public
   uint16_t age_mins = 0;                           // drop group text older than this, 0 = off
   // Per filter_channels slot: 1 = match on the channel hash byte alone, 0 = the
@@ -132,7 +135,18 @@ struct FilterPrefs {
   FlowGuardPrefs guard;                             // login sweep + dead target (FlowGuard.h), 8 bytes
   ForgedPrefs forged;                               // `filter forged` (ForgedHops.h), 387 bytes
   AirPrefs air;                                     // `filter air` (AirMeter.h), 2 bytes
+  // `filter forged dm`: the made-up hops rule drops flooded direct messages too.
+  // Aligned to start after the 3 padding bytes that ended the file before this
+  // field: a field in those bytes would load whatever an older file has there.
+  // The same goes for the next field: this one is again followed by 3.
+  alignas(4) uint8_t forged_dm = false;
+  // Which rule lists are in a file of their own (RuleStore.h): sender_rules and
+  // text_rules above are then only the first rules of the list. A file without
+  // this field was saved by older firmware, which knew no other rules than those.
+  uint32_t rule_files = 0;
 };
+static_assert(offsetof(FilterPrefs, rule_files) == 3756, "/filter_prefs layout: rule_files must follow the older file");
+static_assert(offsetof(FilterPrefs, forged_dm) == 3752, "/filter_prefs layout: forged_dm must follow the older file");
 static_assert(PAYLOAD_TYPE_COUNT == 12, "unscoped_hops initialiser lists one entry per payload type");
 
 class Filter {
@@ -158,8 +172,16 @@ class Filter {
   const float *_freq = nullptr;   // MHz, for the legal airtime limit
   uint32_t _air_drops = 0;
 #endif
-  uint32_t _sender_last[FILTER_RULE_COUNT];   // throttle state per sender rule (millis, 0 = never)
-  uint32_t _text_last[FILTER_RULE_COUNT];     // throttle state per text rule
+#ifndef DMC_NO_FILTER_FORGED
+  uint32_t _forged_dm_drops = 0;   // direct messages; _cnt.forged is the channel floods
+#endif
+#ifndef DMC_NO_FILTER_BIG_RULES
+  SenderRule _senders[FILTER_SENDER_RULES] = {};
+  TextRule _texts[FILTER_TEXT_RULES] = {};
+  uint8_t _rules_dirty = 0;                     // lists that the next save must write
+#endif
+  uint32_t _sender_last[FILTER_SENDER_RULES];   // throttle state per sender rule (millis, 0 = never)
+  uint32_t _text_last[FILTER_TEXT_RULES];       // throttle state per text rule
   mesh::Radio *_radio;   // optional: airtime estimate for the saved-airtime stat
   Counters _cnt;
   FilterChecks::CheckCounters _chk;
@@ -174,6 +196,26 @@ class Filter {
     memcpy(_prefs.path_block, _paths, sizeof(_prefs.path_block));
     memcpy(_prefs.path_more, _paths + FILTER_PATH_COUNT, sizeof(_prefs.path_more));
   }
+
+#ifndef DMC_NO_FILTER_BIG_RULES
+  enum RuleList : uint8_t { SENDER_LIST = 1, TEXT_LIST = 2 };   // bits of rule_files and _rules_dirty
+  SenderRule *senders() { return _senders; }
+  TextRule *texts() { return _texts; }
+  template <typename Rule, typename Old>
+  bool writeList(FILESYSTEM *fs, const Rule *rules, int count, Old *old, RuleList list, const char *path, bool *changed);
+  bool saveLists(FILESYSTEM *fs, uint8_t lists);
+  template <typename Rule, typename Old>
+  void loadList(FILESYSTEM *fs, Rule *rules, int count, const Old *old, RuleList list, const char *path, bool older);
+#else
+  SenderRule *senders() { return _prefs.sender_rules; }
+  TextRule *texts() { return _prefs.text_rules; }
+#endif
+  void handleRuleCommand(FILESYSTEM *fs, const char **parts, int n, char *reply);
+  bool savePrefs(FILESYSTEM *fs) const;
+  // After a change to one list. False when it could not be written.
+  bool saveRules(FILESYSTEM *fs, bool sender);
+  void clearRules(bool sender);
+
   void loadPaths() {
     memcpy(_paths, _prefs.path_block, sizeof(_prefs.path_block));
     memcpy(_paths + FILTER_PATH_COUNT, _prefs.path_more, sizeof(_prefs.path_more));
@@ -206,9 +248,6 @@ class Filter {
   // Full-key rules: false when a rule blocks or throttles the packet.
   bool keyAllow(const mesh::Packet *packet);
   void handleKeyCommand(FILESYSTEM *fs, const char **parts, int n, char *reply);
-  // From the `from`-th rule (1-based) on, as many as fit; ends with "more: <n>"
-  // when rule n and later did not.
-  void formatKeyList(char *reply, bool with_counts, long from = 1) const;
 #endif
 
 #ifndef DMC_NO_FILTER_AIR
@@ -268,13 +307,16 @@ public:
     // stack, and the nRF52 loop task has only 4 KB (issue 155).
     static_assert(std::is_trivially_destructible<FilterPrefs>::value, "resetPrefs() skips the destructor");
     new (&_prefs) FilterPrefs();
+    clearRules(true);
+    clearRules(false);
+#ifndef DMC_NO_FILTER_BIG_RULES
+    _rules_dirty = SENDER_LIST | TEXT_LIST;
+#endif
     _advert.setWindowHours(0);
     _advert.clear();
 #ifndef DMC_NO_FILTER_ADVERT_TIME
     _advtime.clear();
 #endif
-    memset(_sender_last, 0, sizeof(_sender_last));
-    memset(_text_last, 0, sizeof(_text_last));
     initLimiters();
     loadPaths();
 #ifndef DMC_NO_FILTER_FLOW
@@ -297,6 +339,9 @@ public:
     _chk.reset();
 #ifndef DMC_NO_FILTER_AIR
     _air_drops = 0;
+#endif
+#ifndef DMC_NO_FILTER_FORGED
+    _forged_dm_drops = 0;
 #endif
 #ifndef DMC_NO_FILTER_FLOW
     _flow.resetStats();
@@ -338,7 +383,14 @@ public:
   void formatWhitelistLimit(char *reply);
 #endif
 #ifndef DMC_NO_FILTER_FORGED
+  // The types the made-up hops rule looks at: channel traffic, and direct
+  // messages when `filter forged dm` is on.
+  bool forgedType(uint8_t type) const {
+    return type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA ||
+           (_prefs.forged_dm && type == PAYLOAD_TYPE_TXT_MSG);
+  }
   void handleForgedCommand(FILESYSTEM *fs, const char **parts, int n, char *reply);
+  void formatForgedStats(char *reply) const;
 #endif
   static bool parseHashByte(const char *text, uint8_t *hash);
   bool addPath(const char *hex, char *formatted);
@@ -356,9 +408,11 @@ public:
   bool removeAllow(const char *sender, const char *channel);
   void listAllow(char *out_buf, size_t out_size, bool with_counts);
   bool hasContentRules(void) const;
+  const SenderRule *getSenderRules() const { return const_cast<Filter *>(this)->senders(); }
+  const TextRule *getTextRules() const { return const_cast<Filter *>(this)->texts(); }
   int decryptWatched(const mesh::Packet *packet, uint8_t channel_hash, uint8_t *data) const;
   bool validMessageContent(const uint8_t *data, uint8_t len, uint8_t *reason);
   static bool isValidUTF8(const uint8_t *data, uint8_t len);
   bool load(FILESYSTEM *fs);
-  bool save(FILESYSTEM *fs) const;
+  bool save(FILESYSTEM *fs);
 };
