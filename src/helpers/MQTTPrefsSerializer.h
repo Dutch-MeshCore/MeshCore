@@ -254,12 +254,12 @@ class MQTTPrefsSerializer : public ConfigSerializer {
   class SlotPrefs : public ConfigSerializer {
     MQTTPrefs* _prefs;
     int _index;
-    int32_t _port, _filter, _extras, _neighbors;
+    int32_t _port, _filter, _extras, _neighbors, _freq_error;
     bool _seen_preset = false, _seen_host = false, _seen_port = false;
     bool _seen_username = false, _seen_password = false, _seen_token = false;
     bool _seen_topic = false, _seen_audience = false, _seen_filter = false;
     bool _seen_extras = false;
-    bool _seen_iata = false, _seen_neighbors = false;
+    bool _seen_iata = false, _seen_neighbors = false, _seen_freq_error = false;
   protected:
     void structure() override {
       defStrict("preset", _prefs->mqtt_slot_preset[_index],
@@ -282,13 +282,15 @@ class MQTTPrefsSerializer : public ConfigSerializer {
       defStrict("iata", _prefs->mqtt_slot_iata[_index],
                 sizeof(_prefs->mqtt_slot_iata[_index]), _seen_iata);
       defStrict("neighbors", _neighbors, _seen_neighbors);
+      defStrict("freq_error", _freq_error, _seen_freq_error);
     }
   public:
     SlotPrefs(MQTTPrefs* prefs, int index)
         : _prefs(prefs), _index(index), _port(prefs->mqtt_slot_port[index]),
           _filter(prefs->mqtt_slot_packet_filter[index]),
           _extras(prefs->mqtt_slot_extras[index]),
-          _neighbors(prefs->mqtt_slot_neighbors[index]) {}
+          _neighbors(prefs->mqtt_slot_neighbors[index]),
+          _freq_error(prefs->mqtt_slot_freq_error[index]) {}
     // After reading a file only, never before a save: a config written before
     // this key existed has no opinion, so derive from the slot's preset. That is
     // what stops an already-deployed node carrying on publishing DMC topics at a
@@ -304,6 +306,11 @@ class MQTTPrefsSerializer : public ConfigSerializer {
         *repaired = true;
       }
       _prefs->mqtt_slot_neighbors[_index] = static_cast<uint8_t>(_neighbors);
+      if (_freq_error < 0 || _freq_error > MQTT_FREQ_ERROR_OFF) {
+        _freq_error = MQTT_FREQ_ERROR_OFF;
+        *repaired = true;
+      }
+      _prefs->mqtt_slot_freq_error[_index] = static_cast<uint8_t>(_freq_error);
       if (_filter < 0 || _filter > 65535) { _filter = 0xffff; *repaired = true; }
       if (_extras < 0 || _extras > MQTT_SLOT_EXTRAS_ALL) {
         // Corrupt stored value: fall back to the preset default rather than to

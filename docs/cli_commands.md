@@ -2234,6 +2234,29 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 
 ---
 
+#### View or change the frequency error for one MQTT slot (MQTT observer)
+**Usage:**
+- `get mqtt<N>.freqerror`
+- `set mqtt<N>.freqerror <auto|on|off>`
+
+**Parameters:**
+- `N`: slot number, 1–6
+- `auto`: send it to the DutchMeshCore brokers and the EU analyzer (`dutchmeshcore-*`,
+  `meshcore-analyzer-eu`), and to no other broker, a custom one included
+- `on`: send it to this slot
+- `off`: do not send it to this slot
+
+**Default:** `auto`
+
+> **Note:** adds `"freq_error"` to the packet messages, in Hz and as text like `SNR` and
+> `RSSI`, e.g. `"freq_error":"-112"`. It is our own frequency minus that of the
+> transmitter, so it is above 0 when the transmitter is lower than we are. Only compare
+> values of the same observer. The field is left out of sent packets, and on radios that do
+> not measure it: only SX1262, SX1268, LLCC68 and SX1276 do. `get` also shows if this slot
+> gets it, e.g. `> auto (sent: yes)`. Applies live; no restart needed.
+
+---
+
 #### View or change the neighbors publish interval (MQTT observer, PSRAM only)
 **Usage:**
 - `get mqtt.neighbors.interval`

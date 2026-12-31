@@ -277,6 +277,7 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
         _rxps_rssi = _radio->getRSSI();
         _rxps_snr = _radio->getSNR();
       }
+      _freq_error_ok = err == RADIOLIB_ERR_NONE && readFrequencyError(_freq_error);   // DMC: before the re-arm too
       if (err != RADIOLIB_ERR_NONE) {
         MESH_DEBUG_PRINTLN("RadioLibWrapper: error: readData(%d)", err);
         len = 0;

@@ -36,6 +36,7 @@
 #include "CrashReport.h"
 #include "MQTTConnectionPolicy.h"  // classifySlotActivation() — "will this slot connect here?"
 #include "MQTTDefaults.h"
+#include "MQTTFrequencyError.h"
 #include "MQTTNeighborsPolicy.h"  // mqtt.neighbors auto/on/off and per-preset opt-in
 #include "poll/PollPrefsPolicy.h"
 #include "poll/PollWipe.h"
@@ -1161,6 +1162,16 @@ bool ObserverConfig::handleSetCmd(uint32_t sender_timestamp, const char* config,
           }
         }
       }
+    } else if (strncmp(subcmd, "freqerror ", 10) == 0) {
+      // DMC. Read live by the bridge. The same three words as neighbors.
+      uint8_t mode;
+      if (!mqttNeighborsParseMode(&subcmd[10], &mode)) {
+        strcpy(reply, "Error: use auto, on, or off");
+      } else {
+        _mqtt_prefs.mqtt_slot_freq_error[slot] = mode;
+        if (!persistObserverPrefs(reply)) return true;
+        sprintf(reply, "OK - slot %d freqerror: %s", slot + 1, mqttNeighborsModeName(mode));
+      }
     } else if (memcmp(subcmd, "extras ", 7) == 0) {
       // Which DMC extension topics this slot receives: none | filter | config | all.
       const char* v = &subcmd[7];
@@ -1696,6 +1707,9 @@ bool ObserverConfig::handleGetCmd(uint32_t sender_timestamp, const char* config,
       } else {
         strcpy(reply, "> (not set - custom slots use username/password auth)");
       }
+    } else if (strcmp(subcmd, "freqerror") == 0) {
+      sprintf(reply, "> %s (sent: %s)", mqttNeighborsModeName(_mqtt_prefs.mqtt_slot_freq_error[slot]),
+              (mqttFrequencyErrorSlots(&_mqtt_prefs, MQTT_PREFS_SLOT_COUNT) >> slot) & 1 ? "yes" : "no");
     } else if (strcmp(subcmd, "extras") == 0) {
       const uint8_t m = _mqtt_prefs.mqtt_slot_extras[slot];
       const char* text = (m == MQTT_SLOT_EXTRAS_ALL)   ? "all"
