@@ -712,6 +712,9 @@ published (or on `clear crash`), so it survives boots where MQTT never connects.
 ```
 
 - Numeric fields are JSON strings. `time` and `date` are UTC.
+- `timestamp`, `time` and `date` tell when the radio received or sent the packet, also when the message had to
+  wait for a retry or a broker. The same goes for the `timestamp` of a raw message. Older firmware put the moment
+  of publishing there.
 - `SNR`, `RSSI`, and `score` appear on RX packets only. `score` is the rebroadcast score
   ×1000 (0-1000), the same number the serial RX log prints.
 - `path` appears on direct-route packets: one lowercase hex token per hop, matching

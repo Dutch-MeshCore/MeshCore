@@ -6,6 +6,7 @@
 #include "MQTTWireScratch.h"
 #include <Mesh.h>
 #include <Timezone.h>
+#include <sys/time.h>
 
 /**
  * @brief Utility class for building MQTT JSON messages
@@ -322,6 +323,7 @@ public:
    * @param is_tx Whether packet was transmitted (true) or received (false)
    * @param origin Device name
    * @param origin_id Device public key (hex string)
+   * @param heard When the radio had the packet, see MQTTReceptionTime.h
    * @param buffer Output buffer for JSON string
    * @param buffer_size Size of output buffer
    * @return Length of JSON string, or 0 on error
@@ -332,6 +334,7 @@ public:
     bool is_tx,
     const char* origin,
     const char* origin_id,
+    const struct timeval& heard,
     Timezone* timezone,
     char* buffer,
     size_t buffer_size
@@ -345,6 +348,7 @@ public:
     bool is_tx,
     const char* origin,
     const char* origin_id,
+    const struct timeval& heard,
     float snr,
     float rssi,
     float score,
@@ -359,6 +363,7 @@ public:
    * @param packet Mesh packet
    * @param origin Device name
    * @param origin_id Device public key (hex string)
+   * @param heard When the radio had the packet, see MQTTReceptionTime.h
    * @param buffer Output buffer for JSON string
    * @param buffer_size Size of output buffer
    * @return Length of JSON string, or 0 on error
@@ -368,6 +373,7 @@ public:
     mesh::Packet* packet,
     const char* origin,
     const char* origin_id,
+    const struct timeval& heard,
     Timezone* timezone,
     char* buffer,
     size_t buffer_size

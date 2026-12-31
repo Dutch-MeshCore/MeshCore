@@ -9,6 +9,7 @@
 #include "../ObserverSelfHealRtc.h"
 #include "../MQTTNeighborsPolicy.h"
 #include "../MQTTPacketQueuePolicy.h"
+#include "../MQTTReceptionTime.h"
 #include "../MQTTReplyFormat.h"
 #include "../MQTTRuntimeBufferLifecycle.h"
 #include "../MQTTTopicRouter.h"
@@ -4348,6 +4349,13 @@ void MQTTBridge::sendPacket(mesh::Packet *packet) {
   queuePacket(packet, true);
 }
 
+// DMC: when the radio had a queued packet. Asked again for each try, so a clock that was set meanwhile counts.
+static struct timeval receptionTime(unsigned long queued_ms) {
+  struct timeval now;
+  gettimeofday(&now, nullptr);
+  return mqttReceptionTime(now, static_cast<uint32_t>(millis()), static_cast<uint32_t>(queued_ms));
+}
+
 void MQTTBridge::processPacketQueue() {
   #ifdef ESP_PLATFORM
   // Use FreeRTOS queue
@@ -4435,9 +4443,10 @@ void MQTTBridge::processPacketQueue() {
       _last_raw_timestamp = millis();
     }
 
+    const struct timeval heard = receptionTime(queued.timestamp);   // DMC
     bool packet_eligible = false;
     bool packet_published = publishPacket(&queued.packet_copy, queued.is_tx,
-                                          packet_eligible,
+                                          packet_eligible, heard,
                                           queued.has_raw_data ? queued.raw_data : nullptr,
                                           queued.has_raw_data ? queued.raw_len  : 0,
                                           queued.snr, queued.rssi);
@@ -4448,7 +4457,7 @@ void MQTTBridge::processPacketQueue() {
     bool raw_eligible = false;
     bool raw_published = false;
     if (_obs->mqtt_raw_enabled) {
-      raw_published = publishRaw(&queued.packet_copy, raw_eligible);
+      raw_published = publishRaw(&queued.packet_copy, raw_eligible, heard);
     }
 
     // Decide intentional completion once across the entire queue item. An
@@ -4570,9 +4579,10 @@ void MQTTBridge::processPacketQueue() {
       _last_raw_timestamp = millis();
     }
 
+    const struct timeval heard = receptionTime(queued.timestamp);   // DMC
     bool packet_eligible = false;
     bool packet_published = publishPacket(&queued.packet_copy, queued.is_tx,
-                                          packet_eligible,
+                                          packet_eligible, heard,
                                           queued.has_raw_data ? queued.raw_data : nullptr,
                                           queued.has_raw_data ? queued.raw_len  : 0,
                                           queued.snr, queued.rssi);
@@ -4582,7 +4592,7 @@ void MQTTBridge::processPacketQueue() {
     bool raw_eligible = false;
     bool raw_published = false;
     if (_obs->mqtt_raw_enabled) {
-      raw_published = publishRaw(&queued.packet_copy, raw_eligible);
+      raw_published = publishRaw(&queued.packet_copy, raw_eligible, heard);
     }
 
     // Decide intentional completion once across the entire queue item. An
@@ -4822,6 +4832,7 @@ bool MQTTBridge::publishStatus() {
 
 bool MQTTBridge::publishPacket(mesh::Packet* packet, bool is_tx,
                                 bool& has_eligible_target,
+                                const struct timeval& heard,
                                 const uint8_t* raw_data, int raw_len,
                                 float snr, float rssi) {
   has_eligible_target = false;
@@ -4896,14 +4907,14 @@ bool MQTTBridge::publishPacket(mesh::Packet* packet, bool is_tx,
     float score = (_radio && !is_tx) ? _radio->packetScore(snr, raw_len) : NAN;
     len = MQTTMessageBuilder::buildPacketJSONFromRaw(
       _json_scratch_doc,
-      raw_data, raw_len, packet, is_tx, _origin, origin_id,
+      raw_data, raw_len, packet, is_tx, _origin, origin_id, heard,
       snr, rssi, score, _timezone, active_buffer, active_buffer_size
     );
   } else if (!is_tx && _last_raw_data && _last_raw_len > 0 && (millis() - _last_raw_timestamp) < 1000) {
     float score = _radio ? _radio->packetScore(_last_snr, _last_raw_len) : NAN;
     len = MQTTMessageBuilder::buildPacketJSONFromRaw(
       _json_scratch_doc,
-      _last_raw_data, _last_raw_len, packet, is_tx, _origin, origin_id,
+      _last_raw_data, _last_raw_len, packet, is_tx, _origin, origin_id, heard,
       _last_snr, _last_rssi, score, _timezone, active_buffer, active_buffer_size
     );
   } else {
@@ -4920,13 +4931,13 @@ bool MQTTBridge::publishPacket(mesh::Packet* packet, bool is_tx,
       float score = (_radio && !is_tx) ? _radio->packetScore(snr, rlen) : NAN;
       len = MQTTMessageBuilder::buildPacketJSONFromRaw(
         _json_scratch_doc,
-        reconstructed, rlen, packet, is_tx, _origin, origin_id,
+        reconstructed, rlen, packet, is_tx, _origin, origin_id, heard,
         snr, rssi, score, _timezone, active_buffer, active_buffer_size
       );
     } else {
       len = MQTTMessageBuilder::buildPacketJSON(
         _json_scratch_doc,
-        packet, is_tx, _origin, origin_id, _timezone, active_buffer, active_buffer_size
+        packet, is_tx, _origin, origin_id, heard, _timezone, active_buffer, active_buffer_size
       );
     }
   }
@@ -4956,7 +4967,7 @@ bool MQTTBridge::publishPacket(mesh::Packet* packet, bool is_tx,
   return false;
 }
 
-bool MQTTBridge::publishRaw(mesh::Packet* packet, bool& has_eligible_target) {
+bool MQTTBridge::publishRaw(mesh::Packet* packet, bool& has_eligible_target, const struct timeval& heard) {
   has_eligible_target = false;
   if (!packet) return false;
 
@@ -4984,7 +4995,7 @@ bool MQTTBridge::publishRaw(mesh::Packet* packet, bool& has_eligible_target) {
 
   int len = MQTTMessageBuilder::buildRawJSON(
     _json_scratch_doc,
-    packet, _origin, origin_id, _timezone, active_buffer, active_buffer_size
+    packet, _origin, origin_id, heard, _timezone, active_buffer, active_buffer_size
   );
 
   if (len > 0) {
