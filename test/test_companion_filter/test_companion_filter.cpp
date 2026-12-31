@@ -97,34 +97,34 @@ TEST(MessageContent, Utf8RejectsSurrogatesAndAcceptsEmoji) {
 // ---- shared list editing -------------------------------------------------------
 
 TEST(FilterRulesEdit, AddsIntoTheFirstFreeSlotAndRejectsDuplicates) {
-  SenderRule rules[FILTER_RULE_COUNT] = {};
+  SenderRule rules[FILTER_SENDER_RULES] = {};
 
-  EXPECT_TRUE(FilterRules::addRule(rules, FILTER_RULE_COUNT, "Bot*", 0, 100));
-  EXPECT_FALSE(FilterRules::addRule(rules, FILTER_RULE_COUNT, "Bot*", 0, 100));
+  EXPECT_TRUE(FilterRules::addRule(rules, FILTER_SENDER_RULES, "Bot*", 0, 100));
+  EXPECT_FALSE(FilterRules::addRule(rules, FILTER_SENDER_RULES, "Bot*", 0, 100));
   EXPECT_STREQ("Bot*", rules[0].name);
 
-  EXPECT_EQ(0, FilterRules::removeRule(rules, FILTER_RULE_COUNT, "Bot*"));
-  EXPECT_EQ(-1, FilterRules::removeRule(rules, FILTER_RULE_COUNT, "Bot*"));
+  EXPECT_EQ(0, FilterRules::removeRule(rules, FILTER_SENDER_RULES, "Bot*"));
+  EXPECT_EQ(-1, FilterRules::removeRule(rules, FILTER_SENDER_RULES, "Bot*"));
   EXPECT_EQ('\0', rules[0].name[0]);
 }
 
 TEST(FilterRulesEdit, RejectsOverlongPatternsAndAFullList) {
-  TextRule rules[FILTER_RULE_COUNT] = {};
+  TextRule rules[FILTER_TEXT_RULES] = {};
   std::string longest(FILTER_TEXT_LEN - 1, 'x');
   std::string too_long(FILTER_TEXT_LEN, 'x');
 
-  EXPECT_TRUE(FilterRules::addRule(rules, FILTER_RULE_COUNT, longest.c_str(), 30, 50));
+  EXPECT_TRUE(FilterRules::addRule(rules, FILTER_TEXT_RULES, longest.c_str(), 30, 50));
   EXPECT_EQ(30, rules[0].secs);
   EXPECT_EQ(50, rules[0].prob);
-  EXPECT_FALSE(FilterRules::addRule(rules, FILTER_RULE_COUNT, too_long.c_str(), 0, 100));
-  EXPECT_FALSE(FilterRules::addRule(rules, FILTER_RULE_COUNT, "", 0, 100));
+  EXPECT_FALSE(FilterRules::addRule(rules, FILTER_TEXT_RULES, too_long.c_str(), 0, 100));
+  EXPECT_FALSE(FilterRules::addRule(rules, FILTER_TEXT_RULES, "", 0, 100));
 
-  for (int i = 1; i < FILTER_RULE_COUNT; i++) {
+  for (int i = 1; i < FILTER_TEXT_RULES; i++) {
     std::string p = "p" + std::to_string(i);
-    ASSERT_TRUE(FilterRules::addRule(rules, FILTER_RULE_COUNT, p.c_str(), 0, 100));
+    ASSERT_TRUE(FilterRules::addRule(rules, FILTER_TEXT_RULES, p.c_str(), 0, 100));
   }
-  EXPECT_FALSE(FilterRules::addRule(rules, FILTER_RULE_COUNT, "one more", 0, 100));
-  EXPECT_TRUE(FilterRules::anyRule(rules, FILTER_RULE_COUNT));
+  EXPECT_FALSE(FilterRules::addRule(rules, FILTER_TEXT_RULES, "one more", 0, 100));
+  EXPECT_TRUE(FilterRules::anyRule(rules, FILTER_TEXT_RULES));
 }
 
 TEST(FilterPathEdit, AddRemoveReportTheCanonicalPrefix) {
@@ -163,7 +163,7 @@ TEST(CompanionFilter, IsOffByDefaultAndPassesEverything) {
   uint8_t buf[64];
   int len = plaintext(buf, 0, "Bot: junk");
   f.prefs().malformed = true;
-  ASSERT_TRUE(FilterRules::addRule(f.prefs().sender_rules, FILTER_RULE_COUNT, "Bot", 0, 100));
+  ASSERT_TRUE(FilterRules::addRule(f.prefs().sender_rules, FILTER_SENDER_RULES, "Bot", 0, 100));
 
   EXPECT_FALSE(f.wantsGroupText());
   EXPECT_EQ(CFilterVerdict::PASS, f.checkGroupText(buf, len, NOW, 1000, 0));
@@ -196,8 +196,8 @@ TEST(CompanionFilter, DropsTextOlderThanTheAgeLimit) {
 TEST(CompanionFilter, HidesBySenderAndTextRules) {
   CompanionFilter f;
   f.prefs().enabled = true;
-  ASSERT_TRUE(FilterRules::addRule(f.prefs().sender_rules, FILTER_RULE_COUNT, "Bot*", 0, 100));
-  ASSERT_TRUE(FilterRules::addRule(f.prefs().text_rules, FILTER_RULE_COUNT, "^!ping", 0, 100));
+  ASSERT_TRUE(FilterRules::addRule(f.prefs().sender_rules, FILTER_SENDER_RULES, "Bot*", 0, 100));
+  ASSERT_TRUE(FilterRules::addRule(f.prefs().text_rules, FILTER_TEXT_RULES, "^!ping", 0, 100));
   uint8_t buf[64];
 
   EXPECT_EQ(CFilterVerdict::HIDE, f.checkGroupText(buf, plaintext(buf, NOW, "BotNL: weather"), NOW, 1000, 0));
@@ -210,7 +210,7 @@ TEST(CompanionFilter, HidesBySenderAndTextRules) {
 TEST(CompanionFilter, ThrottleRuleLetsOneMessagePerWindowThrough) {
   CompanionFilter f;
   f.prefs().enabled = true;
-  ASSERT_TRUE(FilterRules::addRule(f.prefs().sender_rules, FILTER_RULE_COUNT, "Beacon", 60, 100));
+  ASSERT_TRUE(FilterRules::addRule(f.prefs().sender_rules, FILTER_SENDER_RULES, "Beacon", 60, 100));
   uint8_t buf[64];
   int len = plaintext(buf, NOW, "Beacon: tick");
 
@@ -223,7 +223,7 @@ TEST(CompanionFilter, JunkChecksRunBeforePersonalRules) {
   CompanionFilter f;
   f.prefs().enabled = true;
   f.prefs().malformed = true;
-  ASSERT_TRUE(FilterRules::addRule(f.prefs().sender_rules, FILTER_RULE_COUNT, "Bot", 0, 100));
+  ASSERT_TRUE(FilterRules::addRule(f.prefs().sender_rules, FILTER_SENDER_RULES, "Bot", 0, 100));
   uint8_t buf[64];
 
   EXPECT_EQ(CFilterVerdict::DROP, f.checkGroupText(buf, plaintext(buf, 0, "Bot: x"), NOW, 1000, 0))
@@ -357,7 +357,7 @@ TEST(CompanionFilterCli, GetGivesOneWholeRule) {
   CompanionFilter f;
   bool changed;
   cmd(f, "filter sender add Bot*");
-  for (int i = 0; i < FILTER_RULE_COUNT; i++) {
+  for (int i = 0; i < 8; i++) {
     std::string c = "filter text add " + std::string(FILTER_TEXT_LEN - 1, 'a' + i) + " 65535 99";
     cmd(f, c.c_str());
   }
@@ -366,10 +366,11 @@ TEST(CompanionFilterCli, GetGivesOneWholeRule) {
   EXPECT_FALSE(changed);
   EXPECT_EQ("> 65535 99 0 0 " + std::string(FILTER_TEXT_LEN - 1, 'h'), cmd(f, "filter text get 8"));
   EXPECT_EQ("> empty", cmd(f, "filter sender get 2"));
-  EXPECT_EQ("> Filter: error <rule> range is 1-8", cmd(f, "filter sender get 0"));
-  EXPECT_EQ("> Filter: error <rule> range is 1-8", cmd(f, "filter sender get 9"));
-  EXPECT_EQ("> Filter: error <rule> range is 1-8", cmd(f, "filter text get x"));
-  EXPECT_EQ("> Filter: error <rule> range is 1-8", cmd(f, "filter text get 1x"));
+  EXPECT_EQ("> Filter: error <rule> range is 1-" + std::to_string(FILTER_SENDER_RULES), cmd(f, "filter sender get 0"));
+  std::string past = "filter sender get " + std::to_string(FILTER_SENDER_RULES + 1);
+  EXPECT_EQ("> Filter: error <rule> range is 1-" + std::to_string(FILTER_SENDER_RULES), cmd(f, past.c_str()));
+  EXPECT_EQ("> Filter: error <rule> range is 1-" + std::to_string(FILTER_TEXT_RULES), cmd(f, "filter text get x"));
+  EXPECT_EQ("> Filter: error <rule> range is 1-" + std::to_string(FILTER_TEXT_RULES), cmd(f, "filter text get 1x"));
 }
 
 TEST(CompanionFilterCli, GetCountsWhatTheRuleHidAndLetThrough) {
@@ -403,12 +404,12 @@ TEST(CompanionFilterCli, ResetClearsEveryPreference) {
   EXPECT_EQ("> Filter: preferences reset", cmd(f, "filter reset"));
   EXPECT_FALSE(f.prefs().enabled);
   EXPECT_FALSE(f.prefs().malformed);
-  EXPECT_FALSE(FilterRules::anyRule(f.prefs().sender_rules, FILTER_RULE_COUNT));
+  EXPECT_FALSE(FilterRules::anyRule(f.prefs().sender_rules, FILTER_SENDER_RULES));
 }
 
 TEST(CompanionFilterCli, EveryReplyFitsTheBuffer) {
   CompanionFilter f;
-  for (int i = 0; i < FILTER_RULE_COUNT; i++) {
+  for (int i = 0; i < 8; i++) {
     std::string c = "filter text add " + std::string(FILTER_TEXT_LEN - 3, 'a' + i) + " 65535 99";
     cmd(f, c.c_str());
   }
@@ -730,7 +731,7 @@ TEST(CompanionFilterCli, HelpGroupsNameEveryRule) {
   CompanionFilter f;
   EXPECT_EQ("> filter [age]\n> filter stats [age]", cmd(f, "filter help limits"));
   EXPECT_EQ("> filter [path|key|forged]\n> filter stats [path|key|forged]", cmd(f, "filter help route"));
-  EXPECT_EQ("> filter [sender|text|allow|malformed]\n> filter stats [sender|text|allow|malformed]", cmd(f, "filter help content"));
+  EXPECT_EQ("> filter [sender|text|rules|allow|malformed]\n> filter stats [sender|text|allow|malformed]", cmd(f, "filter help content"));
   EXPECT_EQ("> Filter: command error", cmd(f, "filter help channels")) << "a companion has no such rules";
 }
 
@@ -811,6 +812,172 @@ TEST(CompanionFilterPrefs, RoundTripsThroughJson) {
   EXPECT_EQ(cmd(a, "filter text list"), cmd(b, "filter text list"));
   EXPECT_STREQ("\"quoted\\", b.prefs().text_rules[0].text);
 }
+
+#ifndef DMC_NO_FILTER_BIG_RULES
+// ---- many rules, long patterns ---------------------------------------------------
+
+// All pages of `command <from>` in one line, the way a client puts them together.
+static std::string pages(CompanionFilter& f, const std::string& command, const std::string& sep) {
+  std::string all, next = "1";
+  for (int i = 0; i < 100; i++) {
+    std::string r = cmd(f, (command + " " + next).c_str());
+    EXPECT_LT(r.size(), (size_t)CFILTER_REPLY_SIZE);
+    size_t more = r.rfind(sep + "more: ");
+    if (!all.empty()) all += sep;
+    if (more == std::string::npos) return all + r;
+    all += r.substr(0, more);
+    next = r.substr(more + sep.size() + 6);
+  }
+  ADD_FAILURE() << "the pages never end";
+  return all;
+}
+
+static std::string numbered(int i, size_t len) {
+  std::string p = "p" + std::to_string(100 + i);
+  return p + std::string(len - p.size(), 'x');
+}
+
+static void fill(CompanionFilter& f) {
+  for (int i = 0; i < FILTER_SENDER_RULES; i++) {
+    std::string p = numbered(i, FILTER_SENDER_LEN - 1);
+    ASSERT_EQ("> Filter: sender " + p + " added", cmd(f, ("filter sender add " + p + " 65535 99").c_str()));
+  }
+  for (int i = 0; i < FILTER_TEXT_RULES; i++) {
+    std::string p = numbered(i, FILTER_TEXT_LEN - 1);
+    ASSERT_EQ("> Filter: text " + p + " added", cmd(f, ("filter text add " + p + " 65535 99").c_str()));
+  }
+}
+
+TEST(CompanionFilterManyRules, HoldsAndHidesWithTheLastRule) {
+  CompanionFilter f;
+  cmd(f, "filter on");
+  for (int i = 0; i < FILTER_TEXT_RULES; i++) cmd(f, ("filter text add " + numbered(i, FILTER_TEXT_LEN - 1)).c_str());
+  EXPECT_EQ("Failed", cmd(f, "filter text add one"));
+
+  uint8_t buf[160];
+  std::string msg = "Ann: hi " + numbered(FILTER_TEXT_RULES - 1, FILTER_TEXT_LEN - 1);
+  EXPECT_EQ(CFilterVerdict::HIDE, f.checkGroupText(buf, plaintext(buf, NOW, msg.c_str()), NOW, 1000, 0));
+  EXPECT_EQ(CFilterVerdict::PASS, f.checkGroupText(buf, plaintext(buf, NOW, "Ann: hi"), NOW, 1000, 0));
+  EXPECT_EQ("> 0 100 1 0 " + numbered(FILTER_TEXT_RULES - 1, FILTER_TEXT_LEN - 1),
+            cmd(f, ("filter text get " + std::to_string(FILTER_TEXT_RULES)).c_str()));
+}
+
+TEST(CompanionFilterManyRules, ListsInPages) {
+  CompanionFilter f;
+  fill(f);
+  std::string list, stats;
+  for (int i = 0; i < FILTER_TEXT_RULES; i++) {
+    if (i > 0) { list += ","; stats += ", "; }
+    list += numbered(i, FILTER_TEXT_LEN - 1) + " throttle 65535s 99%";
+    stats += numbered(i, FILTER_TEXT_LEN - 1) + ": 0";
+  }
+  EXPECT_EQ(list, pages(f, "filter text list", ","));
+  EXPECT_EQ(stats, pages(f, "filter stats text", ", "));
+}
+
+TEST(CompanionFilterManyRules, TellsWhatFitsAndClears) {
+  CompanionFilter f;
+  fill(f);
+  std::string s = std::to_string(FILTER_SENDER_RULES), t = std::to_string(FILTER_TEXT_RULES);
+  EXPECT_EQ("> Rules: sender " + s + "/" + s + " max 48, text " + t + "/" + t + " max 64, cut short 0", cmd(f, "filter rules"));
+  bool changed = false;
+  EXPECT_EQ("> Filter: text rules cleared", cmd(f, "filter text clear", &changed));
+  EXPECT_TRUE(changed);
+  EXPECT_EQ("None", cmd(f, "filter text list"));
+  EXPECT_EQ("> Filter: sender rules cleared", cmd(f, "filter sender clear"));
+  EXPECT_EQ("> Rules: sender 0/" + s + " max 48, text 0/" + t + " max 64, cut short 0", cmd(f, "filter rules"));
+}
+
+TEST(CompanionFilterManyRules, SurviveARestart) {
+  CompanionFilter a, b;
+  fill(a);
+  MemStream s;
+  ASSERT_TRUE(a.prefs().saveSerial(s));
+  ASSERT_TRUE(b.prefs().loadSerial(s));
+  b.prefs().sanitize();
+  EXPECT_EQ(pages(a, "filter sender list", ","), pages(b, "filter sender list", ","));
+  EXPECT_EQ(pages(a, "filter text list", ","), pages(b, "filter text list", ","));
+}
+
+TEST(CompanionFilterManyRules, QuotesAndBackslashesSurviveARestart) {
+  CompanionFilter a, b;
+  std::string quotes(FILTER_TEXT_LEN - 1, '"'), slashes;
+  for (int i = 0; i < (FILTER_TEXT_LEN - 1) / 2; i++) slashes += "\\\\";
+  ASSERT_EQ("> Filter: text " + quotes + " added", cmd(a, ("filter text add " + quotes).c_str()));
+  ASSERT_EQ("> Filter: text " + slashes + " added", cmd(a, ("filter text add " + slashes).c_str()));
+  MemStream s;
+  ASSERT_TRUE(a.prefs().saveSerial(s));
+  ASSERT_TRUE(b.prefs().loadSerial(s)) << s.str();
+  EXPECT_EQ(quotes, b.prefs().text_rules[0].text);
+  EXPECT_EQ(slashes, b.prefs().text_rules[1].text);
+}
+
+// Older firmware reads "sender" and "text": 8 slots, and it cuts a longer pattern
+// off. Half a pattern hides more than the whole one, so those are kept elsewhere.
+TEST(CompanionFilterManyRules, OlderFirmwareNeverSeesHalfAPattern) {
+  CompanionFilter f;
+  cmd(f, "filter sender add Bot*");
+  cmd(f, "filter sender add averylongsendername");
+  cmd(f, "filter text add short");
+  cmd(f, "filter text add this-is-longer-than-23-chars");
+  for (int i = 2; i < 9; i++) cmd(f, ("filter text add t" + std::to_string(i)).c_str());
+  MemStream s;
+  ASSERT_TRUE(f.prefs().saveSerial(s));
+  const std::string& j = s.str();
+  size_t sender = j.find("sender:"), text = j.find("text:"), sender2 = j.find("sender2:"), text2 = j.find("text2:");
+  ASSERT_NE(std::string::npos, sender2) << j;
+  ASSERT_NE(std::string::npos, text2) << j;
+  EXPECT_LT(j.find("Bot*"), sender2);
+  EXPECT_LT(sender, sender2);
+  EXPECT_GT(j.find("averylongsendername"), sender2);
+  EXPECT_LT(j.find("short"), text2);
+  EXPECT_LT(text, text2);
+  EXPECT_LT(j.find("\"t7\""), text2) << j;
+  EXPECT_GT(j.find("this-is-longer"), text2);
+  EXPECT_GT(j.find("\"t8\""), text2) << "the ninth slot does not exist there";
+}
+
+// The way back: an unknown object is skipped whole, and what follows is still read.
+TEST(CompanionFilterManyRules, AnUnknownObjectIsSkipped) {
+  CompanionFilter a, b;
+  cmd(a, "filter sender add Bot*");
+  cmd(a, "filter first 3");
+  cmd(a, "filter text add this-is-longer-than-23-chars");
+  cmd(a, "filter dryrun on");
+  MemStream s, t;
+  ASSERT_TRUE(a.prefs().saveSerial(s));
+  std::string j = s.str();
+  size_t at = j.find("text2");
+  ASSERT_NE(std::string::npos, at);
+  j.replace(at, 5, "other");
+  for (char c : j) t.write((uint8_t)c);
+  ASSERT_TRUE(b.prefs().loadSerial(t)) << j;
+  EXPECT_EQ("Bot* block", cmd(b, "filter sender list"));
+  EXPECT_EQ("None", cmd(b, "filter text list"));
+  EXPECT_TRUE(b.prefs().dryrun);
+}
+
+// Asked of a new file before the old one goes.
+TEST(CompanionFilterManyRules, KnowsAFileThatIsNotWhole) {
+  CompanionFilter f;
+  fill(f);
+  MemStream s, half, none;
+  ASSERT_TRUE(f.prefs().saveSerial(s));
+  for (size_t i = 0; i < s.str().size() / 2; i++) half.write((uint8_t)s.str()[i]);
+  EXPECT_TRUE(CompanionFilterPrefs::isWhole(s));
+  EXPECT_FALSE(CompanionFilterPrefs::isWhole(half));
+  EXPECT_FALSE(CompanionFilterPrefs::isWhole(none));
+}
+
+TEST(CompanionFilterManyRules, AFileWithoutLongRulesLooksAsBefore) {
+  CompanionFilter f;
+  cmd(f, "filter sender add Bot*");
+  MemStream s;
+  ASSERT_TRUE(f.prefs().saveSerial(s));
+  EXPECT_EQ(std::string::npos, s.str().find("sender2"));
+  EXPECT_EQ(std::string::npos, s.str().find("text2"));
+}
+#endif
 
 // ---- counting without hiding (filter dryrun) ------------------------------------
 
@@ -944,7 +1111,7 @@ TEST(CompanionFilterPrefs, EmptyListsSaveAndLoad) {
   b.prefs().reset();
   ASSERT_TRUE(b.prefs().loadSerial(s)) << s.str();
   EXPECT_FALSE(b.prefs().enabled);
-  EXPECT_FALSE(FilterRules::anyRule(b.prefs().sender_rules, FILTER_RULE_COUNT));
+  EXPECT_FALSE(FilterRules::anyRule(b.prefs().sender_rules, FILTER_SENDER_RULES));
 }
 
 TEST(CompanionFilterPrefs, SanitizeClampsHandEditedValues) {

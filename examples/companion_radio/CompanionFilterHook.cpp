@@ -5,9 +5,12 @@
 
 bool loadCompanionFilter(CompanionFilter& filter, DataStore& store) {
   FILESYSTEM* fs = store.getPrimaryFS();
-  if (fs == nullptr || !fs->exists(CFILTER_PREFS_FILE)) return true;   // nothing saved yet: defaults (off)
+  if (fs == nullptr) return true;
+  const char* path = CFILTER_PREFS_FILE;
+  if (!fs->exists(path)) path = CFILTER_NEW_FILE;   // the power failed between the two steps of a save
+  if (!fs->exists(path)) return true;               // nothing saved yet: defaults (off)
 
-  File file = store.openRead(fs, CFILTER_PREFS_FILE);
+  File file = store.openRead(fs, path);
   if (!file) return false;
   filter.prefs().reset();
   bool ok = filter.prefs().loadSerial(file);
@@ -20,17 +23,37 @@ bool saveCompanionFilter(CompanionFilter& filter, DataStore& store) {
   FILESYSTEM* fs = store.getPrimaryFS();
   if (fs == nullptr) return false;
 
-#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
-  fs->remove(CFILTER_PREFS_FILE);
-  File file = fs->open(CFILTER_PREFS_FILE, FILE_O_WRITE);
-#elif defined(RP2040_PLATFORM)
-  File file = fs->open(CFILTER_PREFS_FILE, "w");
+#ifdef DMC_NO_FILTER_BIG_RULES
+  const char* path = CFILTER_PREFS_FILE;
 #else
-  File file = fs->open(CFILTER_PREFS_FILE, "w", true);
+  // Beside the old file, which goes only when the new one is complete: with many
+  // rules this is several KB, and a power cut halfway would lose all of them.
+  const char* path = CFILTER_NEW_FILE;
+#endif
+#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
+  fs->remove(path);
+  File file = fs->open(path, FILE_O_WRITE);
+#elif defined(RP2040_PLATFORM)
+  File file = fs->open(path, "w");
+#else
+  File file = fs->open(path, "w", true);
 #endif
   if (!file) return false;
   bool ok = filter.prefs().saveSerial(file);
   file.close();
+#ifndef DMC_NO_FILTER_BIG_RULES
+  if (ok) {
+    file = store.openRead(fs, path);
+    ok = file && CompanionFilterPrefs::isWhole(file);
+    if (file) file.close();
+  }
+  if (!ok) {
+    fs->remove(path);
+    return false;
+  }
+  fs->remove(CFILTER_PREFS_FILE);
+  ok = fs->rename(path, CFILTER_PREFS_FILE);
+#endif
   return ok;
 }
 
