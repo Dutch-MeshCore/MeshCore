@@ -841,6 +841,16 @@ jobs:
             sleep 2
           }
 
+          # GitHub can answer a delete with an error although it did delete the file. So
+          # after an error, look at the release: a file that is no longer there is done.
+          delete_asset() {
+            local left
+            if gh release delete-asset "$TAG" "$1" -R "$GITHUB_REPOSITORY" --yes; then return 0; fi
+            left=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name') || return 1
+            if grep -qxF -- "$1" <<<"$left"; then return 1; fi
+            echo "already gone: $1"
+          }
+
           # From here on assets may have changed, also if the upload or the prune fails.
           echo "touched=true" >> "$GITHUB_OUTPUT"
           have=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name')
@@ -864,7 +874,7 @@ jobs:
           open("stale.txt", "w", encoding="utf-8").write("".join(n + "\n" for n in old))
           PY
           while read -r asset; do
-            retry gh release delete-asset "$TAG" "$asset" -R "$GITHUB_REPOSITORY" --yes
+            retry delete_asset "$asset"
           done < stale.txt
 
       # Runs after a failed upload or prune too. The token is in this step only.
