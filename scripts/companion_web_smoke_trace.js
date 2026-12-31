@@ -390,6 +390,23 @@ const cases = {
     assert.equal(await page.locator("#packetRows button").count(), 0);
   },
 
+  // The welcome window closes with the mouse right where the list comes. An empty list has no reader to stand still for.
+  async "the first packet under the mouse"(page) {
+    await enter(page);
+    await openLog(page);
+    await page.click("#packetClear");
+    await page.getByText("Nothing heard yet.", {exact:true}).waitFor();
+    const box = await page.locator("#packetRows").boundingBox();
+    await page.mouse.move(box.x + 200, box.y + 200);
+    await radio({hears:"150001"});
+    await until(async () => await page.locator("#packetRows button").count() === 1, "the first packet");
+    // From then on it does stand still.
+    await page.locator("#packetRows button").first().hover();
+    await radio({hears:"150002"});
+    await page.locator("#packetNew:not([hidden])").waitFor();
+    assert.equal(await page.locator("#packetRows button").count(), 1);
+  },
+
   // Over 173 bytes: the radio sends it in parts, to a page that asked.
   async "a long packet"(page) {
     const long = "15" + "43" + "a57102026ba1" + "d9" + "beef" + "5a".repeat(244);

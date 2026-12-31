@@ -91,7 +91,7 @@ function setupPacketLog({$, element, readings, nameOf, channelOf, regions, pathL
   const paused = () => pause.getAttribute("aria-pressed") === "true";
   const visible = () => !document.hidden && list.getClientRects().length > 0;
   // Nothing moves under somebody who reads: not when the list is scrolled, and not under the mouse or the focus.
-  const reading = () => list.scrollTop > 4 || dialog.open || list.contains(document.activeElement) || list.matches(":hover") && matchMedia("(hover:hover)").matches;
+  const reading = () => list.childElementCount > 0 && (list.scrollTop > 4 || dialog.open || list.contains(document.activeElement) || list.matches(":hover") && matchMedia("(hover:hover)").matches);
   let timer;
 
   const regionOf = packet => {
