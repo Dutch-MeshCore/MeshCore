@@ -905,6 +905,34 @@ TEST(MQTTPrefsSerializer, WebConfigAutostartRoundTripsDefaultsOffAndRepairs) {
   EXPECT_EQ(0, prefs.webconfig_autostart);
 }
 
+// 0 is auto, also for a file from older firmware. A damaged value does not send anything to a broker.
+TEST(MQTTPrefsSerializer, FrequencyErrorIsPerSlotAndAutoAfterAnUpdate) {
+  MQTTPrefs source = defaults();
+  for (uint8_t mode : source.mqtt_slot_freq_error) EXPECT_EQ(MQTT_FREQ_ERROR_AUTO, mode);
+  source.mqtt_slot_freq_error[1] = MQTT_FREQ_ERROR_ON;
+  source.mqtt_slot_freq_error[5] = MQTT_FREQ_ERROR_OFF;
+  OutputStream output;
+  MQTTPrefsSerializer writer(&source);
+  ASSERT_TRUE(writer.saveSerial(output));
+
+  struct { std::string file; int slot2, slot6; bool repaired; } cases[] = {
+    { output.text(), MQTT_FREQ_ERROR_ON, MQTT_FREQ_ERROR_OFF, false },
+    { "{version:1,mqtt:{slot2:{port:1}}}", MQTT_FREQ_ERROR_AUTO, MQTT_FREQ_ERROR_AUTO, false },
+    { "{version:1,mqtt:{slot2:{freq_error:7},slot6:{freq_error:-1}}}", MQTT_FREQ_ERROR_OFF, MQTT_FREQ_ERROR_OFF, true },
+  };
+  for (const auto& c : cases) {
+    MQTTPrefs loaded = defaults();
+    InputStream input(c.file);
+    MQTTPrefsSerializer reader(&loaded);
+    ASSERT_TRUE(reader.loadSerial(input));
+    bool repaired = false;
+    ASSERT_TRUE(reader.apply(&repaired));
+    EXPECT_EQ(c.slot2, loaded.mqtt_slot_freq_error[1]);
+    EXPECT_EQ(c.slot6, loaded.mqtt_slot_freq_error[5]);
+    EXPECT_EQ(c.repaired, repaired);
+  }
+}
+
 TEST(MQTTPrefsSerializer, SlotIataRoundTripsAndDefaultsEmpty) {
   MQTTPrefs source = defaults();
   strcpy(source.mqtt_iata, "SAT");
