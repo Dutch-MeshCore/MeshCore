@@ -188,6 +188,7 @@ TEST_F(LiteTest, CompiledOutCommandsSaySo) {
     { NO_KEY, "filter key add 0123456789ABCDEF", "key" },
     { NO_FORGED, "filter forged", "forged" },
     { NO_FORGED, "filter forged add 011e", "forged" },
+    { NO_FORGED, "filter forged dm on", "forged" },
     { NO_AIR, "filter air", "air" },
     { NO_AIR, "filter air gate on", "air" },
     { NO_AIR, "filter stats air gate", "air gate" },
@@ -281,6 +282,7 @@ TEST_F(LiteTest, PrefsOfCompiledOutRulesSurviveLoadAndSave) {
   p.forged.count2 = 1;
   p.forged.hash[0][0] = 0xFB;
   p.forged.hash[0][1] = 0x74;
+  p.forged_dm = 1;
   p.air.gate = 1;
   p.air.limit = 7;
   std::vector<uint8_t>& raw = fs.raw(FILTER_PREFS_FILE);
@@ -306,6 +308,7 @@ TEST_F(LiteTest, PrefsOfCompiledOutRulesSurviveLoadAndSave) {
   EXPECT_EQ(1, q.allow_rules[0].any);
   EXPECT_EQ(60, q.age_mins);
   EXPECT_EQ(0, memcmp(&p.forged, &q.forged, sizeof(p.forged)));
+  EXPECT_EQ(1, q.forged_dm);
   EXPECT_EQ(1, q.air.gate);
   EXPECT_EQ(7, q.air.limit);
 }

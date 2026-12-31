@@ -83,13 +83,13 @@ const cases = {
     // One step to each group, and the browser remembers it.
     await page.click("#groupDevice > summary");
     assert(await page.isVisible("#clock") && await page.isHidden("#localConsole"));
-    assert((await listed()).includes("Clock"));
+    await until(async () => (await listed()).includes("Clock"), "the group in the menu");
     await page.reload();
     await connected(page);
     await page.click("[data-view=device]");
     assert(await page.isVisible("#clock"));
     await page.click("#groupDevice > summary");
-    assert.equal((await listed()).includes("Clock"), false);
+    await until(async () => !(await listed()).includes("Clock"), "the closed group out of the menu");
     // From the list, and from a link elsewhere on the page.
     await page.click("#sections button:text-is('Management')");
     await page.click("#sections button:text-is('Local Console')");
@@ -263,14 +263,14 @@ const cases = {
     await said(page, "This is not a filter template, or it is damaged.");
     assert(await page.isHidden("#template"));
     // One of a repeater, with markup in its name.
-    await load(template("<img src=x onerror=alert(1)>", {perType:[{hops:24}], texts:Array.from({length:8}, (_, i) => ({pattern:"T" + i}))}));
+    await load(template("<img src=x onerror=alert(1)>", {perType:[{hops:24}], texts:Array.from({length:64}, (_, i) => ({pattern:"T" + i}))}));
     await said(page, "Check the template. Nothing changes until you apply it.");
     assert.deepEqual(await page.locator("#templateList option").allTextContents(), ["<img src=x onerror=alert(1)>"]);
     assert.equal(await page.locator("#filterTemplates img").count(), 0);
     assert(await page.isVisible("#templatePartly"));
     await ask(await page.context().newPage(), [cli("filter text add Mine 0 100")]);
     await page.click("#templateApply");
-    await page.locator("#filterTemplates output.error").getByText(/^Text: the radio has room for 8 and this is 1 too many\./).waitFor();
+    await page.locator("#filterTemplates output.error").getByText(/^Text: the radio has room for 64 and this is 1 too many\./).waitFor();
     assert.equal((await localLines(page)).some(line => line.startsWith("filter text add")), false);
     await freshRadio(page);
   }

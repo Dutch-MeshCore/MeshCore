@@ -576,6 +576,59 @@ TEST(ClientsThreeTest, SamplesGoToWhoAsked) {
   EXPECT_EQ(std::vector<Bytes>{ "\x01\x06" }, app.got);
 }
 
+// Long packets in parts are for the connection that asked, and only for as long as it lasts.
+TEST(ClientsThreeTest, LongPacketsGoToWhoAsked) {
+  Link asked, old, app;
+  Companion c { true, { &asked, &old, &app } };
+  for (Link* l : { &asked, &old, &app }) l->connect();
+  for (int i = 0; i < 4; i++) c.loop();
+  const Bytes on("\x38\xD1\x01", 3), start("\x01\0\0\0\0\0\0\0", 8);
+  auto heard = [&](Link& l, size_t size) {
+    for (int i = 0; i < 8; i++) c.loop();
+    l.got.clear();
+    c.heard(Bytes(size, 'r'));
+    for (int i = 0; i < 8; i++) c.loop();
+    return l.got.size();
+  };
+
+  asked.in = { start, on };
+  EXPECT_EQ(2u, heard(asked, 255));
+  EXPECT_EQ(0u, heard(old, 255));
+  EXPECT_EQ(1u, heard(old, 100));
+  EXPECT_EQ(1u, heard(asked, 100));
+
+  asked.in = { start };                 // the next app on the same cable
+  EXPECT_EQ(0u, heard(asked, 255));
+  asked.in = { on };
+  EXPECT_EQ(2u, heard(asked, 255));
+  asked.disconnect(); c.loop();
+  asked.connect();
+  c.heard(Bytes(255, 'r'));             // before the radio looked at the new connection
+  EXPECT_EQ(0u, asked.queue.size());
+  EXPECT_EQ(0u, heard(asked, 255));
+}
+
+// Each of two apps side by side gets what it asked, for the packet that they both hear.
+TEST(ClientsThreeTest, ReceptionTimesGoToWhoAsked) {
+  Link timed, longs, old;
+  Companion c { true, { &timed, &longs, &old } };
+  for (Link* l : { &timed, &longs, &old }) l->connect();
+  for (int i = 0; i < 4; i++) c.loop();
+  timed.in = { Bytes("\x38\xD1\x03", 3) };
+  longs.in = { Bytes("\x38\xD1\x01", 3) };
+  for (int i = 0; i < 8; i++) c.loop();
+  for (Link* l : { &timed, &longs, &old }) l->got.clear();
+  c.heard(Bytes(20, 'r'));
+  for (int i = 0; i < 8; i++) c.loop();
+  ASSERT_EQ(1u, timed.got.size());
+  EXPECT_EQ('\xD2', timed.got[0][0]);
+  EXPECT_EQ(30u, timed.got[0].size());
+  for (Link* l : { &longs, &old }) {
+    ASSERT_EQ(1u, l->got.size());
+    EXPECT_EQ('\x88', l->got[0][0]);
+  }
+}
+
 TEST(ClientsThreeTest, ReadMessagesOfAChangedSlotGo) {
   Link a, b, late;
   Companion m(true, { &a, &b, &late });

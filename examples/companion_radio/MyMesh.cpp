@@ -297,7 +297,7 @@ uint8_t MyMesh::getExtraAckTransmitCount() const {
 
 void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
   dmcHeard(raw, len);
-  if (_serial->isConnected() && len + 3 <= MAX_FRAME_SIZE) {
+  if (_serial->isConnected() && !dmcLogRx(snr, rssi, raw, len) && len + 3 <= MAX_FRAME_SIZE) {   // DMC: long packets
     int i = 0;
     out_frame[i++] = PUSH_CODE_LOG_RX_DATA;
     out_frame[i++] = (int8_t)(snr * 4);
@@ -1095,6 +1095,7 @@ void MyMesh::handleCmdFrame(size_t len) {
     MESH_DEBUG_PRINTLN("App %s connected", app_name);
 
     _iter_started = false; // stop any left-over ContactsIterator
+    rx_log_wants = 0;      // DMC: an app has to ask for long packets itself
     int i = 0;
     out_frame[i++] = RESP_CODE_SELF_INFO;
     out_frame[i++] = ADV_TYPE_CHAT; // what this node Advert identifies as (maybe node's pronouns too?? :-)
@@ -1985,7 +1986,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       memcpy(&out_frame[i], &n_recv_direct, 4); i += 4;
       memcpy(&out_frame[i], &n_recv_errors, 4); i += 4;
       _serial->writeFrame(out_frame, i);
-    } else if (dmcSendSamples(len)) {   // DMC
+    } else if (dmcSendSamples(len) || dmcRxLogCommand(len)) {   // DMC
     } else {
       writeErrFrame(ERR_CODE_ILLEGAL_ARG); // invalid stats sub-type
     }

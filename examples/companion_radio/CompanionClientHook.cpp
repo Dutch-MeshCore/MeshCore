@@ -25,6 +25,7 @@ struct MyMesh::DmcClientHost {
     memcpy(mesh.send_scope.key, s.scope, sizeof(mesh.send_scope.key));
     mesh.send_unscoped = s.unscoped;
     mesh.send_path_hash = s.path_hash;
+    mesh.rx_log_wants = s.rx_log;
   }
 
   void store(CompanionClientState& s) {
@@ -37,6 +38,7 @@ struct MyMesh::DmcClientHost {
     memcpy(s.scope, mesh.send_scope.key, sizeof(s.scope));
     s.unscoped = mesh.send_unscoped;
     s.path_hash = mesh.send_path_hash;
+    s.rx_log = mesh.rx_log_wants;
   }
 
   void run() { mesh.checkSerialInterface(); }

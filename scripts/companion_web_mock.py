@@ -58,6 +58,7 @@ FILTER_GROUPS = {"limits": "> filter [age]\n> filter stats [age]",
                  "route": "> filter [path|key|forged]\n> filter stats [path|key|forged]",
                  "content": "> filter [sender|text|sig|allow|malformed]\n> filter stats [sender|text|sig|allow|malformed]"}
 # ForgedHops.h and KeyRules.h, shared with the repeater.
+FILTER_PLACES, FILTER_LONGEST = 64, {"sender": 48, "text": 64}   # an ESP32, SenderRules.h
 FILTER_FORGED_HELP = "> filter forged [ list [from] | clear | add <hash,hash,...> | remove <hash,...> | run <2-8> ]"
 FILTER_KEY_HELP = "> filter key [ list [from] | clear | add <hex 8-16 digits> [secs] | remove <hex> ]"
 FILTER_REPLY = 158
@@ -212,6 +213,8 @@ class Radio:
         self.repeat = 0
         self.clock_offset = -30
         # Longer on than it keeps samples, see kept_samples.
+        self.rx_log = 7  # what CompanionRxLog.h has: 1 = long packets, 2 = the time, 4 = the frequency error, 0 = older firmware
+        self.rx_asked, self.long_number, self.timed_number = {}, 0, 0  # by client
         self.keeps_samples = True
         self.sample_gap = range(0)  # numbers without a sample
         self.start = time.monotonic() - 300 * 300 - 100
@@ -297,6 +300,31 @@ class Radio:
         for writer in () if self.updating else self.clients:
             if writer is not but:
                 send_frame(writer, frame)
+
+    def millis(self):
+        return int((time.monotonic() - self.start) * 1000) & 0xffffffff
+
+    def hear(self, raw, late=0, offset=-112):
+        """MyMesh::logRxRaw: a packet that the radio heard `late` seconds ago, `offset` Hz beside its frequency."""
+        heard = struct.pack("<I", self.millis() - int(late * 1000) & 0xffffffff)
+        signal = bytes([0xf5, 0xa1])
+        for writer in () if self.updating else self.clients:
+            asked = self.rx_asked.get(writer, 0)
+            if asked & 4:
+                for at in range(0, len(raw), 159):
+                    send_frame(writer, bytes([0xd3]) + signal + bytes([self.timed_number, len(raw), at]) + heard +
+                               struct.pack("<i", offset) + raw[at:at+159])
+            elif asked & 2:
+                for at in range(0, len(raw), 163):
+                    send_frame(writer, bytes([0xd2]) + signal + bytes([self.timed_number, len(raw), at]) + heard + raw[at:at+163])
+            elif len(raw) > 170 and asked:
+                for at in range(0, len(raw), 167):
+                    send_frame(writer, bytes([0xd1]) + signal + bytes([self.long_number, len(raw), at]) + raw[at:at+167])
+            elif len(raw) <= 173:
+                send_frame(writer, bytes([0x88]) + signal + raw)
+        if len(raw) > 170:
+            self.long_number = self.long_number + 1 & 255
+        self.timed_number = self.timed_number + 1 & 255
 
     def unhandled_response(self, data):
         """A contact sends a response that nobody asked for. MyMesh::onContactResponse passes it on."""
@@ -605,6 +633,9 @@ class Radio:
                 return "> Filter: malformed text scan " + ("on" if rules["malformed"] else "off")
             if sub == "age":
                 return self.filter_age()
+            if sub == "rules":
+                return "> Rules: " + "".join(f"{kind} {len(rules[kind])}/{FILTER_PLACES} max {longest}, "
+                                             for kind, longest in FILTER_LONGEST.items()) + "cut short 0"
             return {"help": FILTER_HELP, "stats": FILTER_STATS_HELP, "path": FILTER_PATH_HELP,
                     "sender": FILTER_RULE_HELP, "text": FILTER_RULE_HELP, "allow": FILTER_ALLOW_HELP, "sig": FILTER_SIG_HELP,
                     "forged": FILTER_FORGED_HELP, "key": FILTER_KEY_HELP}.get(sub, "> Filter: command error")
@@ -676,8 +707,8 @@ class Radio:
         if sub not in ("sender", "text"):
             return "> Filter: command error"
         if arg == "get":
-            if len(args) < 2 or args[1] not in "12345678":
-                return "> Filter: error <rule> range is 1-8"
+            if len(args) < 2 or not args[1].isdecimal() or not 1 <= int(args[1]) <= FILTER_PLACES:
+                return f"> Filter: error <rule> range is 1-{FILTER_PLACES}"
             row = [*rules[sub].items()][int(args[1])-1:][:1]
             return f"> {row[0][1][0]} {row[0][1][1]} 0 0 {row[0][0]}" if row else "> empty"
         if arg == "list":
@@ -691,6 +722,10 @@ class Radio:
             if rules[sub].pop(pattern, None) is None:
                 return "Failed"
             return f"> Filter: {sub} {pattern} removed"
+        if len(pattern.encode()) > FILTER_LONGEST[sub]:
+            return f"> Filter: error <pattern> max {FILTER_LONGEST[sub]} chars"
+        if pattern not in rules[sub] and len(rules[sub]) >= FILTER_PLACES:
+            return "Failed"
         secs, prob = (args[2:4] + ["0", "100"][len(args[2:4]):])
         if not (secs.isdecimal() and int(secs) <= 65535 and prob.isdecimal() and 0 < int(prob) <= 100):
             return "> Filter: error <secs> range is 0-65535, <prob> range is 1-100"
@@ -901,6 +936,7 @@ class Radio:
                                 b"3 Dec 2026", b"ESP32 Mock", b"1.0 mock", self.repeat, self.path_mode)]
         if code == 1 and len(arg) >= 7:
             self.start_app(arg, writer)
+            self.rx_asked.pop(writer, None)
             return [struct.pack("<BBbB32s", 5, 1, self.power, 22, self.key) + self.location +
                     bytes([self.multi, self.policy, self.telemetry, self.manual]) + self.params + self.name]
         if code == 4:
@@ -986,6 +1022,10 @@ class Radio:
             if arg[0] == 2:
                 return [struct.pack("<BB7I", 24, 2, 64, 17, 9, 8, 52, 12, 1)]
             return [INVALID]
+        if code == 56 and len(arg) >= 2 and arg[0] == 209 and self.rx_log:
+            # CompanionRxLog.h, for this connection
+            asked = self.rx_asked[writer] = arg[1] & self.rx_log
+            return [bytes([24, 209, 1, asked]) + (struct.pack("<I", self.millis()) if asked & 2 else b"")]
         if code == 56 and len(arg) == 5 and arg[0] == 208 and self.keeps_samples:
             return [self.kept_samples(struct.unpack("<I", arg[1:])[0])]
         if code == 56:
@@ -1230,6 +1270,7 @@ class Mock:
         self.owners.pop(writer, None)
         for kept in (self.radio.clients, self.radio.overrides, self.radio.path_sizes):
             kept.pop(writer, None)
+        self.radio.rx_asked.pop(writer, None)
         if not self.owners and self.pushes:
             self.pushes.cancel()
             self.pushes = None
@@ -1386,6 +1427,10 @@ class Mock:
             self.radio.unhandled_response(bytes.fromhex(order["response"]))
         if "push" in order:
             self.radio.broadcast(bytes.fromhex(order["push"]))  # as it is, also when it is no valid frame
+        if "hears" in order:
+            self.radio.hear(bytes.fromhex(order["hears"]), order.get("late", 0), order.get("offset", -112))  # a packet, without signal and strength
+        if "rx_log" in order:
+            self.radio.rx_log = order["rx_log"]
         if "close" in order:
             for writer in list(self.owners):
                 self.close(writer, order["close"])

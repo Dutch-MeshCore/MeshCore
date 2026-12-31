@@ -248,6 +248,8 @@ const Companion = (() => {
     clock: () => bytes(5),
     stats: type => bytes(56, type),
     samples: first => bytes(56, 208, word(first)),
+    // For this connection, until the next start().
+    longPackets: () => bytes(56, 209, 7),
     telemetry: () => bytes(39, 0, 0, 0),
     login: (key, password) => bytes(26, unhex(key,32), password === "" ? [] : text(password,15)),
     logout: key => bytes(29, unhex(key,32)),
@@ -351,6 +353,49 @@ const Companion = (() => {
     }
   };
 
+  // The radio sends each packet with the time that it heard it and its frequency error, and a long one in parts. Other
+  // firmware and other radio chips do less, see
+  // docs/companion_rx_log_reference.md.
+  class LongPackets {
+    // The bytes of a frame that came in at `at`, in ms. A packet looks like any other (code 0x88), and there is none until
+    // its last part. After that `late` is how many ms ago the radio heard it, and `offset` the frequency error in Hz.
+    join(data, at) {
+      const b = new Uint8Array(data), measured = b[0] === 0xd3, timed = measured || b[0] === 0xd2, head = measured ? 14 : timed ? 10 : 6;
+      const time = i => new DataView(b.buffer, b.byteOffset).getUint32(i, true);
+      this.late = 0;
+      this.offset = undefined;
+      if (b[0] === 24 && b[1] === 209 && b.length >= 8) {
+        this.least = undefined;
+        this.clock(time(4), at);
+      }
+      if (b[0] !== 0xd1 && !timed) return b;
+      const number = b[3], size = b[4], from = b[5];
+      if (from === 0) this.part = {number, frame:new Uint8Array(3 + size), next:0};
+      const part = this.part;
+      if (b.length <= head || !part || part.number !== number || part.next !== from || from + b.length - head > size) {
+        this.part = undefined;
+        return;
+      }
+      if (timed) this.clock(time(6), at);
+      if (from === 0) part.frame.set([0x88, b[1], b[2]]);
+      part.frame.set(b.subarray(head), 3 + from);
+      part.next += b.length - head;
+      if (part.next < size) return;
+      this.part = undefined;
+      if (measured && time(10) !== 0x80000000) this.offset = time(10) | 0;
+      return part.frame;
+    }
+
+    // The quickest frame tells how the two clocks lie. They can run apart by 100 ppm.
+    clock(ms, at) {
+      const first = this.least === undefined, now = first ? ms : this.ms + (ms - this.ms | 0), lag = at - now;
+      this.least = first ? lag : Math.min(lag, this.least + (at - this.at) * 1e-4);
+      this.ms = now;
+      this.at = at;
+      this.late = lag - this.least;
+    }
+  }
+
   function parse(data) {
     const b = new Uint8Array(data);
     const view = new DataView(b.buffer);
@@ -358,7 +403,7 @@ const Companion = (() => {
     const string = (i, end) => decoder.decode(b.subarray(i, end)).split("\0")[0];
     const code = b[0];
     function need(size) {
-      if (b.length < size || b.length > 176) throw Error("Invalid companion frame length.");
+      if (b.length < size || b.length > (code === 0x88 ? 258 : 176)) throw Error("Invalid companion frame length.");
     }
     need(1);
     switch (code) {
@@ -746,7 +791,7 @@ const Companion = (() => {
     }
     return rows;
   }
-  return {cmd, parse, hex, telemetry, pathHashes, hashtag, regionKey, publicChannelKey, byteLength, channelAccess, telemetryAccess, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
+  return {cmd, parse, hex, telemetry, pathHashes, hashtag, regionKey, publicChannelKey, byteLength, channelAccess, telemetryAccess, contactPath, packetHash, ReceptionTracker, LongPackets, remoteStatus, neighbors, acl, ownerInfo,
     aesDecrypt, hmac, transportCode, cipherLength, repeatWindow, recordRepeat};
 })();
 if (typeof module !== "undefined") module.exports = Companion;

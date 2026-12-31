@@ -10,8 +10,15 @@ static const char CFILTER_STATS_HELP[] =
     "> filter stats [ malformed | age | path | sender | text ]";
 static const char CFILTER_PATH_HELP[] =
     "> filter path [ list | add | remove ] <hex prefix, 2-8 digits>";
+#ifndef DMC_NO_FILTER_BIG_RULES
+  #define CFH_RULES "|rules"
+static const char CFILTER_RULE_HELP[] =
+    "> filter sender|text [ list [from] | get <n> | clear | add <pattern> [secs] [prob] | remove <pattern> ]";
+#else
+  #define CFH_RULES ""
 static const char CFILTER_RULE_HELP[] =
     "> filter sender|text [ list | add <pattern> [secs] [prob] | remove <pattern> ]";
+#endif
 static const char CFILTER_ALLOW_HELP[] =
     "> filter allow [ list | add <sender> | remove <sender> ]";
 static const char CFILTER_TOO_LONG[] =
@@ -23,7 +30,7 @@ static const char CFILTER_HELP_LIMITS[] =
 static const char CFILTER_HELP_ROUTE[] =
     "> filter [path|key|forged]\n> filter stats [path|key|forged]";
 static const char CFILTER_HELP_CONTENT[] =
-    "> filter [sender|text|sig|allow|malformed]\n> filter stats [sender|text|sig|allow|malformed]";
+    "> filter [sender|text" CFH_RULES "|sig|allow|malformed]\n> filter stats [sender|text|sig|allow|malformed]";
 static const char CFILTER_RULE_ARGS_ERR[] =
     "> Filter: error <secs> range is 0-65535, <prob> range is 1-100";
 static const char CFILTER_PATTERN_ERR[] =
@@ -55,23 +62,23 @@ void CompanionFilterPrefs::reset() {
   dryrun = false;
 }
 
+bool CompanionFilterPrefs::isWhole(Stream& s) {
+  int first = s.read(), last = -1;
+  for (int c = first; c >= 0; c = s.read()) last = c;
+  return first == '{' && last == '}';
+}
+
 void CompanionFilterPrefs::sanitize() {
   if (age_mins > FILTER_AGE_MAX_MINS) age_mins = FILTER_AGE_MAX_MINS;
   for (int i = 0; i < FILTER_PATH_COUNT; i++) {
     if (path_block[i].len > FILTER_PATH_MAX_LEN) memset(&path_block[i], 0, sizeof(PathPrefix));
   }
-  for (int i = 0; i < FILTER_RULE_COUNT; i++) {
-    SenderRule& sr = sender_rules[i];
-    sr.name[FILTER_SENDER_LEN - 1] = '\0';
-    if (sr.prob == 0 || sr.prob > 100) sr.prob = 100;
-    TextRule& tr = text_rules[i];
-    tr.text[FILTER_TEXT_LEN - 1] = '\0';
-    if (tr.prob == 0 || tr.prob > 100) tr.prob = 100;
-  }
+  FilterRules::sanitizeRules(sender_rules, FILTER_SENDER_RULES);
+  FilterRules::sanitizeRules(text_rules, FILTER_TEXT_RULES);
   if (path_first > FILTER_PATH_FIRST_MAX) path_first = 0;
   for (int i = 0; i < FILTER_ALLOW_COUNT; i++) {
     AllowRule& r = allow_rules[i];
-    r.name[FILTER_SENDER_LEN - 1] = '\0';
+    r.name[FILTER_ALLOW_LEN - 1] = '\0';
     r.channel = 0;
     r.any = r.name[0] != '\0';   // the file only has the pattern
   }
@@ -141,8 +148,8 @@ void CompanionFilterPrefs::ForgedSer::structure() {
 bool CompanionFilter::wantsGroupText() const {
   if (!_prefs.enabled) return false;
   return _prefs.malformed || _prefs.age_mins > 0 ||
-         FilterRules::anyRule(_prefs.sender_rules, FILTER_RULE_COUNT) ||
-         FilterRules::anyRule(_prefs.text_rules, FILTER_RULE_COUNT) || Signatures::any(_prefs.signatures);
+         FilterRules::anyRule(_prefs.sender_rules, FILTER_SENDER_RULES) ||
+         FilterRules::anyRule(_prefs.text_rules, FILTER_TEXT_RULES) || Signatures::any(_prefs.signatures);
 }
 
 CFilterVerdict CompanionFilter::checkPath(const mesh::Packet* packet) {
@@ -202,20 +209,21 @@ CFilterVerdict CompanionFilter::checkGroupText(const uint8_t* data, int len, uin
   FilterRules::GroupText gt;
   if (!FilterRules::parseGroupText(data, len, &gt)) return CFilterVerdict::PASS;
 
-  int slot = FilterRules::findAllow(_prefs.allow_rules, FILTER_ALLOW_COUNT, 0, gt.sender, gt.sender_len);
+  FilterRules::Budget budget;   // shared by all patterns on this message
+  int slot = FilterRules::findAllow(_prefs.allow_rules, FILTER_ALLOW_COUNT, 0, gt.sender, gt.sender_len, &budget);
   if (slot >= 0) {
     FilterStat::recordAllow(_cnt, slot);
     return CFilterVerdict::PASS;
   }
 
-  slot = FilterRules::evaluate(_prefs.sender_rules, FILTER_RULE_COUNT, now_ms, roll, _sender_last, _cnt.sender_pass,
-                                   [&](const SenderRule& r) { return FilterRules::matchName(r.name, gt.sender, gt.sender_len); });
+  slot = FilterRules::evaluate(_prefs.sender_rules, FILTER_SENDER_RULES, now_ms, roll, _sender_last, _cnt.sender_pass,
+                                   [&](const SenderRule& r) { return FilterRules::matchName(r.name, gt.sender, gt.sender_len, &budget); });
   if (slot >= 0) {
     FilterStat::recordSender(_cnt, slot);
     return CFilterVerdict::HIDE;
   }
-  slot = FilterRules::evaluate(_prefs.text_rules, FILTER_RULE_COUNT, now_ms, roll, _text_last, _cnt.text_pass,
-                               [&](const TextRule& r) { return FilterRules::matchText(r.text, gt.text, gt.text_len); });
+  slot = FilterRules::evaluate(_prefs.text_rules, FILTER_TEXT_RULES, now_ms, roll, _text_last, _cnt.text_pass,
+                               [&](const TextRule& r) { return FilterRules::matchText(r.text, gt.text, gt.text_len, &budget); });
   if (slot >= 0) {
     FilterStat::recordText(_cnt, slot);
     return CFilterVerdict::HIDE;
@@ -228,6 +236,9 @@ CFilterVerdict CompanionFilter::checkGroupText(const uint8_t* data, int len, uin
     _sig_hits[slot]++;
     return CFilterVerdict::HIDE;
   }
+#ifndef DMC_NO_FILTER_BIG_RULES
+  if (budget.cut) FilterStat::bump(_cnt.rules_cut);   // perhaps a match not found
+#endif
   return CFilterVerdict::PASS;
 }
 
@@ -274,11 +285,11 @@ static void formatSummary(char* out, const Counters& c, bool enabled, bool dryru
 
 // One rule per reply. The pattern comes last, so nothing that is in it can be read as something else.
 template <typename Rule>
-static void formatRule(char* out, const char* number, const Rule* rules, const uint32_t* drops, const uint32_t* passes) {
+static void formatRule(char* out, const char* number, const Rule* rules, int count, const uint32_t* drops, const uint32_t* passes) {
   FilterStat::Buf b(out, CFILTER_REPLY_SIZE);
   long n;
-  if (!FilterRules::parseUint(number, FILTER_RULE_COUNT, &n) || n == 0) {
-    b.add("> Filter: error <rule> range is 1-%d", FILTER_RULE_COUNT);
+  if (!FilterRules::parseUint(number, count, &n) || n == 0) {
+    b.add("> Filter: error <rule> range is 1-%d", count);
     return;
   }
   const Rule& rule = rules[n - 1];
@@ -350,8 +361,8 @@ static bool allowCommand(AllowRule* rules, Counters& cnt, const char* const* par
     strcpy(reply, CFILTER_ALLOW_HELP);
     return false;
   }
-  if (is_add && strlen(parts[3]) > FILTER_SENDER_LEN - 1) {
-    sprintf(reply, "> Filter: error <sender> max %u chars", (unsigned)(FILTER_SENDER_LEN - 1));
+  if (is_add && strlen(parts[3]) > FILTER_ALLOW_LEN - 1) {
+    sprintf(reply, "> Filter: error <sender> max %u chars", (unsigned)(FILTER_ALLOW_LEN - 1));
     return false;
   }
   if (is_add && !FilterRules::validPattern(parts[3])) {
@@ -373,6 +384,13 @@ static bool allowCommand(AllowRule* rules, Counters& cnt, const char* const* par
   }
   return ok;
 }
+
+#ifndef DMC_NO_FILTER_BIG_RULES
+static long pageFrom(const char* number) {
+  long from;
+  return FilterRules::parseLong(number, &from) ? from : 1;
+}
+#endif
 
 bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t now_secs) {
   char buf[CFILTER_REPLY_SIZE];
@@ -425,6 +443,10 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
       strcpy(reply, CFILTER_PATH_HELP);
     } else if (strcmp(sub, "sender") == 0 || strcmp(sub, "text") == 0) {
       strcpy(reply, CFILTER_RULE_HELP);
+#ifndef DMC_NO_FILTER_BIG_RULES
+    } else if (strcmp(sub, "rules") == 0) {
+      FilterStat::formatRules(reply, CFILTER_REPLY_SIZE, _prefs.sender_rules, _prefs.text_rules, _cnt);
+#endif
     } else if (strcmp(sub, "forged") == 0) {
       strcpy(reply, FilterForged::HELP);
     } else if (strcmp(sub, "key") == 0) {
@@ -446,10 +468,18 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
       FilterStat::formatStatsAge(reply, CFILTER_REPLY_SIZE, _cnt, _prefs.age_mins, MessageAge::clockSet(now_secs));
     } else if (strcmp(arg, "path") == 0) {
       FilterStat::formatPathList(reply, CFILTER_REPLY_SIZE, _prefs.path_block, &_cnt);
+#ifndef DMC_NO_FILTER_BIG_RULES
+    } else if (n >= 4 && strcmp(arg, "sender") == 0) {
+      FilterStat::formatRulePage(reply, CFILTER_REPLY_SIZE, _prefs.sender_rules, FILTER_SENDER_RULES, _cnt.sender_slot,
+                                 _cnt.sender_pass, pageFrom(parts[3]));
+    } else if (n >= 4 && strcmp(arg, "text") == 0) {
+      FilterStat::formatRulePage(reply, CFILTER_REPLY_SIZE, _prefs.text_rules, FILTER_TEXT_RULES, _cnt.text_slot,
+                                 _cnt.text_pass, pageFrom(parts[3]));
+#endif
     } else if (strcmp(arg, "sender") == 0) {
-      FilterStat::formatRuleList(reply, CFILTER_REPLY_SIZE, _prefs.sender_rules, FILTER_RULE_COUNT, _cnt.sender_slot, _cnt.sender_pass);
+      FilterStat::formatRuleList(reply, CFILTER_REPLY_SIZE, _prefs.sender_rules, FILTER_SENDER_RULES, _cnt.sender_slot, _cnt.sender_pass);
     } else if (strcmp(arg, "text") == 0) {
-      FilterStat::formatRuleList(reply, CFILTER_REPLY_SIZE, _prefs.text_rules, FILTER_RULE_COUNT, _cnt.text_slot, _cnt.text_pass);
+      FilterStat::formatRuleList(reply, CFILTER_REPLY_SIZE, _prefs.text_rules, FILTER_TEXT_RULES, _cnt.text_slot, _cnt.text_pass);
     } else if (strcmp(arg, "forged") == 0) {
       FilterForged::formatStats(reply, CFILTER_REPLY_SIZE, _prefs.forged, _cnt.forged);
     } else if (strcmp(arg, "key") == 0) {
@@ -536,17 +566,39 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
 
   } else if (strcmp(sub, "sender") == 0 || strcmp(sub, "text") == 0) {
     bool is_sender = strcmp(sub, "sender") == 0;
+#ifndef DMC_NO_FILTER_BIG_RULES
+    if (n >= 4 && strcmp(arg, "list") == 0) {   // a page; without a number the reply stays as it was
+      long from = pageFrom(parts[3]);
+      if (is_sender) {
+        FilterStat::formatRulePage(reply, CFILTER_REPLY_SIZE, _prefs.sender_rules, FILTER_SENDER_RULES, nullptr, nullptr, from);
+      } else {
+        FilterStat::formatRulePage(reply, CFILTER_REPLY_SIZE, _prefs.text_rules, FILTER_TEXT_RULES, nullptr, nullptr, from);
+      }
+    } else if (strcmp(arg, "clear") == 0) {
+      if (is_sender) {
+        memset(_prefs.sender_rules, 0, sizeof(_prefs.sender_rules));
+        memset(_sender_last, 0, sizeof(_sender_last));
+        FilterStat::forgetEmptyRules(_prefs.sender_rules, FILTER_SENDER_RULES, _cnt.sender_slot, _cnt.sender_pass);
+      } else {
+        memset(_prefs.text_rules, 0, sizeof(_prefs.text_rules));
+        memset(_text_last, 0, sizeof(_text_last));
+        FilterStat::forgetEmptyRules(_prefs.text_rules, FILTER_TEXT_RULES, _cnt.text_slot, _cnt.text_pass);
+      }
+      snprintf(reply, CFILTER_REPLY_SIZE, "> Filter: %s rules cleared", sub);
+      changed = true;
+    } else
+#endif
     if (strcmp(arg, "list") == 0) {
       if (is_sender) {
-        FilterStat::formatRuleList(reply, CFILTER_REPLY_SIZE, _prefs.sender_rules, FILTER_RULE_COUNT, nullptr, nullptr);
+        FilterStat::formatRuleList(reply, CFILTER_REPLY_SIZE, _prefs.sender_rules, FILTER_SENDER_RULES, nullptr, nullptr);
       } else {
-        FilterStat::formatRuleList(reply, CFILTER_REPLY_SIZE, _prefs.text_rules, FILTER_RULE_COUNT, nullptr, nullptr);
+        FilterStat::formatRuleList(reply, CFILTER_REPLY_SIZE, _prefs.text_rules, FILTER_TEXT_RULES, nullptr, nullptr);
       }
     } else if (n >= 4 && strcmp(arg, "get") == 0) {
       if (is_sender) {
-        formatRule(reply, parts[3], _prefs.sender_rules, _cnt.sender_slot, _cnt.sender_pass);
+        formatRule(reply, parts[3], _prefs.sender_rules, FILTER_SENDER_RULES, _cnt.sender_slot, _cnt.sender_pass);
       } else {
-        formatRule(reply, parts[3], _prefs.text_rules, _cnt.text_slot, _cnt.text_pass);
+        formatRule(reply, parts[3], _prefs.text_rules, FILTER_TEXT_RULES, _cnt.text_slot, _cnt.text_pass);
       }
     } else if (n >= 4 && strcmp(arg, "add") == 0) {
       uint16_t secs;
@@ -558,23 +610,23 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
         strcpy(reply, CFILTER_PATTERN_ERR);
       } else if (!FilterRules::parseArgs(n >= 5 ? parts[4] : nullptr, n >= 6 ? parts[5] : nullptr, &secs, &prob)) {
         strcpy(reply, CFILTER_RULE_ARGS_ERR);
-      } else if (is_sender ? FilterRules::addRule(_prefs.sender_rules, FILTER_RULE_COUNT, parts[3], secs, prob)
-                           : FilterRules::addRule(_prefs.text_rules, FILTER_RULE_COUNT, parts[3], secs, prob)) {
+      } else if (is_sender ? FilterRules::addRule(_prefs.sender_rules, FILTER_SENDER_RULES, parts[3], secs, prob)
+                           : FilterRules::addRule(_prefs.text_rules, FILTER_TEXT_RULES, parts[3], secs, prob)) {
         snprintf(reply, CFILTER_REPLY_SIZE, "> Filter: %s %s added", sub, parts[3]);
         changed = true;
       } else {
         strcpy(reply, "Failed");
       }
     } else if (n >= 4 && strcmp(arg, "remove") == 0) {
-      int slot = is_sender ? FilterRules::removeRule(_prefs.sender_rules, FILTER_RULE_COUNT, parts[3])
-                           : FilterRules::removeRule(_prefs.text_rules, FILTER_RULE_COUNT, parts[3]);
+      int slot = is_sender ? FilterRules::removeRule(_prefs.sender_rules, FILTER_SENDER_RULES, parts[3])
+                           : FilterRules::removeRule(_prefs.text_rules, FILTER_TEXT_RULES, parts[3]);
       if (slot >= 0) {
         (is_sender ? _sender_last : _text_last)[slot] = 0;
         // the next rule added in this slot starts from zero
         if (is_sender) {
-          FilterStat::forgetEmptyRules(_prefs.sender_rules, _cnt.sender_slot, _cnt.sender_pass);
+          FilterStat::forgetEmptyRules(_prefs.sender_rules, FILTER_SENDER_RULES, _cnt.sender_slot, _cnt.sender_pass);
         } else {
-          FilterStat::forgetEmptyRules(_prefs.text_rules, _cnt.text_slot, _cnt.text_pass);
+          FilterStat::forgetEmptyRules(_prefs.text_rules, FILTER_TEXT_RULES, _cnt.text_slot, _cnt.text_pass);
         }
         snprintf(reply, CFILTER_REPLY_SIZE, "> Filter: %s %s removed", sub, parts[3]);
         changed = true;

@@ -26,7 +26,7 @@ public:
   // One binary message. Overflow: the client does not keep up, close it.
   WsPush push(const uint8_t* frame, size_t len) {
     if (!len || len > static_cast<size_t>(MAX_FRAME) || _closing) return WsPush::Dropped;
-    if (frame[0] == LogRxData && _count >= FRAMES / 2) return WsPush::Dropped;
+    if ((frame[0] == LogRxData || frame[0] == LogRxPart || frame[0] == LogRxTimed || frame[0] == LogRxMeasured) && _count >= FRAMES / 2) return WsPush::Dropped;
     if (_count == FRAMES) return WsPush::Overflow;
     Slot& slot = _slots[(_head + _count++) % FRAMES];
     size_t n = 0;
@@ -101,6 +101,7 @@ public:
 
 private:
   static constexpr uint8_t LogRxData = 0x88; // PUSH_CODE_LOG_RX_DATA, the first byte of the message
+  static constexpr uint8_t LogRxPart = 0xD1, LogRxTimed = 0xD2, LogRxMeasured = 0xD3; // DMC: CompanionRxLog.h
   static constexpr uint8_t CloseOpcode = 0x8;
   static constexpr uint8_t BinaryFrame = 0x82, CloseFrame = 0x88; // FIN and opcode
   static constexpr size_t MaxControl = 125;

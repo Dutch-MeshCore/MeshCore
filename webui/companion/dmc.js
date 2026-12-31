@@ -83,16 +83,19 @@ async function filterRules(cli, kind) {
       rules.push(...keyRules(page));
       from = pageEnd(page);
     }
-  } else for (let i = 1; i <= 8; i++) {
-    const reply = await cli("filter " + kind + " get " + i);
-    if (kind === "sig") {
-      const [, hidden, pattern] = reply.match(/^(\d+) (.+)$/) || [];
-      if (pattern) rules.push({slot:i, pattern, hidden:Number(hidden)});
-      continue;
+  } else {
+    const used = placesOf(kind) > 8 ? Number((await cli("filter rules")).match(RegExp(kind + " (\\d+)/"))[1]) : 8;
+    for (let i = 1; i <= placesOf(kind) && rules.length < used; i++) {
+      const reply = await cli("filter " + kind + " get " + i);
+      if (kind === "sig") {
+        const [, hidden, pattern] = reply.match(/^(\d+) (.+)$/) || [];
+        if (pattern) rules.push({slot:i, pattern, hidden:Number(hidden)});
+        continue;
+      }
+      const allowed = kind === "allow" && reply.match(/^(\d+) (.+)$/);
+      const rule = allowed ? {passed:Number(allowed[1]), pattern:allowed[2]} : filterRule(reply);
+      if (rule) rules.push(rule);
     }
-    const allowed = kind === "allow" && reply.match(/^(\d+) (.+)$/);
-    const rule = allowed ? {passed:Number(allowed[1]), pattern:allowed[2]} : filterRule(reply);
-    if (rule) rules.push(rule);
   }
   return rules;
 }
@@ -161,7 +164,6 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
   const loaders = [];
 
   // ---- Receive filter
-  const RULES = 8;
   const filter = filterSummary(await probe("filter") || "");
   $("filterQuick").hidden = $("messageFilter").hidden = $("filterTemplates").hidden = !filter;
   const known = {}, full = {};
@@ -213,8 +215,8 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
     // They need their place in the page first.
     for (const [, ready] of rows) ready();
     if (!rows.length) list.append(element("li", T`No rules.`, "none"));
-    $(kind + "Form").hidden = rules.length >= RULES;
-    $(kind + "Full").hidden = rules.length < RULES;
+    $(kind + "Form").hidden = rules.length >= placesOf(kind);
+    $(kind + "Full").hidden = rules.length < placesOf(kind);
     showChoice();
   }
 
@@ -604,4 +606,4 @@ class AirMeter {
   }
 }
 
-if (typeof module !== "undefined") module.exports = {AirMeter, clockRows, cliReply, patternOut, patternIn, filterRule, filterSummary, keyRules, hashLists, pageEnd, FORGED_NL};
+if (typeof module !== "undefined") module.exports = {AirMeter, clockRows, cliReply, patternOut, patternIn, filterRule, filterRules, filterSummary, keyRules, hashLists, pageEnd, FORGED_NL};

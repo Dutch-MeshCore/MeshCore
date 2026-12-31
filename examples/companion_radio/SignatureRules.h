@@ -16,8 +16,9 @@
 #define SIGNATURE_MAX_HOPS 63
 
 struct Signature {
-  char sender[FILTER_SENDER_LEN];   // pattern as in a sender rule; '' = any
-  char text[FILTER_TEXT_LEN];       // pattern as in a text rule; '' = any
+  // Not the longer patterns of the sender and text rules: with those a whole signature does not fit in a reply.
+  char sender[FILTER_OLD_SENDER_LEN];   // pattern as in a sender rule; '' = any
+  char text[FILTER_OLD_TEXT_LEN];       // pattern as in a text rule; '' = any
   PathPrefix path;                  // a repeater in the route; len 0 = any
   uint8_t hops;                     // 1 = the number of hops counts too
   uint8_t hops_min, hops_max;

@@ -55,6 +55,7 @@ TEST(CompanionHook, LoadPutsEveryFieldInTheCompanion) {
     "memcpy(mesh.send_scope.key, s.scope, sizeof(mesh.send_scope.key));",
     "mesh.send_unscoped = s.unscoped;",
     "mesh.send_path_hash = s.path_hash;",
+    "mesh.rx_log_wants = s.rx_log;",
   }));
 }
 
@@ -69,6 +70,7 @@ TEST(CompanionHook, StoreTakesEveryFieldOutAgain) {
     "memcpy(s.scope, mesh.send_scope.key, sizeof(s.scope));",
     "s.unscoped = mesh.send_unscoped;",
     "s.path_hash = mesh.send_path_hash;",
+    "s.rx_log = mesh.rx_log_wants;",
   }));
 }
 
@@ -83,7 +85,7 @@ TEST(CompanionHook, NoFieldOfAClientIsForgotten) {
     EXPECT_TRUE(std::regex_search(load, used)) << (*i)[1] << " is not in load()";
     EXPECT_TRUE((*i)[1] == "list_steps" || std::regex_search(store, used)) << (*i)[1] << " is not in store()";
   }
-  EXPECT_EQ(10, fields);
+  EXPECT_EQ(11, fields);
 }
 
 // The list goes on where startContactsIterator() of the companion begins.

@@ -373,7 +373,8 @@ for (const n of [5,6,44,45,46,53,117,149]) {
   assert.equal(listen(groupPacket(m.body),m),m);
 }
 assert.equal(cipherLength({...sent,body:"x".repeat(150)}),176);
-assert.throws(() => parse(groupPacket("x".repeat(150))),/length/);
+assert.equal(parse(groupPacket("x".repeat(150))).rx.length,176);   // joined from two parts, see LongPackets
+assert.throws(() => parse(new Uint8Array(259).fill(0x88)),/length/);
 const zero = Uint8Array.of(136,0,0,21,0,...golden.slice(9));
 assert.equal(parse(zero).rx.packetHash,sent.packetHash);
 assert.equal(listen(zero),undefined);

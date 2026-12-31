@@ -457,9 +457,9 @@ try {
         <small id="filterDryNote" hidden>Nothing is hidden now. The numbers show what would be.</small>
         <h4>Senders</h4>
         <ul id="senderRules"></ul>
-        <small id="senderFull" hidden>All 8 places are in use. Remove a rule to add another.</small>
+        <small id="senderFull" hidden>All places are in use. Remove a rule to add another.</small>
         <form id="senderForm" autocomplete="off">
-          <label>Name<input id="senderPattern" data-bytes="15" required placeholder="Bot*" autocapitalize="none" spellcheck="false"></label>
+          <label>Name<input id="senderPattern" data-bytes="48" required placeholder="Bot*" autocapitalize="none" spellcheck="false"></label>
           <div class="pair">
             <label>Show one per (seconds)<input id="senderSecs" type="number" min="0" max="65535" placeholder="Hide all"></label>
             <label>Part of the matches (%)<input id="senderShare" type="number" min="1" max="100" placeholder="100"></label>
@@ -469,9 +469,9 @@ try {
         </form>
         <h4>Text</h4>
         <ul id="textRules"></ul>
-        <small id="textFull" hidden>All 8 places are in use. Remove a rule to add another.</small>
+        <small id="textFull" hidden>All places are in use. Remove a rule to add another.</small>
         <form id="textForm" autocomplete="off">
-          <label>Text in the message<input id="textPattern" data-bytes="23" required placeholder="^!ping" autocapitalize="none" spellcheck="false"></label>
+          <label>Text in the message<input id="textPattern" data-bytes="64" required placeholder="^!ping" autocapitalize="none" spellcheck="false"></label>
           <div class="pair">
             <label>Show one per (seconds)<input id="textSecs" type="number" min="0" max="65535" placeholder="Hide all"></label>
             <label>Part of the matches (%)<input id="textShare" type="number" min="1" max="100" placeholder="100"></label>
@@ -481,7 +481,7 @@ try {
         </form>
         <h4>My signatures</h4>
         <ul id="sigRules"></ul>
-        <small id="sigFull" hidden>All 8 places are in use. Remove a rule to add another.</small>
+        <small id="sigFull" hidden>All places are in use. Remove a rule to add another.</small>
         <form id="sigForm" autocomplete="off">
           <div class="pair">
             <label>Name<input id="sigSender" data-bytes="15" placeholder="Bot*" autocapitalize="none" spellcheck="false"></label>
@@ -496,7 +496,7 @@ try {
         </form>
         <h4>Always show</h4>
         <ul id="allowRules"></ul>
-        <small id="allowFull" hidden>All 8 places are in use. Remove a rule to add another.</small>
+        <small id="allowFull" hidden>All places are in use. Remove a rule to add another.</small>
         <form id="allowForm" autocomplete="off">
           <label>Name<input id="allowPattern" data-bytes="15" required placeholder="Bot*" autocapitalize="none" spellcheck="false"></label>
           <small>The rules above do not hide this sender. With * as the only sender rule you see nobody else.</small>
@@ -504,7 +504,7 @@ try {
         </form>
         <h4>Repeaters</h4>
         <ul id="pathRules"></ul>
-        <small id="pathFull" hidden>All 8 places are in use. Remove a rule to add another.</small>
+        <small id="pathFull" hidden>All places are in use. Remove a rule to add another.</small>
         <form id="pathForm" autocomplete="off">
           <label>Start of the repeater ID<input id="pathPattern" required pattern="([0-9A-Fa-f]{2}){1,4}" maxlength="8" placeholder="A1B2" class="mono" autocapitalize="none" spellcheck="false"></label>
           <small>2 to 8 hex characters. Hides everything that came through this repeater. Two characters match many repeaters.</small>
@@ -522,7 +522,7 @@ try {
         </form>
         <h4>Adverts of a node</h4>
         <ul id="keyRules"></ul>
-        <small id="keyFull" hidden>All 8 places are in use. Remove a rule to add another.</small>
+        <small id="keyFull" hidden>All places are in use. Remove a rule to add another.</small>
         <form id="keyForm" autocomplete="off">
           <label>Public key, or the start of it<input id="keyPattern" required pattern="([0-9A-Fa-f]{2}){4,32}" maxlength="64" placeholder="A1B2C3D4" class="mono" autocapitalize="none" spellcheck="false"></label>
           <label>Show one per (seconds)<input id="keySecs" type="number" min="0" max="65535" placeholder="Hide all"></label>

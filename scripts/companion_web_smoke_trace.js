@@ -5,7 +5,7 @@
 //   python scripts/companion_web_mock.py --port 8089 --ws-port 8774 --interval 1000
 process.env.MOCK_URL ??= "http://127.0.0.1:8089";
 const {
-  assert, url, login, radio, until, showSilent, shorten, freshRadio, runCases
+  assert, url, connected, login, radio, until, showSilent, shorten, freshRadio, runCases
 } = require("./companion_web_smoke_common.js");
 
 const RIVER = "01".repeat(32), SUMMIT = "02".repeat(32), CAMP = "03".repeat(32), RIDGE = "a5719eec38106b43".repeat(4);
@@ -388,6 +388,89 @@ const cases = {
     await page.click("#packetClear");
     await page.getByText("Nothing heard yet.", {exact:true}).waitFor();
     assert.equal(await page.locator("#packetRows button").count(), 0);
+  },
+
+  // The welcome window closes with the mouse right where the list comes. An empty list has no reader to stand still for.
+  async "the first packet under the mouse"(page) {
+    await enter(page);
+    await openLog(page);
+    await page.click("#packetClear");
+    await page.getByText("Nothing heard yet.", {exact:true}).waitFor();
+    const box = await page.locator("#packetRows").boundingBox();
+    await page.mouse.move(box.x + 200, box.y + 200);
+    await radio({hears:"150001"});
+    await until(async () => await page.locator("#packetRows button").count() === 1, "the first packet");
+    // From then on it does stand still.
+    await page.locator("#packetRows button").first().hover();
+    await radio({hears:"150002"});
+    await page.locator("#packetNew:not([hidden])").waitFor();
+    assert.equal(await page.locator("#packetRows button").count(), 1);
+  },
+
+  // Over 173 bytes: the radio sends it in parts, to a page that asked.
+  async "a long packet"(page) {
+    const long = "15" + "43" + "a57102026ba1" + "d9" + "beef" + "5a".repeat(244);
+    await enter(page);
+    await openLog(page);
+    await radio({hears:long});
+    await packetRow(page, 0).getByText("Channel message", {exact:true}).waitFor();
+    assert.match(await packetRow(page, 0).innerText(), /-2\.75 dB · -95 dBm[\s\S]*a571 → Summit 0202 → 6ba1 · 255 bytes/);
+    const measured = async () => {
+      await packetRow(page, 0).click();
+      const text = await page.locator("#packetFields").innerText();
+      await page.click("#packetView .close");
+      await page.evaluate(() => document.activeElement.blur());   // the list stands still under a reader
+      await page.mouse.move(0, 0);
+      return text.match(/Frequency error\s*(-?\d+ Hz)/)?.[1];
+    };
+    assert.equal(await measured(), "-112 Hz");
+    await radio({hears:"150001", offset:0});
+    await until(async () => await page.locator("#packetRows button").count() === 2, "a short packet");
+    assert.equal(await measured(), "0 Hz");
+    await radio({hears:"150002", offset:-(2 ** 31)});
+    await until(async () => await page.locator("#packetRows button").count() === 3, "a packet that was not measured");
+    assert.equal(await measured(), undefined);
+    await page.click("#packetClear");
+    // A radio that does not measure the frequency error.
+    await radio({rx_log:3});
+    await page.reload();
+    await connected(page);
+    await openLog(page);
+    await radio({hears:long});
+    await until(async () => await page.locator("#packetRows button").count() === 1, "a long packet with its time only");
+    assert.equal(await measured(), undefined);
+    // Firmware with long packets and without the time.
+    await radio({rx_log:1});
+    await page.reload();
+    await connected(page);
+    await openLog(page);
+    await radio({hears:long});
+    await until(async () => await page.locator("#packetRows button").count() === 2, "a second long packet");
+    // Older firmware refuses the question, and the page works as before.
+    await radio({rx_log:0});
+    await page.reload();
+    await connected(page);
+    await openLog(page);
+    await radio({hears:long});
+    await radio({hears:"8807a6"});
+    await until(async () => await page.locator("#packetRows button").count() === 3, "the long packets of before and a new one");
+  },
+
+  // It waited in the radio for the connection: the list has the time that the radio heard it.
+  async "a packet that comes late"(page) {
+    await enter(page);
+    await openLog(page);
+    const seconds = async () => {
+      const [h, m, s] = (await packetRow(page, 0).locator("time").textContent()).match(/\d\d/g).map(Number);
+      return h * 3600 + m * 60 + s;
+    };
+    await radio({hears:"150001"});
+    await until(async () => await page.locator("#packetRows button").count() === 1, "a packet at once");
+    const first = await seconds();
+    await radio({hears:"150002", late:25});
+    await until(async () => await page.locator("#packetRows button").count() === 2, "a packet that was late");
+    const age = (first - await seconds() + 86400) % 86400;
+    assert(age >= 20 && age <= 25, `the late packet is ${age} s before the other one`);
   },
 
   async "what was heard stays when the page loads again"(page) {

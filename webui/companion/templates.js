@@ -4,7 +4,9 @@
 // FILTER_TEMPLATES.md. A template holds values and never commands: each value is checked here before it becomes a
 // part of one.
 const TEMPLATES = "https://toolbox.dutchmeshcore.nl/filter-templates/companion/";
-const RULE_PLACES = 8, HASH_PLACES = 128;
+const HASH_PLACES = 128;
+// SenderRules.h, on an ESP32.
+const placesOf = kind => kind === "sender" || kind === "text" ? 64 : 8;
 
 const templateText = (text, lang) => typeof text === "string" ? text : text[lang] || text.en;
 
@@ -48,7 +50,7 @@ function filterSettings(source, need) {
 
   need(typeof enabled === "boolean" && typeof malformed === "boolean");
   const settings = {enabled, malformed, ageMins:number(ageMins, 0, 10080), pathFirst:number(pathFirst, 0, 3),
-    senders:list(senders, rule(15)), texts:list(texts, rule(23)),
+    senders:list(senders, rule(48)), texts:list(texts, rule(64)),
     signatures:list(signatures, signature),
     // This filter has no channels: an exception for one of them would count everywhere.
     allows:list(allows, ({sender, channel}) => channel ? "" : word(sender, 15)).filter(Boolean),
@@ -88,14 +90,14 @@ function templateLines(settings, have) {
   if (settings.ageMins) lines.push("filter age " + settings.ageMins);
   if (settings.pathFirst) lines.push("filter path first " + settings.pathFirst);
   for (const [kind, label] of [["sender", T`Senders`], ["text", T`Text`]]) {
-    for (const {pattern, secs, prob} of missing(kind, settings[kind + "s"], rule => rule.pattern, RULE_PLACES, label)) {
+    for (const {pattern, secs, prob} of missing(kind, settings[kind + "s"], rule => rule.pattern, placesOf(kind), label)) {
       lines.push(["filter", kind, "add", pattern, secs, prob].join(" "));
     }
   }
-  for (const conditions of missing("sig", settings.signatures, one => one, RULE_PLACES, T`My signatures`)) lines.push("filter sig add " + conditions);
-  for (const name of missing("allow", settings.allows, name => name, RULE_PLACES, T`Always show`)) lines.push("filter allow add " + name);
-  for (const path of missing("path", settings.paths, path => path, RULE_PLACES, T`Repeaters`)) lines.push("filter path add " + path);
-  for (const {prefix, secs} of missing("key", settings.keyRules, rule => rule.prefix, RULE_PLACES, T`Adverts of a node`)) {
+  for (const conditions of missing("sig", settings.signatures, one => one, placesOf("sig"), T`My signatures`)) lines.push("filter sig add " + conditions);
+  for (const name of missing("allow", settings.allows, name => name, placesOf("allow"), T`Always show`)) lines.push("filter allow add " + name);
+  for (const path of missing("path", settings.paths, path => path, placesOf("path"), T`Repeaters`)) lines.push("filter path add " + path);
+  for (const {prefix, secs} of missing("key", settings.keyRules, rule => rule.prefix, placesOf("key"), T`Adverts of a node`)) {
     lines.push("filter key add " + prefix + " " + secs);
   }
   if (settings.forgedHops.length) {
@@ -202,4 +204,4 @@ function setupTemplates({bind, $, element, readings, confirmAction, isCurrent, c
   });
 }
 
-if (typeof module !== "undefined") module.exports = {filterSettings, readTemplate, templateLines, templateText, templateRows};
+if (typeof module !== "undefined") module.exports = {placesOf, filterSettings, readTemplate, templateLines, templateText, templateRows};

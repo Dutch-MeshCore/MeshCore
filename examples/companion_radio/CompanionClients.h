@@ -43,6 +43,7 @@ struct CompanionClientState {
   uint8_t scope[16];
   bool unscoped;
   uint8_t path_hash;       // bytes per hop in floods, 0 = as the radio is set
+  uint8_t rx_log;          // what it asked with CompanionRxLog
 };
 
 // The size in command 61, 1: 0, 1 or 2 for 1, 2 or 3 bytes, 255 for the setting of the radio.
@@ -127,6 +128,15 @@ public:
   }
 
   int unread() const { return _history.unread(); }
+
+  // Bit n = client n asked CompanionRxLog for `what`, on the connection that it has now.
+  uint8_t rxLogClients(const CompanionClientRouter& router, uint8_t what) const {
+    uint8_t mask = 0;
+    for (int i = 0; i < CLIENTS; i++) {
+      if ((_states[i].rx_log & what) && _conns[i] != 0 && router.client(i).conn == _conns[i]) mask |= 1 << i;
+    }
+    return mask;
+  }
 
   // Before onContactResponse() handles an answer of `len` bytes, the tag included.
   CompanionPending answer(CompanionClientRouter& router, const uint8_t* key, uint32_t tag, size_t len, uint32_t now) {
@@ -216,6 +226,7 @@ private:
     s.sign_data = nullptr;
     s.sign_len = 0;
     s.path_hash = 0;
+    s.rx_log = 0;
     _history.forgetPrivate(i);
     _guard.forget(i);
   }

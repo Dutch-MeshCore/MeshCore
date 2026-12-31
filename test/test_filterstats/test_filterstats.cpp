@@ -763,7 +763,7 @@ TEST(FilterStatsCounters, RecordSenderAndTextSplitBySlot) {
   FilterStat::recordSender(c, 2);
   FilterStat::recordSender(c, 2);
   FilterStat::recordText(c, 0);
-  FilterStat::recordText(c, FILTER_RULE_COUNT);
+  FilterStat::recordText(c, FILTER_TEXT_RULES);
 
   EXPECT_EQ(2u, c.sender);
   EXPECT_EQ(2u, c.sender_slot[2]);
@@ -779,48 +779,48 @@ static void mkRule(SenderRule& r, const char* name, uint16_t secs, uint8_t prob)
 }
 
 TEST(FilterStatsRules, ListsEveryRuleWithItsMode) {
-  SenderRule rules[FILTER_RULE_COUNT] = {};
+  SenderRule rules[FILTER_SENDER_RULES] = {};
   mkRule(rules[0], "Bot*", 60, 100);
   mkRule(rules[2], "Spam", 0, 30);
   mkRule(rules[3], "Alice", 0, 100);
   char out[160];
 
-  FilterStat::formatRuleList(out, sizeof(out), rules, FILTER_RULE_COUNT, nullptr, nullptr);
+  FilterStat::formatRuleList(out, sizeof(out), rules, FILTER_SENDER_RULES, nullptr, nullptr);
 
   EXPECT_STREQ("Bot* throttle 60s,Spam block 30%,Alice block", out);
 }
 
 TEST(FilterStatsRules, ListsDropsAndPassesForTheStatsView) {
-  SenderRule rules[FILTER_RULE_COUNT] = {};
+  SenderRule rules[FILTER_SENDER_RULES] = {};
   mkRule(rules[0], "Bot*", 60, 100);
   mkRule(rules[1], "Spam", 0, 100);
-  uint32_t drops[FILTER_RULE_COUNT] = { 12, 5 };
-  uint32_t passes[FILTER_RULE_COUNT] = { 3, 0 };
+  uint32_t drops[FILTER_SENDER_RULES] = { 12, 5 };
+  uint32_t passes[FILTER_SENDER_RULES] = { 3, 0 };
   char out[160];
 
-  FilterStat::formatRuleList(out, sizeof(out), rules, FILTER_RULE_COUNT, drops, passes);
+  FilterStat::formatRuleList(out, sizeof(out), rules, FILTER_SENDER_RULES, drops, passes);
 
   EXPECT_STREQ("Bot*: 12 (pass 3), Spam: 5", out);
 }
 
 TEST(FilterStatsRules, SaysNoneWhenNoRuleIsSet) {
-  SenderRule rules[FILTER_RULE_COUNT] = {};
+  SenderRule rules[FILTER_SENDER_RULES] = {};
   char out[160];
 
-  FilterStat::formatRuleList(out, sizeof(out), rules, FILTER_RULE_COUNT, nullptr, nullptr);
+  FilterStat::formatRuleList(out, sizeof(out), rules, FILTER_SENDER_RULES, nullptr, nullptr);
 
   EXPECT_STREQ("None", out);
 }
 
 TEST(FilterStatsRules, WorksForTextRulesToo) {
-  TextRule rules[FILTER_RULE_COUNT] = {};
+  TextRule rules[FILTER_TEXT_RULES] = {};
   memset(&rules[0], 0, sizeof(rules[0]));
   strncpy(rules[0].text, "^BEACON", sizeof(rules[0].text) - 1);
   rules[0].secs = 0;
   rules[0].prob = 100;
   char out[160];
 
-  FilterStat::formatRuleList(out, sizeof(out), rules, FILTER_RULE_COUNT, nullptr, nullptr);
+  FilterStat::formatRuleList(out, sizeof(out), rules, FILTER_TEXT_RULES, nullptr, nullptr);
 
   EXPECT_STREQ("^BEACON block", out);
 }

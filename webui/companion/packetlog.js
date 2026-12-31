@@ -44,20 +44,20 @@ class PacketLog {
   }
 
   // Cheap: a packet is only read when somebody looks at it.
-  add(push, at) {
+  add(push, at, offset) {
     if (this.packets.length === this.most) this.packets.shift();
-    this.packets.push({push, at, text:packBytes(push)});
+    this.packets.push({push, at, offset, text:packBytes(push)});
     this.fresh++;
   }
 
   save() {
-    return this.packets.map(({at, text}) => [at, text]);
+    return this.packets.map(({at, text, offset}) => offset === undefined ? [at, text] : [at, text, offset]);
   }
 
   load(list) {
-    this.packets = list.slice(-this.most).map(([at, text]) => {
+    this.packets = list.slice(-this.most).map(([at, text, offset]) => {
       if (!Number.isFinite(at)) throw Error("No time");
-      return {push:unpackBytes(text), at, text};
+      return {push:unpackBytes(text), at, text, offset:Number.isFinite(offset) ? offset : undefined};
     });
     this.update();
   }
@@ -91,7 +91,7 @@ function setupPacketLog({$, element, readings, nameOf, channelOf, regions, pathL
   const paused = () => pause.getAttribute("aria-pressed") === "true";
   const visible = () => !document.hidden && list.getClientRects().length > 0;
   // Nothing moves under somebody who reads: not when the list is scrolled, and not under the mouse or the focus.
-  const reading = () => list.scrollTop > 4 || dialog.open || list.contains(document.activeElement) || list.matches(":hover") && matchMedia("(hover:hover)").matches;
+  const reading = () => list.childElementCount > 0 && (list.scrollTop > 4 || dialog.open || list.contains(document.activeElement) || list.matches(":hover") && matchMedia("(hover:hover)").matches);
   let timer;
 
   const regionOf = packet => {
@@ -123,7 +123,8 @@ function setupPacketLog({$, element, readings, nameOf, channelOf, regions, pathL
       [T`Confirms`, check], [T`Clock of the sender`, time && new Date(time * 1000).toLocaleString(T.locale)],
       ...(packet.broken ? [] : [[T`Route`, routeOf(packet)], [T`Region`, regionOf(packet)],
         [T`Message ID`, Companion.packetHash(packet.type, packet.body, packet.path)]]),
-      [T`Signals so far`, snrs?.length && snrs.join(", ") + " dB"], [T`Size`, T`${packet.size} bytes`], ["SNR", packet.snr + " dB"], ["RSSI", packet.rssi + " dBm"]];
+      [T`Signals so far`, snrs?.length && snrs.join(", ") + " dB"], [T`Size`, T`${packet.size} bytes`], ["SNR", packet.snr + " dB"], ["RSSI", packet.rssi + " dBm"],
+      [T`Frequency error`, packet.offset !== undefined && packet.offset + " Hz"]];
     readings($("packetFields"), rows.filter(([, value]) => value));
     $("packetHops").replaceChildren(...(packet.hashes.length ? [element("h3", packet.direct ? T`Remaining route` : T`Hops`), pathList(packet.hashes)] : []));
     $("packetRaw").textContent = Companion.hex(raw);
@@ -176,8 +177,8 @@ function setupPacketLog({$, element, readings, nameOf, channelOf, regions, pathL
   $("packetClear").onclick = () => cleared();
 
   return {
-    add(push) {
-      log.add(push, Date.now());
+    add(push, at, offset) {
+      log.add(push, at, offset);
       changed();
       if (!timer && visible()) later();
     },

@@ -5,7 +5,7 @@
 //   python scripts/companion_web_mock.py --port 8084 --ws-port 8769 --interval 1000
 process.env.MOCK_URL ??= "http://127.0.0.1:8084";
 const {
-  assert, url, login, localLines, radio, until, chat, bubble, freshRadio, runCases
+  assert, url, login, localLines, radio, until, chat, bubble, ask, cli, freshRadio, runCases
 } = require("./companion_web_smoke_common.js");
 
 const settings = async page => {
@@ -63,9 +63,9 @@ const cases = {
     await page.click("#pathForm button");
     await page.locator("#pathRules li").filter({hasText:"A1B2"}).waitFor();
     // Refused in the page, and by the radio.
-    await page.fill("#textPattern", "a b c d e f g h i j k l");
+    await page.fill("#textPattern", "a b ".repeat(12));
     await page.click("#textForm button");
-    await says(page, "messageFilter", "Too long. The radio keeps up to 23 bytes, and a space takes two.");
+    await says(page, "messageFilter", "Too long. The radio keeps up to 64 bytes, and a space takes two.");
     await page.fill("#pathPattern", "A1B2");
     await page.click("#pathForm button");
     await until(async () => (await page.getAttribute("#messageFilter > output", "class")) === "error", "a rule twice is refused");
@@ -172,14 +172,20 @@ const cases = {
     assert.equal(await page.isChecked("#filterDry"), false);
   },
 
-  async "eight long rules all show"(page) {
-    await settings(page);
-    await page.locator("#pathRules").getByText("No rules.").waitFor();
-    for (let i = 0; i < 8; i++) {
-      await page.fill("#textPattern", String(i).repeat(23));
-      await page.click("#textForm button");
-      await page.locator("#textRules li").nth(i).getByText(String(i).repeat(23)).waitFor();
-    }
+  async "64 long rules all show"(page) {
+    const rule = i => String(i).padStart(64, "x");
+    await freshRadio(page);
+    await ask(page, Array.from({length:63}, (_, i) => cli("filter text add " + rule(i))));
+    await login(page);
+    await page.click("[data-view=device]");
+    await page.locator("#textRules li").nth(62).getByText(rule(62)).waitFor();
+    assert(await page.isVisible("#textForm"));
+    await page.fill("#textPattern", "x" + rule(63));
+    await page.click("#textForm button");
+    await says(page, "messageFilter", "Too long. The radio keeps up to 64 bytes, and a space takes two.");
+    await page.fill("#textPattern", rule(63));
+    await page.click("#textForm button");
+    await page.locator("#textRules li").nth(63).getByText(rule(63)).waitFor();
     assert(await page.isHidden("#textForm"));
     assert(await page.isVisible("#textFull"));
     await page.click("#filterReset");
