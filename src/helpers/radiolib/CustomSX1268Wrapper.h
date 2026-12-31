@@ -39,6 +39,12 @@ public:
   float getLastRSSI() const override { return _rxps_cached ? _rxps_rssi : ((CustomSX1268 *)_radio)->getRSSI(); }
   float getLastSNR() const override { return _rxps_cached ? _rxps_snr : ((CustomSX1268 *)_radio)->getSNR(); }
 
+  bool measuresFrequencyError() const override { return true; }   // DMC
+  bool readFrequencyError(float& hz) override {
+    hz = ((CustomSX1268 *)_radio)->getFrequencyError();
+    return true;
+  }
+
   float packetScore(float snr, int packet_len) override {
     int sf = ((CustomSX1268 *)_radio)->spreadingFactor;
     return packetScoreInt(snr, sf, packet_len);

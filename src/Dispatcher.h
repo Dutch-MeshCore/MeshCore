@@ -80,6 +80,10 @@ public:
 
   virtual float getLastRSSI() const { return 0; }
   virtual float getLastSNR() const { return 0; }
+
+  // DMC: how far the sender of the last packet was beside our own frequency, in Hz. False: not measured.
+  virtual bool measuresFrequencyError() const { return false; }
+  virtual bool getLastFrequencyError(int32_t& hz) const { return false; }
 };
 
 /**

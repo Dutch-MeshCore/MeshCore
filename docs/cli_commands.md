@@ -13,6 +13,7 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 - [Packet Filter](#packet-filter-repeater-only)
 - [Fleet Jobs](#fleet-jobs-repeater-only)
 - [Companion Receive Filter](#companion-receive-filter-companion-only)
+- [Companion Packet Log](#companion-packet-log-companion-only)
 - [Companion SNMP, OTA and MAC](#companion-snmp-ota-and-mac-companion-only)
 - [Configuration](#configuration)
   - [Radio](#radio)
@@ -750,6 +751,12 @@ Find more information in [companion_filter_reference.md](companion_filter_refere
 - `filter stats forged|key|allow`: in the same formats as the repeater filter
 
 **Note:** Malformed, age, path and forged filtering *drop* a packet: with repeat enabled it is not repeated either. Sender, text and key rules only *hide* it: it is still repeated for others.
+
+---
+
+## Companion Packet Log (Companion Only)
+
+An app can ask for more about each packet that a companion hears: packets over 173 bytes, the time that it was heard, and how far beside our own frequency it was sent. There is no command for it: see [companion_rx_log_reference.md](companion_rx_log_reference.md).
 
 ---
 
