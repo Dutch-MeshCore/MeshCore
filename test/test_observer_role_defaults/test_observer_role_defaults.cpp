@@ -14,6 +14,9 @@
 #define File RoleTestFile
 #undef FILESYSTEM
 
+// The lowest stack address that a file was read at.
+static uintptr_t g_deepest_read = UINTPTR_MAX;
+
 // In-memory stand-in for the Arduino FS API that ObserverConfig.cpp uses.
 class File : public Stream {
 public:
@@ -26,7 +29,11 @@ public:
     return size;
   }
   int available() override { return _data ? static_cast<int>(_data->size() - _pos) : 0; }
-  int read() override { return available() > 0 ? static_cast<uint8_t>((*_data)[_pos++]) : -1; }
+  int read() override {
+    const char here = 0;
+    if (reinterpret_cast<uintptr_t>(&here) < g_deepest_read) g_deepest_read = reinterpret_cast<uintptr_t>(&here);
+    return available() > 0 ? static_cast<uint8_t>((*_data)[_pos++]) : -1;
+  }
   int peek() override { return available() > 0 ? static_cast<uint8_t>((*_data)[_pos]) : -1; }
   int read(uint8_t* dest, size_t size) {
     const size_t count = std::min(size, static_cast<size_t>(available()));
@@ -158,6 +165,21 @@ INSTANTIATE_TEST_SUITE_P(Roles, ObserverRoleDefaults,
                            return info.param.role == ObserverRole::Companion ? "Companion"
                                                                             : "Infrastructure";
                          });
+
+// DMC: `set mqtt6.preset custom` over the mesh restarted a node: the loop task has 8 KB of stack, and two
+// serializers of 1.5 KB each were on it while the file that was just written was read back.
+TEST(ObserverConfigStack, SavingKeepsTheSerializersOffTheStack) {
+  MemoryFileSystem fs;
+  Observer observer(fs, ObserverRole::Infrastructure);
+  strcpy(observer.config.prefs()->mqtt_slot_preset[5], "custom");
+  g_deepest_read = UINTPTR_MAX;
+  const char here = 0;
+  ASSERT_TRUE(observer.config.saveMQTTPrefs(&fs));
+  ASSERT_NE(UINTPTR_MAX, g_deepest_read) << "the file was not read back";
+  const uintptr_t used = reinterpret_cast<uintptr_t>(&here) - g_deepest_read;
+  RecordProperty("stack", static_cast<int>(used));
+  EXPECT_LT(used, sizeof(MQTTPrefsSerializer)) << "a serializer is " << sizeof(MQTTPrefsSerializer) << " bytes here";
+}
 
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
