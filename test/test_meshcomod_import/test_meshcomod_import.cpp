@@ -94,10 +94,26 @@ TEST(MeshcomodPrefs, RejectsOtherSizesAndNull) {
 }
 
 TEST(MeshcomodPrefs, WifiIsImportedOnlyIntoAnEmptySsid) {
-  EXPECT_TRUE(MeshcomodPrefs::shouldImportWifi("", "HomeNet"));
-  EXPECT_FALSE(MeshcomodPrefs::shouldImportWifi("Already", "HomeNet"));
-  EXPECT_FALSE(MeshcomodPrefs::shouldImportWifi("", ""));
-  EXPECT_FALSE(MeshcomodPrefs::shouldImportWifi("", nullptr));
+  EXPECT_TRUE(MeshcomodPrefs::shouldImportWifi("", "HomeNet", false));
+  EXPECT_FALSE(MeshcomodPrefs::shouldImportWifi("Already", "HomeNet", false));
+  EXPECT_FALSE(MeshcomodPrefs::shouldImportWifi("", "", false));
+  EXPECT_FALSE(MeshcomodPrefs::shouldImportWifi("", nullptr, false));
+}
+
+// `set wifi.clear` on a radio that had a network must not bring Meshcomod's back.
+TEST(MeshcomodPrefs, WifiIsNotImportedAgainAfterItWasCleared) {
+  bool had_wifi = false;
+  EXPECT_TRUE(MeshcomodPrefs::shouldImportWifi("", "HomeNet", had_wifi));
+  had_wifi = MeshcomodPrefs::hadWifi("HomeNet", had_wifi);
+  EXPECT_TRUE(had_wifi);
+  EXPECT_FALSE(MeshcomodPrefs::shouldImportWifi("", "HomeNet", had_wifi));
+  EXPECT_TRUE(MeshcomodPrefs::hadWifi("", had_wifi));
+}
+
+// Without any network yet it stays open: Wi-Fi may still be set in Meshcomod and come along later.
+TEST(MeshcomodPrefs, ARadioWithoutWifiKeepsLooking) {
+  EXPECT_FALSE(MeshcomodPrefs::hadWifi("", false));
+  EXPECT_FALSE(MeshcomodPrefs::hadWifi(nullptr, false));
 }
 
 int main(int argc, char** argv) {

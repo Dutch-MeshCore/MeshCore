@@ -2,6 +2,7 @@
 #include "target.h"
 #include <Arduino.h>
 #include <helpers/CommonCLI.h>
+#include "../DmcBootLogo.h"
 
 #ifndef USER_BTN_PRESSED
 #define USER_BTN_PRESSED LOW
@@ -58,16 +59,9 @@ void UITask::begin(NodePrefs* node_prefs, const char* build_date, const char* fi
 long UITask::renderCurrScreen() {
   char tmp[80];
   if (millis() < _started_at + BOOT_SCREEN_MILLIS) { // boot screen
-    // meshcore logo
-    _display->setColor(UIColor::corp_blue);
-    int logoWidth = 128;
-    _display->drawXbm((_display->width() - logoWidth) / 2, 3, meshcore_logo, logoWidth, 13);
-
-    // meshcore website
-    const char* website = "https://meshcore.io";
+    drawDmcBootLogo(*_display);
     _display->setColor(UIColor::primary_txt);
     _display->setTextSize(1);
-    _display->drawTextCentered(_display->width() / 2, 22, website);
 
     // version info
     _display->setTextSize(1);
@@ -76,16 +70,9 @@ long UITask::renderCurrScreen() {
     // node type
     _display->drawTextCentered(_display->width() / 2, 48, _role_label);
   } else if (_powering_off_at > 0) {
-    // meshcore logo
-    _display->setColor(UIColor::corp_blue);
-    int logoWidth = 128;
-    _display->drawXbm((_display->width() - logoWidth) / 2, 3, meshcore_logo, logoWidth, 13);
-
-    // meshcore website
-    const char* website = "https://meshcore.io";
+    drawDmcBootLogo(*_display);
     _display->setColor(UIColor::primary_txt);
     _display->setTextSize(1);
-    _display->drawTextCentered(_display->width()/ 2, 22, website);
 
     // Powering off
     const char* poweroff_string = "Turning OFF";
