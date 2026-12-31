@@ -238,6 +238,7 @@
           const frame = parse(data);
           if (frame.code === 0x88) {
             frame.at = at;
+            frame.offset = long.offset;
             sampler?.heard.hear(data,at,contacts.values());
           }
           if (frame.line !== undefined) return this.update(frame.line);
@@ -518,7 +519,7 @@
 
     push(frame) {
       if (frame.code === 0x88) {
-        packetLog.add(frame.raw, frame.at);
+        packetLog.add(frame.raw, frame.at, frame.offset);
         if (!frame.rx) return;
         const at = Date.now();
         frame.rx.region = regions.find(frame.rx);

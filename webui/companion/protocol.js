@@ -249,7 +249,7 @@ const Companion = (() => {
     stats: type => bytes(56, type),
     samples: first => bytes(56, 208, word(first)),
     // For this connection, until the next start().
-    longPackets: () => bytes(56, 209, 3),
+    longPackets: () => bytes(56, 209, 7),
     telemetry: () => bytes(39, 0, 0, 0),
     login: (key, password) => bytes(26, unhex(key,32), password === "" ? [] : text(password,15)),
     logout: key => bytes(29, unhex(key,32)),
@@ -353,15 +353,17 @@ const Companion = (() => {
     }
   };
 
-  // The radio sends each packet with the time that it heard it, and a long one in parts. Other firmware does less, see
+  // The radio sends each packet with the time that it heard it and its frequency error, and a long one in parts. Other
+  // firmware and other radio chips do less, see
   // docs/companion_rx_log_reference.md.
   class LongPackets {
     // The bytes of a frame that came in at `at`, in ms. A packet looks like any other (code 0x88), and there is none until
-    // its last part. After that `late` is how many ms ago the radio heard it.
+    // its last part. After that `late` is how many ms ago the radio heard it, and `offset` the frequency error in Hz.
     join(data, at) {
-      const b = new Uint8Array(data), timed = b[0] === 0xd2, head = timed ? 10 : 6;
+      const b = new Uint8Array(data), measured = b[0] === 0xd3, timed = measured || b[0] === 0xd2, head = measured ? 14 : timed ? 10 : 6;
       const time = i => new DataView(b.buffer, b.byteOffset).getUint32(i, true);
       this.late = 0;
+      this.offset = undefined;
       if (b[0] === 24 && b[1] === 209 && b.length >= 8) {
         this.least = undefined;
         this.clock(time(4), at);
@@ -380,6 +382,7 @@ const Companion = (() => {
       part.next += b.length - head;
       if (part.next < size) return;
       this.part = undefined;
+      if (measured && time(10) !== 0x80000000) this.offset = time(10) | 0;
       return part.frame;
     }
 

@@ -30,12 +30,6 @@ public:
     ((CustomSX1262 *)_radio)->getLoRaRxHeaderInfo(NULL, &crc);
     return crc;
   }
-  // DMC: a register that Semtech does not describe for this chip
-  bool measuresFrequencyError() const override { return true; }
-  bool readFrequencyError(float& hz) override {
-    hz = ((CustomSX1262 *)_radio)->getFrequencyError();
-    return true;
-  }
   bool isReceivingPacket() override { 
     return ((CustomSX1262 *)_radio)->isReceiving();
   }
@@ -44,6 +38,12 @@ public:
   }
   float getLastRSSI() const override { return _rxps_cached ? _rxps_rssi : ((CustomSX1262 *)_radio)->getRSSI(); }
   float getLastSNR() const override { return _rxps_cached ? _rxps_snr : ((CustomSX1262 *)_radio)->getSNR(); }
+
+  bool measuresFrequencyError() const override { return true; }   // DMC
+  bool readFrequencyError(float& hz) override {
+    hz = ((CustomSX1262 *)_radio)->getFrequencyError();
+    return true;
+  }
 
   float packetScore(float snr, int packet_len) override {
     int sf = ((CustomSX1262 *)_radio)->spreadingFactor;

@@ -380,6 +380,7 @@ const WORDS = [
   ["Found without repeaters. Choose Direct to use it.","Gevonden zonder repeaters. Kies Direct om dat te gebruiken.","Ohne Repeater gefunden. Wähle Direkt, um das zu nutzen."],
   ["Free memory","Vrij geheugen","Freier Speicher"],
   ["Frequency","Frequentie","Frequenz"],
+  ["Frequency error","Frequentiefout","Frequenzfehler"],
   ["Frequency (MHz)","Frequentie (MHz)","Frequenz (MHz)"],
   ["From","Van","Von"],
   ["From a message","Uit een bericht","Aus einer Nachricht"],

@@ -398,6 +398,30 @@ const cases = {
     await radio({hears:long});
     await packetRow(page, 0).getByText("Channel message", {exact:true}).waitFor();
     assert.match(await packetRow(page, 0).innerText(), /-2\.75 dB · -95 dBm[\s\S]*a571 → Summit 0202 → 6ba1 · 255 bytes/);
+    const measured = async () => {
+      await packetRow(page, 0).click();
+      const text = await page.locator("#packetFields").innerText();
+      await page.click("#packetView .close");
+      await page.evaluate(() => document.activeElement.blur());   // the list stands still under a reader
+      await page.mouse.move(0, 0);
+      return text.match(/Frequency error\s*(-?\d+ Hz)/)?.[1];
+    };
+    assert.equal(await measured(), "-112 Hz");
+    await radio({hears:"150001", offset:0});
+    await until(async () => await page.locator("#packetRows button").count() === 2, "a short packet");
+    assert.equal(await measured(), "0 Hz");
+    await radio({hears:"150002", offset:-(2 ** 31)});
+    await until(async () => await page.locator("#packetRows button").count() === 3, "a packet that was not measured");
+    assert.equal(await measured(), undefined);
+    await page.click("#packetClear");
+    // A radio that does not measure the frequency error.
+    await radio({rx_log:3});
+    await page.reload();
+    await connected(page);
+    await openLog(page);
+    await radio({hears:long});
+    await until(async () => await page.locator("#packetRows button").count() === 1, "a long packet with its time only");
+    assert.equal(await measured(), undefined);
     // Firmware with long packets and without the time.
     await radio({rx_log:1});
     await page.reload();

@@ -212,7 +212,7 @@ class Radio:
         self.repeat = 0
         self.clock_offset = -30
         # Longer on than it keeps samples, see kept_samples.
-        self.rx_log = 3  # what CompanionRxLog.h has: 1 = long packets, 2 = with the time, 0 = older firmware
+        self.rx_log = 7  # what CompanionRxLog.h has: 1 = long packets, 2 = the time, 4 = the frequency error, 0 = older firmware
         self.rx_asked, self.long_number, self.timed_number = {}, 0, 0  # by client
         self.keeps_samples = True
         self.sample_gap = range(0)  # numbers without a sample
@@ -303,13 +303,17 @@ class Radio:
     def millis(self):
         return int((time.monotonic() - self.start) * 1000) & 0xffffffff
 
-    def hear(self, raw, late=0):
-        """MyMesh::logRxRaw: a packet that the radio heard `late` seconds ago, with its signal and strength."""
+    def hear(self, raw, late=0, offset=-112):
+        """MyMesh::logRxRaw: a packet that the radio heard `late` seconds ago, `offset` Hz beside its frequency."""
         heard = struct.pack("<I", self.millis() - int(late * 1000) & 0xffffffff)
         signal = bytes([0xf5, 0xa1])
         for writer in () if self.updating else self.clients:
             asked = self.rx_asked.get(writer, 0)
-            if asked & 2:
+            if asked & 4:
+                for at in range(0, len(raw), 159):
+                    send_frame(writer, bytes([0xd3]) + signal + bytes([self.timed_number, len(raw), at]) + heard +
+                               struct.pack("<i", offset) + raw[at:at+159])
+            elif asked & 2:
                 for at in range(0, len(raw), 163):
                     send_frame(writer, bytes([0xd2]) + signal + bytes([self.timed_number, len(raw), at]) + heard + raw[at:at+163])
             elif len(raw) > 170 and asked:
@@ -1416,7 +1420,7 @@ class Mock:
         if "push" in order:
             self.radio.broadcast(bytes.fromhex(order["push"]))  # as it is, also when it is no valid frame
         if "hears" in order:
-            self.radio.hear(bytes.fromhex(order["hears"]), order.get("late", 0))  # a packet, without signal and strength
+            self.radio.hear(bytes.fromhex(order["hears"]), order.get("late", 0), order.get("offset", -112))  # a packet, without signal and strength
         if "rx_log" in order:
             self.radio.rx_log = order["rx_log"]
         if "close" in order:

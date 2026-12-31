@@ -167,7 +167,8 @@ not keep packets: what it hears while no page is open is not in the list. "Clear
 browser" remove it. Nodes under "Newly heard" in Contacts stay in the same way, for a week and up to 200.
 A region has a name when the page knows it, else it says "another region". The radio only reports packets that it
 received, not the ones that it sent. Those over 173 bytes are in the list too, and the
-time is that of hearing, also when the connection was slow. Both need a radio with this firmware:
+time is that of hearing, also when the connection was slow. Click a packet for its frequency error: how far beside the
+frequency of this radio it was sent. These need a radio with this firmware:
 see [every packet that the radio hears](companion_rx_log_reference.md).
 
 ### Managing a repeater
