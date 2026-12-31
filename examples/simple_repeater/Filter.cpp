@@ -66,6 +66,11 @@
 #else
   #define FH_ALLOW ""
 #endif
+#ifndef DMC_NO_FILTER_BIG_RULES
+  #define FH_RULES "|rules"
+#else
+  #define FH_RULES ""
+#endif
 static const char FILTER_HELP[] =
     "> filter [help|on|off|reset|dryrun|types|count|stats]\n"
     "> filter help [limits|route|channels|content]";
@@ -79,7 +84,7 @@ static const char FILTER_HELP_CHANNELS[] =
     "> filter [channel" FH_WHITELIST FH_WATCH "]\n"
     "> filter stats [channel" FH_WHITELIST "]";
 static const char FILTER_HELP_CONTENT[] =
-    "> filter [sender|text" FH_ALLOW "|malformed]\n"
+    "> filter [sender|text" FH_RULES FH_ALLOW "|malformed]\n"
     "> filter stats [sender|text" FH_ALLOW "|malformed]";
 // `filter stats` alone, or an unknown topic: the topics that belong to no
 // group, and where to find the rest. Fixed size; it does not grow per rule.
@@ -112,8 +117,16 @@ static const FilterHelpGroup FILTER_HELP_GROUPS[] = {
 #endif
 static const char FILTER_PATH_HELP[] =
     "> filter path [ list | add | remove ] <hex prefix, 2-8 digits>" FH_PATH_FIRST;
+#ifndef DMC_NO_FILTER_BIG_RULES
+static const char FILTER_RULE_HELP[] =
+    "> filter sender|text [ list [from] | clear | add <pattern> [secs] [prob] | remove <pattern> ]";
+static const char FILTER_RULES_SAVE_ERR[] =
+    "> Filter: error rules not saved, storage full";
+#else
 static const char FILTER_RULE_HELP[] =
     "> filter sender|text [ list | add <pattern> [secs] [prob] | remove <pattern> ]";
+static const char FILTER_RULES_SAVE_ERR[] = "Failed";   // never sent: saveRules() always succeeds here
+#endif
 static const char FILTER_WATCH_HELP[] =
     "> filter watch [ list | add <#name> | add <name> <hex key> | remove <name> ]";
 static const char FILTER_ALLOW_HELP[] =
@@ -141,7 +154,7 @@ static const char FILTER_DEAD_ERR[] =
 static const char FILTER_KEY_HELP[] =
     "> filter key [ list [from] | clear | add <hex 8-16 digits> [secs] | remove <hex> ]";
 static const char FILTER_FORGED_HELP[] =
-    "> filter forged [ list [from] | clear | add <hash,hash,...> | remove <hash,...> | run <2-8> ]";
+    "> filter forged [ list [from] | clear | add <hash,hash,...> | remove <hash,...> | run <2-8> | dm <on|off> ]";
 static const char FILTER_AIR_HELP[] =
     "> filter air [ gate on|off | limit <1-100 | auto> | clear ]";
 static const char FILTER_AIR_NO_LIMIT[] =
@@ -187,6 +200,9 @@ static const char* const FILTER_ABSENT_COMMANDS[] = {
 #endif
 #ifdef DMC_NO_FILTER_ALLOW
   "allow",
+#endif
+#ifdef DMC_NO_FILTER_BIG_RULES
+  "rules",
 #endif
   nullptr
 };
@@ -419,11 +435,13 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
   }
 
 #ifndef DMC_NO_FILTER_FORGED
-  // a channel flood that starts with made-up hops from the list. Channel traffic
-  // only: other types over a real route of listed repeaters are left alone.
-  if ((type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA) &&
+  // a channel flood that starts with made-up hops from the list, or a direct
+  // message with `filter forged dm on`. Other types over a real route of listed
+  // repeaters are left alone.
+  if (forgedType(type) &&
       FilterForged::matches(_prefs.forged, packet->path, packet->getPathHashSize(), packet->getPathHashCount())) {
-    FilterStat::bump(_cnt.forged);
+    FilterStat::bump(type == PAYLOAD_TYPE_TXT_MSG ? _forged_dm_drops : _cnt.forged);
+    if (have_src) FilterStat::recordSrc(_cnt, src);
     return drop(packet);
   }
 #endif
@@ -577,25 +595,30 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
       // sender / text rules, on a message one of our keys opened
       if (readable && want_rules) {
         FilterRules::GroupText gt;
+        FilterRules::Budget budget;   // shared by all patterns on this message
         int allow_slot = -1;
         bool parsed = FilterRules::parseGroupText(data, len, &gt);
 #ifndef DMC_NO_FILTER_ALLOW
         if (parsed) {
-          allow_slot = FilterRules::findAllow(_prefs.allow_rules, FILTER_ALLOW_COUNT, channel_hash, gt.sender, gt.sender_len);
+          allow_slot = FilterRules::findAllow(_prefs.allow_rules, FILTER_ALLOW_COUNT, channel_hash, gt.sender, gt.sender_len,
+                                              &budget);
           if (allow_slot >= 0) FilterStat::recordAllow(_cnt, allow_slot);
         }
 #endif
         if (parsed && allow_slot < 0) {
           uint32_t now = millis();
           uint8_t roll = nextRandom() % 100;
-          int slot = FilterRules::evaluate(_prefs.sender_rules, FILTER_RULE_COUNT, now, roll, _sender_last, _cnt.sender_pass,
-                                           [&](const SenderRule& r) { return FilterRules::matchName(r.name, gt.sender, gt.sender_len); });
+          int slot = FilterRules::evaluate(senders(), FILTER_SENDER_RULES, now, roll, _sender_last, _cnt.sender_pass,
+                                           [&](const SenderRule& r) { return FilterRules::matchName(r.name, gt.sender, gt.sender_len, &budget); });
           if (slot >= 0) {
             FilterStat::recordSender(_cnt, slot);
             return drop(packet);
           }
-          slot = FilterRules::evaluate(_prefs.text_rules, FILTER_RULE_COUNT, now, roll, _text_last, _cnt.text_pass,
-                                       [&](const TextRule& r) { return FilterRules::matchText(r.text, gt.text, gt.text_len); });
+          slot = FilterRules::evaluate(texts(), FILTER_TEXT_RULES, now, roll, _text_last, _cnt.text_pass,
+                                       [&](const TextRule& r) { return FilterRules::matchText(r.text, gt.text, gt.text_len, &budget); });
+#ifndef DMC_NO_FILTER_BIG_RULES
+          if (slot < 0 && budget.cut) FilterStat::bump(_cnt.rules_cut);   // perhaps a match not found
+#endif
           if (slot >= 0) {
             FilterStat::recordText(_cnt, slot);
             return drop(packet);
@@ -734,45 +757,29 @@ void Filter::handleKeyCommand(FILESYSTEM* fs, const char** parts, int n, char* r
 #ifndef DMC_NO_FILTER_FORGED
 // `filter forged ...` with at least one argument (n >= 3).
 void Filter::handleForgedCommand(FILESYSTEM* fs, const char** parts, int n, char* reply) {
-  const char* arg = parts[2];
-  ForgedPrefs& p = _prefs.forged;
-
-  if (strcmp(arg, "list") == 0) {
-    FilterForged::formatList(reply, FILTER_REPLY_SIZE, p, n >= 4 ? cliNumber(parts[3], 1) : 1);
-  } else if (strcmp(arg, "clear") == 0) {
-    FilterForged::clear(p);
-    save(fs);
-    strcpy(reply, "> Filter: forged list cleared");
-  } else if (strcmp(arg, "run") == 0) {
-    long run = n >= 4 ? cliNumber(parts[3]) : p.run;
-    if (run < FILTER_FORGED_RUN_MIN || run > FILTER_FORGED_RUN_MAX) {
-      strcpy(reply, "> Filter: error forged run is 2-8");
+  if (strcmp(parts[2], "dm") == 0) {
+    bool on = n == 4 && strcmp(parts[3], "on") == 0;
+    if (n > 4 || (n == 4 && !on && strcmp(parts[3], "off") != 0)) {
+      strcpy(reply, FILTER_FORGED_HELP);
       return;
     }
-    if (n >= 4) {
-      p.run = (uint8_t)run;
+    if (n == 4) {
+      _prefs.forged_dm = on;
       save(fs);
     }
-    sprintf(reply, "> Filter: forged run %u", (unsigned)p.run);
-  } else if ((strcmp(arg, "add") == 0 || strcmp(arg, "remove") == 0) && n == 4) {   // n > 4: a list with spaces
-    bool add = strcmp(arg, "add") == 0;
-    int other;
-    if (!FilterForged::valid(parts[3])) {
-      strcpy(reply, "> Filter: error forged hash is 4 or 6 hex digits, comma separated");
-      return;
-    }
-    int changed = add ? FilterForged::add(p, parts[3], &other) : FilterForged::remove(p, parts[3], &other);
-    if (changed < 0) {
-      snprintf(reply, FILTER_REPLY_SIZE, "> Filter: error forged list is full (%d/%d), nothing added",
-               FilterForged::count(p), FILTER_FORGED_COUNT);
-      return;
-    }
-    if (changed > 0) save(fs);
-    snprintf(reply, FILTER_REPLY_SIZE, "> Filter: forged %s %d, %s listed %d, total %d/%d", add ? "added" : "removed",
-             changed, add ? "already" : "not", other, FilterForged::count(p), FILTER_FORGED_COUNT);
-  } else {
-    strcpy(reply, FILTER_FORGED_HELP);
+    sprintf(reply, "> Filter: forged dm %s", _prefs.forged_dm ? "on" : "off");
+    return;
   }
+  if (FilterForged::command(_prefs.forged, parts, n, reply, FILTER_REPLY_SIZE, FILTER_FORGED_HELP)) save(fs);
+}
+
+void Filter::formatForgedStats(char* reply) const {
+  FilterForged::formatStats(reply, FILTER_REPLY_SIZE, _prefs.forged, _cnt.forged);
+  if (FilterForged::count(_prefs.forged) == 0) return;
+  // a second line, so the first reads as before
+  size_t len = strlen(reply);
+  snprintf(reply + len, FILTER_REPLY_SIZE - len, "\n  Direct messages: %s, dropped %lu",
+           _prefs.forged_dm ? "on" : "off", (unsigned long)_forged_dm_drops);
 }
 #endif
 
@@ -782,10 +789,9 @@ void Filter::recordHeard(const mesh::Packet* packet, uint32_t airtime_ms) {
   uint8_t size = packet->getPathHashSize(), count = packet->getPathHashCount();
   if (!packet->isRouteFlood() || !AirMeter::lastHop(packet->path, size, count, &id)) return;
 #ifndef DMC_NO_FILTER_FORGED
-  // Channel spam heard from the spammer itself: every hop is made up, so the
-  // last one names a repeater that sent nothing.
-  uint8_t type = packet->getPayloadType();
-  if ((type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA) && count >= _prefs.forged.run) {
+  // Spam heard from the spammer itself: every hop is made up, so the last one
+  // names a repeater that sent nothing.
+  if (forgedType(packet->getPayloadType()) && count >= _prefs.forged.run) {
     uint8_t h = 0;
     while (h < count && FilterForged::find(_prefs.forged, packet->path + (size_t)h * size, size) >= 0) h++;
     if (h == count) return;
@@ -1252,6 +1258,10 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
     } else if (strcmp(parts[1], "flow") == 0) {
       formatFlow(reply);
 #endif
+#ifndef DMC_NO_FILTER_BIG_RULES
+    } else if (strcmp(parts[1], "rules") == 0) {
+      FilterStat::formatRules(reply, FILTER_REPLY_SIZE, senders(), texts(), _cnt);
+#endif
 #ifndef DMC_NO_FILTER_KEY
     } else if (strcmp(parts[1], "key") == 0) {
       strcpy(reply, FILTER_KEY_HELP);
@@ -1326,10 +1336,18 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
 #endif
       } else if (strcmp(parts[2], "air") == 0) {
         FilterStat::formatStatsAir(reply, FILTER_REPLY_SIZE, _cnt);
+#ifndef DMC_NO_FILTER_BIG_RULES
+      } else if (n >= 4 && strcmp(parts[2], "sender") == 0) {
+        FilterStat::formatRulePage(reply, FILTER_REPLY_SIZE, senders(), FILTER_SENDER_RULES, _cnt.sender_slot,
+                                   _cnt.sender_pass, cliNumber(parts[3], 1));
+      } else if (n >= 4 && strcmp(parts[2], "text") == 0) {
+        FilterStat::formatRulePage(reply, FILTER_REPLY_SIZE, texts(), FILTER_TEXT_RULES, _cnt.text_slot,
+                                   _cnt.text_pass, cliNumber(parts[3], 1));
+#endif
       } else if (strcmp(parts[2], "sender") == 0) {
-        FilterStat::formatRuleList(reply, FILTER_REPLY_SIZE, _prefs.sender_rules, FILTER_RULE_COUNT, _cnt.sender_slot, _cnt.sender_pass);
+        FilterStat::formatRuleList(reply, FILTER_REPLY_SIZE, senders(), FILTER_SENDER_RULES, _cnt.sender_slot, _cnt.sender_pass);
       } else if (strcmp(parts[2], "text") == 0) {
-        FilterStat::formatRuleList(reply, FILTER_REPLY_SIZE, _prefs.text_rules, FILTER_RULE_COUNT, _cnt.text_slot, _cnt.text_pass);
+        FilterStat::formatRuleList(reply, FILTER_REPLY_SIZE, texts(), FILTER_TEXT_RULES, _cnt.text_slot, _cnt.text_pass);
 #ifndef DMC_NO_FILTER_AGE
       } else if (strcmp(parts[2], "age") == 0) {
         FilterStat::formatStatsAge(reply, FILTER_REPLY_SIZE, _cnt, _prefs.age_mins,
@@ -1373,12 +1391,7 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
 #endif
 #ifndef DMC_NO_FILTER_FORGED
       } else if (strcmp(parts[2], "forged") == 0) {
-        if (FilterForged::count(_prefs.forged) == 0) {
-          strcpy(reply, "> Filter: forged list empty, inactive");
-        } else {
-          snprintf(reply, FILTER_REPLY_SIZE, "> Forged: %d hashes, run %u, dropped %lu",
-                   FilterForged::count(_prefs.forged), (unsigned)_prefs.forged.run, (unsigned long)_cnt.forged);
-        }
+        formatForgedStats(reply);
 #endif
 #ifndef DMC_NO_FILTER_FLOW
       } else if (strcmp(parts[2], "sweep") == 0) {
@@ -1740,39 +1753,7 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
 
     // sender / text rules: list | add <pattern> [secs] [prob] | remove <pattern>
     } else if (strcmp(parts[1], "sender") == 0 || strcmp(parts[1], "text") == 0) {
-      bool is_sender = strcmp(parts[1], "sender") == 0;
-      if (strcmp(parts[2], "list") == 0) {
-        if (is_sender) {
-          FilterStat::formatRuleList(reply, FILTER_REPLY_SIZE, _prefs.sender_rules, FILTER_RULE_COUNT, nullptr, nullptr);
-        } else {
-          FilterStat::formatRuleList(reply, FILTER_REPLY_SIZE, _prefs.text_rules, FILTER_RULE_COUNT, nullptr, nullptr);
-        }
-      } else if (n >= 4 && strcmp(parts[2], "add") == 0) {
-        uint16_t secs;
-        uint8_t prob;
-        size_t max_len = is_sender ? FILTER_SENDER_LEN - 1 : FILTER_TEXT_LEN - 1;
-        if (strlen(parts[3]) > max_len) {
-          sprintf(reply, "> Filter: error <pattern> max %u chars", (unsigned)max_len);
-        } else if (!FilterRules::validPattern(parts[3])) {
-          strcpy(reply, FILTER_PATTERN_ERR);
-        } else if (!FilterRules::parseArgs(n >= 5 ? parts[4] : nullptr, n >= 6 ? parts[5] : nullptr, &secs, &prob)) {
-          strcpy(reply, FILTER_RULE_ARGS_ERR);
-        } else if (is_sender ? addSenderRule(parts[3], secs, prob) : addTextRule(parts[3], secs, prob)) {
-          sprintf(reply, "> Filter: %s %s added", parts[1], parts[3]);
-          save(fs);
-        } else {
-          strcpy(reply, "Failed");
-        }
-      } else if (n >= 4 && strcmp(parts[2], "remove") == 0) {
-        if (is_sender ? removeSenderRule(parts[3]) : removeTextRule(parts[3])) {
-          sprintf(reply, "> Filter: %s %s removed", parts[1], parts[3]);
-          save(fs);
-        } else {
-          strcpy(reply, "Failed");
-        }
-      } else {
-        strcpy(reply, FILTER_RULE_HELP);
-      }
+      handleRuleCommand(fs, parts, n, reply);
 
 #ifndef DMC_NO_FILTER_WATCH
     // watch list: channels decrypted for the sender/text rules
@@ -1820,8 +1801,8 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
       if (strcmp(parts[2], "list") == 0) {
         listAllow(reply, FILTER_REPLY_SIZE, false);
       } else if (n >= 4 && strcmp(parts[2], "add") == 0) {
-        if (strlen(parts[3]) > FILTER_SENDER_LEN - 1) {
-          sprintf(reply, "> Filter: error <sender> max %u chars", (unsigned)(FILTER_SENDER_LEN - 1));
+        if (strlen(parts[3]) > FILTER_ALLOW_LEN - 1) {
+          sprintf(reply, "> Filter: error <sender> max %u chars", (unsigned)(FILTER_ALLOW_LEN - 1));
         } else if (!FilterRules::validPattern(parts[3])) {
           strcpy(reply, FILTER_PATTERN_ERR);
         } else if (addAllow(parts[3], chan)) {
@@ -1850,32 +1831,96 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
 // ---- sender / text rules -------------------------------------------------------
 
 bool Filter::addSenderRule(const char* name, uint16_t secs, uint8_t prob) {
-  return FilterRules::addRule(_prefs.sender_rules, FILTER_RULE_COUNT, name, secs, prob);
+  return FilterRules::addRule(senders(), FILTER_SENDER_RULES, name, secs, prob);
 }
 
 bool Filter::removeSenderRule(const char* name) {
-  int i = FilterRules::removeRule(_prefs.sender_rules, FILTER_RULE_COUNT, name);
+  int i = FilterRules::removeRule(senders(), FILTER_SENDER_RULES, name);
   if (i < 0) return false;
   _sender_last[i] = 0;
-  FilterStat::forgetEmptyRules(_prefs.sender_rules, _cnt.sender_slot, _cnt.sender_pass);
+  FilterStat::forgetEmptyRules(senders(), FILTER_SENDER_RULES, _cnt.sender_slot, _cnt.sender_pass);
   return true;
 }
 
 bool Filter::addTextRule(const char* text, uint16_t secs, uint8_t prob) {
-  return FilterRules::addRule(_prefs.text_rules, FILTER_RULE_COUNT, text, secs, prob);
+  return FilterRules::addRule(texts(), FILTER_TEXT_RULES, text, secs, prob);
 }
 
 bool Filter::removeTextRule(const char* text) {
-  int i = FilterRules::removeRule(_prefs.text_rules, FILTER_RULE_COUNT, text);
+  int i = FilterRules::removeRule(texts(), FILTER_TEXT_RULES, text);
   if (i < 0) return false;
   _text_last[i] = 0;
-  FilterStat::forgetEmptyRules(_prefs.text_rules, _cnt.text_slot, _cnt.text_pass);
+  FilterStat::forgetEmptyRules(texts(), FILTER_TEXT_RULES, _cnt.text_slot, _cnt.text_pass);
   return true;
 }
 
+void Filter::clearRules(bool sender) {
+  if (sender) {
+    memset(senders(), 0, FILTER_SENDER_RULES * sizeof(SenderRule));
+    memset(_sender_last, 0, sizeof(_sender_last));
+  } else {
+    memset(texts(), 0, FILTER_TEXT_RULES * sizeof(TextRule));
+    memset(_text_last, 0, sizeof(_text_last));
+  }
+}
+
+// `filter sender|text ...` with at least one argument (n >= 3).
+void Filter::handleRuleCommand(FILESYSTEM* fs, const char** parts, int n, char* reply) {
+  const bool is_sender = strcmp(parts[1], "sender") == 0;
+  if (strcmp(parts[2], "list") == 0) {
+#ifndef DMC_NO_FILTER_BIG_RULES
+    if (n >= 4) {   // a page; without a number the reply is the one from before there were pages
+      long from = cliNumber(parts[3], 1);
+      if (is_sender) FilterStat::formatRulePage(reply, FILTER_REPLY_SIZE, senders(), FILTER_SENDER_RULES, nullptr, nullptr, from);
+      else FilterStat::formatRulePage(reply, FILTER_REPLY_SIZE, texts(), FILTER_TEXT_RULES, nullptr, nullptr, from);
+      return;
+    }
+#endif
+    if (is_sender) FilterStat::formatRuleList(reply, FILTER_REPLY_SIZE, senders(), FILTER_SENDER_RULES, nullptr, nullptr);
+    else FilterStat::formatRuleList(reply, FILTER_REPLY_SIZE, texts(), FILTER_TEXT_RULES, nullptr, nullptr);
+#ifndef DMC_NO_FILTER_BIG_RULES
+  } else if (strcmp(parts[2], "clear") == 0) {
+    clearRules(is_sender);
+    if (is_sender) FilterStat::forgetEmptyRules(senders(), FILTER_SENDER_RULES, _cnt.sender_slot, _cnt.sender_pass);
+    else FilterStat::forgetEmptyRules(texts(), FILTER_TEXT_RULES, _cnt.text_slot, _cnt.text_pass);
+    if (saveRules(fs, is_sender)) sprintf(reply, "> Filter: %s rules cleared", parts[1]);
+    else strcpy(reply, FILTER_RULES_SAVE_ERR);
+#endif
+  } else if (n >= 4 && strcmp(parts[2], "add") == 0) {
+    uint16_t secs;
+    uint8_t prob;
+    size_t max_len = is_sender ? FILTER_SENDER_LEN - 1 : FILTER_TEXT_LEN - 1;
+    if (strlen(parts[3]) > max_len) {
+      sprintf(reply, "> Filter: error <pattern> max %u chars", (unsigned)max_len);
+    } else if (!FilterRules::validPattern(parts[3])) {
+      strcpy(reply, FILTER_PATTERN_ERR);
+    } else if (!FilterRules::parseArgs(n >= 5 ? parts[4] : nullptr, n >= 6 ? parts[5] : nullptr, &secs, &prob)) {
+      strcpy(reply, FILTER_RULE_ARGS_ERR);
+    } else if (!(is_sender ? addSenderRule(parts[3], secs, prob) : addTextRule(parts[3], secs, prob))) {
+      strcpy(reply, "Failed");
+    } else if (!saveRules(fs, is_sender)) {
+      // a rule that is gone after a reboot is worse than none: take it back
+      if (is_sender) removeSenderRule(parts[3]); else removeTextRule(parts[3]);
+      strcpy(reply, FILTER_RULES_SAVE_ERR);
+    } else {
+      sprintf(reply, "> Filter: %s %s added", parts[1], parts[3]);
+    }
+  } else if (n >= 4 && strcmp(parts[2], "remove") == 0) {
+    if (!(is_sender ? removeSenderRule(parts[3]) : removeTextRule(parts[3]))) {
+      strcpy(reply, "Failed");
+    } else if (!saveRules(fs, is_sender)) {
+      strcpy(reply, FILTER_RULES_SAVE_ERR);
+    } else {
+      sprintf(reply, "> Filter: %s %s removed", parts[1], parts[3]);
+    }
+  } else {
+    strcpy(reply, FILTER_RULE_HELP);
+  }
+}
+
 bool Filter::hasContentRules(void) const {
-  return FilterRules::anyRule(_prefs.sender_rules, FILTER_RULE_COUNT) ||
-         FilterRules::anyRule(_prefs.text_rules, FILTER_RULE_COUNT);
+  return FilterRules::anyRule(getSenderRules(), FILTER_SENDER_RULES) ||
+         FilterRules::anyRule(getTextRules(), FILTER_TEXT_RULES);
 }
 
 // Decrypts a group text with the first watched channel that has its hash byte
@@ -2490,6 +2535,15 @@ bool Filter::load(FILESYSTEM* fs) {
   if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, air), sizeof(_prefs.air))) {
     _prefs.air = AirPrefs();
   }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, forged_dm), sizeof(_prefs.forged_dm))) {
+    _prefs.forged_dm = false;
+  }
+#ifndef DMC_NO_FILTER_BIG_RULES
+  const bool older = !FilterStat::fieldLoaded(got, offsetof(FilterPrefs, rule_files), sizeof(_prefs.rule_files));
+  if (older) _prefs.rule_files = 0;
+#else
+  _prefs.rule_files = 0;   // this build has no other rules than those in the prefs
+#endif
 
   _prefs.filter_enabled = constrain(_prefs.filter_enabled, 0, 1);
 
@@ -2514,14 +2568,8 @@ bool Filter::load(FILESYSTEM* fs) {
   }
   if (_prefs.path_first > FILTER_PATH_FIRST_MAX) _prefs.path_first = 0;
   loadPaths();
-  for (int i = 0; i < FILTER_RULE_COUNT; i++) {
-    SenderRule& sr = _prefs.sender_rules[i];
-    sr.name[FILTER_SENDER_LEN - 1] = '\0';
-    if (sr.prob == 0 || sr.prob > 100) sr.prob = 100;
-    TextRule& tr = _prefs.text_rules[i];
-    tr.text[FILTER_TEXT_LEN - 1] = '\0';
-    if (tr.prob == 0 || tr.prob > 100) tr.prob = 100;
-  }
+  FilterRules::sanitizeRules(_prefs.sender_rules, FILTER_OLD_RULES);
+  FilterRules::sanitizeRules(_prefs.text_rules, FILTER_OLD_RULES);
   for (int i = 0; i < FILTER_CHANNEL_COUNT; i++) {
     FilterChannel& ch = _prefs.filter_channels[i];
     ch.name[sizeof(ch.name) - 1] = '\0';
@@ -2548,7 +2596,7 @@ bool Filter::load(FILESYSTEM* fs) {
 #endif
   for (int i = 0; i < FILTER_ALLOW_COUNT; i++) {
     AllowRule& r = _prefs.allow_rules[i];
-    r.name[FILTER_SENDER_LEN - 1] = '\0';
+    r.name[FILTER_ALLOW_LEN - 1] = '\0';
     r.any = constrain(r.any, 0, 1);
   }
   if (_prefs.snr_min != FILTER_SNR_OFF) _prefs.snr_min = constrain(_prefs.snr_min, FILTER_SNR_MIN, FILTER_SNR_MAX);
@@ -2593,6 +2641,7 @@ bool Filter::load(FILESYSTEM* fs) {
 #endif
 #ifndef DMC_NO_FILTER_FORGED
   FilterForged::sanitize(_prefs.forged);
+  if (_prefs.forged_dm > 1) _prefs.forged_dm = false;
 #endif
 #ifndef DMC_NO_FILTER_AIR
   if (_prefs.air.gate > 1) _prefs.air.gate = 0;
@@ -2608,24 +2657,139 @@ bool Filter::load(FILESYSTEM* fs) {
 #endif
 
   file.close();
+#ifndef DMC_NO_FILTER_BIG_RULES
+  loadList(fs, _senders, FILTER_SENDER_RULES, _prefs.sender_rules, SENDER_LIST, FILTER_SENDERS_FILE, older);
+  loadList(fs, _texts, FILTER_TEXT_RULES, _prefs.text_rules, TEXT_LIST, FILTER_TEXTS_FILE, older);
+#endif
   return true;
 }
 
-bool Filter::save(FILESYSTEM* fs) const {
-  if (fs == nullptr) return false;
-
+static File openForWrite(FILESYSTEM* fs, const char* path) {
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
-  fs->remove(FILTER_PREFS_FILE);
-  File file = fs->open(FILTER_PREFS_FILE, FILE_O_WRITE);
+  fs->remove(path);
+  return fs->open(path, FILE_O_WRITE);
 #elif defined(RP2040_PLATFORM)
-  File file = fs->open(FILTER_PREFS_FILE, "w");
+  return fs->open(path, "w");
 #else
-  File file = fs->open(FILTER_PREFS_FILE, "w", true);
+  return fs->open(path, "w", true);
 #endif
+}
 
+static File openForRead(FILESYSTEM* fs, const char* path) {
+#if defined(RP2040_PLATFORM)
+  return fs->open(path, "r");
+#else
+  return fs->open(path);
+#endif
+}
+
+bool Filter::savePrefs(FILESYSTEM* fs) const {
+  if (fs == nullptr) return false;
+  File file = openForWrite(fs, FILTER_PREFS_FILE);
   if (!file) return false;
 
-  file.write(reinterpret_cast<const uint8_t*>(&_prefs), sizeof(_prefs));
+  bool written = file.write(reinterpret_cast<const uint8_t*>(&_prefs), sizeof(_prefs)) == sizeof(_prefs);
   file.close();
+  return written;
+}
+
+#ifdef DMC_NO_FILTER_BIG_RULES
+bool Filter::save(FILESYSTEM* fs) {
+  return savePrefs(fs);
+}
+
+bool Filter::saveRules(FILESYSTEM* fs, bool) {
+  savePrefs(fs);
   return true;
 }
+#else
+bool Filter::save(FILESYSTEM* fs) {
+  return _rules_dirty != 0 ? saveLists(fs, _rules_dirty) : savePrefs(fs);
+}
+
+bool Filter::saveRules(FILESYSTEM* fs, bool sender) {
+  return saveLists(fs, (sender ? SENDER_LIST : TEXT_LIST) | _rules_dirty);
+}
+
+static void newFileName(char* out, size_t cap, const char* path) {
+  snprintf(out, cap, "%s.new", path);
+}
+
+// Writes the list's own file when it needs one, and puts its first rules in the
+// prefs. `changed`: /filter_prefs must be written too.
+template <typename Rule, typename Old>
+bool Filter::writeList(FILESYSTEM* fs, const Rule* rules, int count, Old* old, RuleList list, const char* path, bool* changed) {
+  Old first[FILTER_OLD_RULES];
+  const uint32_t own_file = RuleStore::toOld(rules, count, first) ? 0 : list;
+
+  if (own_file) {
+    char fresh[24];
+    newFileName(fresh, sizeof(fresh), path);
+    File file = openForWrite(fs, fresh);
+    if (!file) return false;
+    bool written = RuleStore::write(file, rules, count);
+    file.close();
+    if (written) {   // a full flash is not always reported on writing
+      file = openForRead(fs, fresh);
+      written = file && RuleStore::isWhole(file);
+      if (file) file.close();
+    }
+    if (!written) {
+      fs->remove(fresh);
+      return false;
+    }
+    fs->remove(path);
+    if (!fs->rename(fresh, path)) return false;
+  }
+
+  if (own_file != (_prefs.rule_files & list) || memcmp(old, first, sizeof(first)) != 0) {
+    memcpy(old, first, sizeof(first));
+    _prefs.rule_files = (_prefs.rule_files & ~(uint32_t)list) | own_file;
+    *changed = true;
+  }
+  return true;
+}
+
+// Whatever moment the power fails: rule_files in /filter_prefs says which lists
+// have a file, and one whole version of each such file is on flash. So the files
+// come first, then the prefs, and a file that is no longer needed goes last.
+bool Filter::saveLists(FILESYSTEM* fs, uint8_t lists) {
+  if (fs == nullptr) return false;
+  bool changed = _rules_dirty != 0;
+  _rules_dirty |= lists;   // until all of it is on flash
+  if ((lists & SENDER_LIST) && !writeList(fs, _senders, FILTER_SENDER_RULES, _prefs.sender_rules, SENDER_LIST,
+                                          FILTER_SENDERS_FILE, &changed)) return false;
+  if ((lists & TEXT_LIST) && !writeList(fs, _texts, FILTER_TEXT_RULES, _prefs.text_rules, TEXT_LIST,
+                                        FILTER_TEXTS_FILE, &changed)) return false;
+  if (changed) {
+    if (!savePrefs(fs)) return false;
+    if (!(_prefs.rule_files & SENDER_LIST) && fs->exists(FILTER_SENDERS_FILE)) fs->remove(FILTER_SENDERS_FILE);
+    if (!(_prefs.rule_files & TEXT_LIST) && fs->exists(FILTER_TEXTS_FILE)) fs->remove(FILTER_TEXTS_FILE);
+  }
+  _rules_dirty = 0;
+  return true;
+}
+
+// `older`: /filter_prefs was saved by firmware that does not know the list files.
+template <typename Rule, typename Old>
+void Filter::loadList(FILESYSTEM* fs, Rule* rules, int count, const Old* old, RuleList list, const char* path, bool older) {
+  bool whole = false;
+  if (older || (_prefs.rule_files & list) != 0) {
+    char fresh[24];
+    newFileName(fresh, sizeof(fresh), path);
+    // the new file only counts when the power failed after the old one was removed
+    const char* const names[] = { path, fresh };
+    for (const char* p : names) {
+      if (whole || !fs->exists(p)) continue;
+      File file = openForRead(fs, p);
+      if (!file) continue;
+      whole = RuleStore::read(file, rules, count);
+      file.close();
+    }
+    if (whole ? older : !older) _rules_dirty |= list;   // the next save puts both files right
+  }
+  if (!whole) RuleStore::fromOld(rules, count, old);
+  else if (older) RuleStore::mergeOld(rules, count, old);
+  FilterRules::sanitizeRules(rules, count);
+}
+#endif

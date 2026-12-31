@@ -347,19 +347,17 @@ int MQTTMessageBuilder::buildPacketJSON(
   bool is_tx,
   const char* origin,
   const char* origin_id,
+  const struct timeval& heard,
   Timezone* timezone,
   char* buffer,
   size_t buffer_size
 ) {
   if (!packet) return 0;
   
-  // One wall-clock read: tv_sec feeds both the timestamp and the UTC time/date
-  // fields below (kept consistent), tv_usec is the real sub-second.
-  struct timeval now_tv;
-  gettimeofday(&now_tv, nullptr);
-  time_t now = now_tv.tv_sec;
+  // DMC: one time for both the timestamp and the UTC time/date fields below, when the radio had the packet.
+  time_t now = heard.tv_sec;
   char timestamp[40];
-  formatIsoTimestampForMqtt(now, now_tv.tv_usec, timezone, timestamp, sizeof(timestamp));
+  formatIsoTimestampForMqtt(now, heard.tv_usec, timezone, timestamp, sizeof(timestamp));
   
   // Packet time/date: UTC (gmtime), same family as meshcoretomqtt serial fields
   struct tm* utc_timeinfo = gmtime(&now);
@@ -421,6 +419,7 @@ int MQTTMessageBuilder::buildPacketJSONFromRaw(
   bool is_tx,
   const char* origin,
   const char* origin_id,
+  const struct timeval& heard,
   float snr,
   float rssi,
   float score,
@@ -430,13 +429,10 @@ int MQTTMessageBuilder::buildPacketJSONFromRaw(
 ) {
   if (!packet || !raw_data || raw_len <= 0) return 0;
   
-  // One wall-clock read: tv_sec feeds both the timestamp and the UTC time/date
-  // fields below (kept consistent), tv_usec is the real sub-second.
-  struct timeval now_tv;
-  gettimeofday(&now_tv, nullptr);
-  time_t now = now_tv.tv_sec;
+  // DMC: one time for both the timestamp and the UTC time/date fields below, when the radio had the packet.
+  time_t now = heard.tv_sec;
   char timestamp[40];
-  formatIsoTimestampForMqtt(now, now_tv.tv_usec, timezone, timestamp, sizeof(timestamp));
+  formatIsoTimestampForMqtt(now, heard.tv_usec, timezone, timestamp, sizeof(timestamp));
   
   struct tm* utc_timeinfo = gmtime(&now);
   
@@ -495,17 +491,15 @@ int MQTTMessageBuilder::buildRawJSON(
   mesh::Packet* packet,
   const char* origin,
   const char* origin_id,
+  const struct timeval& heard,
   Timezone* timezone,
   char* buffer,
   size_t buffer_size
 ) {
   if (!packet) return 0;
 
-  // One wall-clock read: tv_sec for the timestamp, tv_usec for the real sub-second.
-  struct timeval now_tv;
-  gettimeofday(&now_tv, nullptr);
-  char timestamp[40];
-  formatIsoTimestampForMqtt(now_tv.tv_sec, now_tv.tv_usec, timezone, timestamp, sizeof(timestamp));
+  char timestamp[40];   // DMC: when the radio had the packet
+  formatIsoTimestampForMqtt(heard.tv_sec, heard.tv_usec, timezone, timestamp, sizeof(timestamp));
 
   // Convert packet to hex
   char raw_hex[WIRE_HEX_SCRATCH_SIZE];

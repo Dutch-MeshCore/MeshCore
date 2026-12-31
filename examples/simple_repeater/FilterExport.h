@@ -26,6 +26,31 @@ namespace FilterExport {
     return sum;
   }
 
+  // The rules in use, in the order the filter tries them. When there are more than
+  // `cap`, those with the most drops (on equal counts the first ones). Returns how
+  // many are in `out`; `*used` is the number of rules in all.
+  template <typename Rule>
+  inline int pickRules(MQTTFilterStatsView::Rule* out, int cap, const Rule* rules, int count,
+                       const uint32_t* drops, const uint32_t* passes, uint8_t* used) {
+    int n = 0;
+    *used = 0;
+    for (int i = 0; i < count; i++) {
+      if (FilterRules::patternOf(rules[i])[0] == '\0') continue;
+      (*used)++;
+      if (n == cap) {   // full: the last one with the fewest drops makes room
+        int least = 0;
+        for (int j = 1; j < n; j++) {
+          if (out[j].drops <= out[least].drops) least = j;
+        }
+        if (drops[i] <= out[least].drops) continue;
+        for (int j = least + 1; j < n; j++) out[j - 1] = out[j];
+        n--;
+      }
+      out[n++] = { FilterRules::patternOf(rules[i]), rules[i].secs, rules[i].prob, drops[i], passes[i] };
+    }
+    return n;
+  }
+
   // `now_ms`: the clock of the flow table and the airtime meter (millis()).
   inline void fillRules(MQTTFilterStatsView& v, Filter& f, uint32_t now_ms) {
     static_assert(MQTTFilterStatsView::TYPE_COUNT == PAYLOAD_TYPE_COUNT, "view and filter cover the same payload types");
@@ -36,6 +61,17 @@ namespace FilterExport {
     const Counters& c = f.getCounters();
     const FilterChecks::CheckCounters& k = f.getCheckCounters();
     const FilterPrefs& p = f.getPrefs();
+
+    // sender and text rules (the pattern strings stay in the filter)
+    const int SHOWN = sizeof(v.senders) / sizeof(v.senders[0]);
+    static_assert(sizeof(v.senders) == sizeof(v.texts), "both lists show the same number of rules");
+    v.sender_count = pickRules(v.senders, SHOWN, f.getSenderRules(), FILTER_SENDER_RULES, c.sender_slot, c.sender_pass, &v.senders_set);
+    v.text_count = pickRules(v.texts, SHOWN, f.getTextRules(), FILTER_TEXT_RULES, c.text_slot, c.text_pass, &v.texts_set);
+    v.senders_max = FILTER_SENDER_RULES;
+    v.texts_max = FILTER_TEXT_RULES;
+#ifndef DMC_NO_FILTER_BIG_RULES
+    v.rules_cut = c.rules_cut;
+#endif
 
     // loop check
     v.loop_enabled = p.loop_check != 0;
@@ -116,6 +152,8 @@ namespace FilterExport {
     v.forged_listed = (uint8_t)FilterForged::count(p.forged);
     v.forged_run = p.forged.run;
     v.forged_total = c.forged;
+    v.forged_dm = p.forged_dm != 0;
+    v.forged_dm_total = f.getForgedDmDrops();
 #endif
 
 #ifndef DMC_NO_FILTER_AIR
@@ -206,10 +244,18 @@ namespace FilterExport {
     t.path_later = c.path_later;
 #endif
 
+    t.sender_rules = (uint8_t)FilterRules::countRules(f.getSenderRules(), FILTER_SENDER_RULES);
+    t.text_rules = (uint8_t)FilterRules::countRules(f.getTextRules(), FILTER_TEXT_RULES);
+#ifndef DMC_NO_FILTER_BIG_RULES
+    t.rules_cut = c.rules_cut;
+#endif
+
 #ifndef DMC_NO_FILTER_FORGED
     t.forged_listed = (uint8_t)FilterForged::count(p.forged);
     t.forged_run = p.forged.run;
     t.forged = c.forged;
+    t.forged_dm = p.forged_dm != 0;
+    t.forged_dm_drops = f.getForgedDmDrops();
 #endif
 
 #ifndef DMC_NO_FILTER_AIR
