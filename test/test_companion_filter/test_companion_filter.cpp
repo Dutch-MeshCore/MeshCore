@@ -729,7 +729,7 @@ TEST(CompanionFilter, PathFirstLooksOnlyWhereAPacketEnteredTheMesh) {
 
 TEST(CompanionFilterCli, HelpGroupsNameEveryRule) {
   CompanionFilter f;
-  EXPECT_EQ("> filter [age]\n> filter stats [age]", cmd(f, "filter help limits"));
+  EXPECT_EQ("> filter [age|echo]\n> filter stats [age|echo]", cmd(f, "filter help limits"));
   EXPECT_EQ("> filter [path|key|forged]\n> filter stats [path|key|forged]", cmd(f, "filter help route"));
   EXPECT_EQ("> filter [sender|text|rules|allow|malformed]\n> filter stats [sender|text|allow|malformed]", cmd(f, "filter help content"));
   EXPECT_EQ("> Filter: command error", cmd(f, "filter help channels")) << "a companion has no such rules";
@@ -1199,6 +1199,147 @@ TEST(CompanionFilter, AsksTheDuplicateTableOnlyWhereTheMeshWould) {
 
   mesh::Packet dm = floodPacket(PAYLOAD_TYPE_TXT_MSG, path, 1, 1);
   EXPECT_FALSE(CompanionFilter::meshChecksSeen(&dm, self)) << "not a type the filter judges";
+}
+
+// ---- echoes --------------------------------------------------------------------
+
+static const uint32_t MINUTE_MS = 60000;
+
+static CFilterVerdict hear(CompanionFilter& f, const char* body, uint32_t now_ms, uint32_t channel = 1) {
+  uint8_t buf[200];
+  return f.checkGroupText(buf, plaintext(buf, NOW, body), NOW, now_ms, 0, channel);
+}
+
+TEST(CompanionFilterEcho, IsOffByDefault) {
+  CompanionFilter f;
+  cmd(f, "filter on");
+  EXPECT_FALSE(f.wantsGroupText());
+  EXPECT_EQ(CFilterVerdict::PASS, hear(f, "Alice: hi", 0));
+  EXPECT_EQ(CFilterVerdict::PASS, hear(f, "Alice: hi", 1));
+  EXPECT_EQ("> Filter: echo off", cmd(f, "filter echo"));
+}
+
+TEST(CompanionFilterEcho, HidesTheSameMessageWithinTheWindow) {
+  CompanionFilter f;
+  cmd(f, "filter on");
+  cmd(f, "filter echo 60");
+  EXPECT_TRUE(f.wantsGroupText());
+  EXPECT_EQ(CFilterVerdict::PASS, hear(f, "Alice: hi", 1000));
+  EXPECT_EQ(CFilterVerdict::HIDE, hear(f, "Alice: hi", 2000));
+  EXPECT_EQ(CFilterVerdict::HIDE, hear(f, "Alice: hi  ", 3000)) << "spaces at the end";
+  EXPECT_EQ(CFilterVerdict::HIDE, hear(f, "Alice : hi", 4000)) << "a space after the name";
+  EXPECT_EQ("> Echo: max 60m, hidden 3", cmd(f, "filter echo"));
+  EXPECT_EQ("> Echo: max 60m, hidden 3", cmd(f, "filter stats echo"));
+}
+
+TEST(CompanionFilterEcho, LeavesOtherMessagesAlone) {
+  CompanionFilter f;
+  cmd(f, "filter on");
+  cmd(f, "filter echo 60");
+  EXPECT_EQ(CFilterVerdict::PASS, hear(f, "Alice: hi", 0));
+  EXPECT_EQ(CFilterVerdict::PASS, hear(f, "Bob: hi", 0)) << "another sender";
+  EXPECT_EQ(CFilterVerdict::PASS, hear(f, "Alice: hi!", 0)) << "another text";
+  EXPECT_EQ(CFilterVerdict::PASS, hear(f, "Alice: h i", 0)) << "a space inside the text";
+  EXPECT_EQ(CFilterVerdict::PASS, hear(f, "Alice: hi", 0, 0x0101)) << "another channel";
+}
+
+TEST(CompanionFilterEcho, ShowsARepeatedMessageOncePerWindow) {
+  CompanionFilter f;
+  cmd(f, "filter on");
+  cmd(f, "filter echo 60");
+  uint32_t start = 0xFFFFFFFFUL - 30 * MINUTE_MS;   // millis() wraps halfway
+  EXPECT_EQ(CFilterVerdict::PASS, hear(f, "Bot: weather", start));
+  EXPECT_EQ(CFilterVerdict::HIDE, hear(f, "Bot: weather", start + 59 * MINUTE_MS));
+  EXPECT_EQ(CFilterVerdict::PASS, hear(f, "Bot: weather", start + 60 * MINUTE_MS));
+  EXPECT_EQ(CFilterVerdict::HIDE, hear(f, "Bot: weather", start + 61 * MINUTE_MS));
+}
+
+TEST(CompanionFilterEcho, AMessageThatARuleHidDoesNotHideTheRealOne) {
+  CompanionFilter f;
+  cmd(f, "filter on");
+  cmd(f, "filter echo 60");
+  cmd(f, "filter text add \\s\\s$");
+  EXPECT_EQ(CFilterVerdict::HIDE, hear(f, "Alice: hi  ", 0));
+  EXPECT_EQ(CFilterVerdict::PASS, hear(f, "Alice: hi", 1));
+}
+
+TEST(CompanionFilterEcho, AnEchoDoesNotUseUpAThrottle) {
+  CompanionFilter f;
+  cmd(f, "filter on");
+  cmd(f, "filter echo 60");
+  cmd(f, "filter sender add Bot* 300");
+  EXPECT_EQ(CFilterVerdict::PASS, hear(f, "Bot1: weather", 1000));
+  EXPECT_EQ(CFilterVerdict::HIDE, hear(f, "Bot1: weather", 302000));
+  EXPECT_EQ(CFilterVerdict::PASS, hear(f, "Bot1: storm", 310000));
+}
+
+TEST(CompanionFilterEcho, AnOldMessageIsGoneBeforeTheClockWraps) {
+  CompanionFilter f;
+  cmd(f, "filter on");
+  cmd(f, "filter echo 60");
+  hear(f, "Bot: test", 1000);
+  hear(f, "Alice: hi", 61 * MINUTE_MS);
+  EXPECT_EQ(CFilterVerdict::PASS, hear(f, "Bot: test", 2000)) << "49.7 days later";
+}
+
+TEST(CompanionFilterEcho, AppliesToAllowedSendersToo) {
+  CompanionFilter f;
+  cmd(f, "filter on");
+  cmd(f, "filter echo 60");
+  cmd(f, "filter sender add *");
+  cmd(f, "filter allow add Alice");
+  EXPECT_EQ(CFilterVerdict::PASS, hear(f, "Alice: hi", 0));
+  EXPECT_EQ(CFilterVerdict::HIDE, hear(f, "Alice: hi", 1));
+}
+
+TEST(CompanionFilterEcho, TheOldestMessageMakesRoom) {
+  CompanionFilter f;
+  cmd(f, "filter on");
+  cmd(f, "filter echo 60");
+  for (int i = 0; i <= FILTER_ECHO_COUNT; i++) hear(f, ("Alice: " + std::to_string(i)).c_str(), i);
+  EXPECT_EQ(CFilterVerdict::HIDE, hear(f, "Alice: 1", 1000));
+  EXPECT_EQ(CFilterVerdict::PASS, hear(f, "Alice: 0", 1000));
+}
+
+TEST(CompanionFilterEcho, Cli) {
+  CompanionFilter f;
+  bool changed = false;
+  EXPECT_EQ("> Filter: OK", cmd(f, "filter echo 1440", &changed));
+  EXPECT_TRUE(changed);
+  for (const char* bad : { "filter echo 1441", "filter echo x", "filter echo -1" }) {
+    EXPECT_EQ("> Filter: error <minutes> range is 1-1440, or off", cmd(f, bad, &changed)) << bad;
+    EXPECT_FALSE(changed);
+  }
+  EXPECT_EQ(1440, f.prefs().echo_mins);
+  cmd(f, "filter echo off");
+  EXPECT_EQ(0, f.prefs().echo_mins);
+}
+
+TEST(CompanionFilterEcho, ForgetsWhenItIsSwitchedOffOrReset) {
+  for (const char* off : { "filter echo off", "filter reset" }) {
+    CompanionFilter f;
+    cmd(f, "filter on");
+    cmd(f, "filter echo 60");
+    hear(f, "Alice: hi", 0);
+    cmd(f, off);
+    cmd(f, "filter on");
+    cmd(f, "filter echo 60");
+    EXPECT_EQ(CFilterVerdict::PASS, hear(f, "Alice: hi", 1)) << off;
+  }
+}
+
+TEST(CompanionFilterEcho, IsSavedOnlyWhenOn) {
+  CompanionFilter a, b;
+  MemStream off, on;
+  ASSERT_TRUE(a.prefs().saveSerial(off));
+  EXPECT_EQ(std::string::npos, off.str().find("echo"));
+  cmd(a, "filter echo 60");
+  ASSERT_TRUE(a.prefs().saveSerial(on));
+  ASSERT_TRUE(b.prefs().loadSerial(on));
+  EXPECT_EQ(60, b.prefs().echo_mins);
+  b.prefs().echo_mins = 5000;
+  b.prefs().sanitize();
+  EXPECT_EQ(FILTER_ECHO_MAX_MINS, b.prefs().echo_mins);
 }
 
 int main(int argc, char** argv) {
