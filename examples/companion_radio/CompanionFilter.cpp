@@ -36,6 +36,7 @@ void CompanionFilterPrefs::reset() {
   memset(path_block, 0, sizeof(path_block));
   memset(sender_rules, 0, sizeof(sender_rules));
   memset(text_rules, 0, sizeof(text_rules));
+  echo_mins = 0;
 }
 
 bool CompanionFilterPrefs::isWhole(Stream& s) {
@@ -46,6 +47,7 @@ bool CompanionFilterPrefs::isWhole(Stream& s) {
 
 void CompanionFilterPrefs::sanitize() {
   if (age_mins > FILTER_AGE_MAX_MINS) age_mins = FILTER_AGE_MAX_MINS;
+  if (echo_mins > FILTER_ECHO_MAX_MINS) echo_mins = FILTER_ECHO_MAX_MINS;
   for (int i = 0; i < FILTER_PATH_COUNT; i++) {
     if (path_block[i].len > FILTER_PATH_MAX_LEN) memset(&path_block[i], 0, sizeof(PathPrefix));
   }
@@ -57,7 +59,7 @@ void CompanionFilterPrefs::sanitize() {
 
 bool CompanionFilter::wantsGroupText() const {
   if (!_prefs.enabled) return false;
-  return _prefs.malformed || _prefs.age_mins > 0 ||
+  return _prefs.malformed || _prefs.age_mins > 0 || _prefs.echo_mins > 0 ||
          FilterRules::anyRule(_prefs.sender_rules, FILTER_SENDER_RULES) ||
          FilterRules::anyRule(_prefs.text_rules, FILTER_TEXT_RULES);
 }
@@ -77,7 +79,8 @@ CFilterVerdict CompanionFilter::checkPath(const mesh::Packet* packet) {
   return CFilterVerdict::DROP;
 }
 
-CFilterVerdict CompanionFilter::checkGroupText(const uint8_t* data, int len, uint32_t now_secs, uint32_t now_ms, uint8_t roll) {
+CFilterVerdict CompanionFilter::checkGroupText(const uint8_t* data, int len, uint32_t now_secs, uint32_t now_ms, uint8_t roll,
+                                               uint32_t channel) {
   if (!_prefs.enabled || data == nullptr || len <= 0) return CFilterVerdict::PASS;
   if (len > 255) len = 255;   // a LoRa payload never is; keeps the uint8_t length below honest
 
@@ -103,6 +106,16 @@ CFilterVerdict CompanionFilter::checkGroupText(const uint8_t* data, int len, uin
   FilterRules::GroupText gt;
   if (!FilterRules::parseGroupText(data, len, &gt)) return CFilterVerdict::PASS;
 
+  // Before the rules, so an echo does not use up what a throttle lets through.
+  uint32_t echo_key = 0;
+  if (_prefs.echo_mins > 0) {
+    echo_key = EchoMemory::keyOf(channel, gt);
+    if (_echoes.wasShown(echo_key, now_ms, _prefs.echo_mins)) {
+      FilterStat::bump(_cnt.echo);
+      return CFilterVerdict::HIDE;
+    }
+  }
+
   FilterRules::Budget budget;   // shared by all patterns on this message
   int slot = FilterRules::evaluate(_prefs.sender_rules, FILTER_SENDER_RULES, now_ms, roll, _sender_last, _cnt.sender_pass,
                                    [&](const SenderRule& r) { return FilterRules::matchName(r.name, gt.sender, gt.sender_len, &budget); });
@@ -119,6 +132,8 @@ CFilterVerdict CompanionFilter::checkGroupText(const uint8_t* data, int len, uin
 #ifndef DMC_NO_FILTER_BIG_RULES
   if (budget.cut) FilterStat::bump(_cnt.rules_cut);   // perhaps a match not found
 #endif
+  // only what is shown: an echo that a rule hid must not hide the real message
+  if (echo_key != 0) _echoes.remember(echo_key, now_ms);
   return CFilterVerdict::PASS;
 }
 
@@ -162,6 +177,15 @@ static void formatSummary(char* out, const Counters& c, bool enabled) {
   b.markTruncated("..");
 }
 
+static void formatEcho(char* out, uint16_t mins, uint32_t hidden) {
+  FilterStat::Buf b(out, CFILTER_REPLY_SIZE);
+  if (mins == 0) {
+    b.add("> Filter: echo off");
+  } else {
+    b.add("> Echo: max %um, hidden %lu", (unsigned)mins, (unsigned long)hidden);
+  }
+}
+
 #ifndef DMC_NO_FILTER_BIG_RULES
 static long pageFrom(const char* number) {
   long from;
@@ -195,6 +219,7 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
     } else if (strcmp(sub, "reset") == 0) {
       _prefs.reset();
       clearThrottles();
+      _echoes.clear();
       strcpy(reply, "> Filter: preferences reset");
       changed = true;
     } else if (strcmp(sub, "stats") == 0) {
@@ -203,6 +228,8 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
       sprintf(reply, "> Filter: malformed text scan %s", _prefs.malformed ? "on" : "off");
     } else if (strcmp(sub, "age") == 0) {
       FilterStat::formatStatsAge(reply, CFILTER_REPLY_SIZE, _cnt, _prefs.age_mins, MessageAge::clockSet(now_secs));
+    } else if (strcmp(sub, "echo") == 0) {
+      formatEcho(reply, _prefs.echo_mins, _cnt.echo);
     } else if (strcmp(sub, "path") == 0) {
       strcpy(reply, CFILTER_PATH_HELP);
     } else if (strcmp(sub, "sender") == 0 || strcmp(sub, "text") == 0) {
@@ -224,6 +251,8 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
       FilterStat::formatStatsMalformed(reply, CFILTER_REPLY_SIZE, _cnt);
     } else if (strcmp(arg, "age") == 0) {
       FilterStat::formatStatsAge(reply, CFILTER_REPLY_SIZE, _cnt, _prefs.age_mins, MessageAge::clockSet(now_secs));
+    } else if (strcmp(arg, "echo") == 0) {
+      formatEcho(reply, _prefs.echo_mins, _cnt.echo);
     } else if (strcmp(arg, "path") == 0) {
       FilterStat::formatPathList(reply, CFILTER_REPLY_SIZE, _prefs.path_block, &_cnt);
 #ifndef DMC_NO_FILTER_BIG_RULES
@@ -259,6 +288,17 @@ bool CompanionFilter::handleCommand(const char* command, char* reply, uint32_t n
       changed = true;
     } else {
       strcpy(reply, "> Filter: error <minutes> range is 1-10080, or off");
+    }
+
+  } else if (strcmp(sub, "echo") == 0) {
+    uint16_t mins;
+    if (MessageAge::parseMins(arg, &mins) && mins <= FILTER_ECHO_MAX_MINS) {
+      _prefs.echo_mins = mins;
+      if (mins == 0) _echoes.clear();
+      strcpy(reply, "> Filter: OK");
+      changed = true;
+    } else {
+      strcpy(reply, "> Filter: error <minutes> range is 1-1440, or off");
     }
 
   } else if (strcmp(sub, "path") == 0) {

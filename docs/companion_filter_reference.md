@@ -13,6 +13,7 @@ It filters on:
 * Message age (group text stamped more than N minutes in the past or future)
 * Blocked path prefixes (anything relayed by one specific repeater)
 * Sender name or message text of a group text (block, throttle, or dose)
+* Echoes: a message you already saw, sent again as a new packet
 
 The filter is **disabled by default**.
 
@@ -30,7 +31,7 @@ is simply not shown. The difference only matters with repeat enabled:
 | Reason | Verdict | Shown in the app | Repeated (repeat on) |
 | --- | --- | --- | --- |
 | malformed, age, path | **drop** (junk) | no | no |
-| sender, text | **hide** (personal) | no | yes |
+| sender, text, echo | **hide** (personal) | no | yes |
 
 Junk helps nobody, so it is not passed on. A sender or text rule is one user's
 taste: the message is hidden here, but still repeated for everyone else, so a
@@ -57,6 +58,9 @@ filter malformed on|off
 filter age
 filter age <minutes>|off
 
+filter echo
+filter echo <minutes>|off
+
 filter path list
 filter path add <hex>
 filter path remove <hex>
@@ -75,6 +79,7 @@ filter rules
 
 filter stats
 filter stats malformed|age|path|sender|text
+filter stats echo
 ```
 
 Every change is saved immediately.
@@ -118,6 +123,30 @@ Drops group text stamped more than this many minutes ago or ahead (1–10080, or
 `off`). Stale messages are what a misbehaving node replays hours later; stamps
 in the future are what a spammer uses to dodge the past-only check. Inactive while
 this node's clock is not set; companions usually get the time from the app.
+
+---
+
+# Echoes
+
+```text
+filter echo 60
+> Filter: OK
+filter echo
+> Echo: max 60m, hidden 12
+```
+
+Hides a channel message when the same sender name and text were already shown on that
+channel in the last so many minutes (1–1440, or `off`). Somebody who records messages
+and sends them again makes new packets of them, so the mesh does not see them as
+duplicates. Spaces at the ends of the name and the text do not count.
+
+* The first one is always shown, and after the window the next one too. Somebody, or a
+  bot, that repeats a message is shown once per window.
+* Only messages that were shown are remembered: the last 128 (32 on STM32), until a
+  restart. An echo of a message you never received is shown.
+* With no app connected, a full message queue drops its oldest channel messages. One that
+  was dropped there still counts as shown.
+* An echo does not use up what a rule with `secs` lets through.
 
 ---
 
@@ -210,12 +239,14 @@ Per topic:
 | --- | --- |
 | `filter stats malformed` | `> Blocked 3 [ short:0 time:2 empty:0 utf8:1 ]` |
 | `filter stats age` | `> Message age: max 60m, dropped 0` (or `> Filter: message age limit off`) |
+| `filter stats echo` | `> Echo: max 60m, hidden 12` (or `> Filter: echo off`) |
 | `filter stats path` | `A1B2: 12` per prefix, or `None` |
 | `filter stats sender` / `text` | `Bot*: 41` per rule, with `(pass N)` for throttle passes |
 
 The summary says `Hidden`, but its malformed, age and path counts are drops
 (see [Hidden or dropped](#hidden-or-dropped)); the wording is kept because
-tools parse it.
+tools parse it. For the same reason it does not count echoes: those have their own
+statistics.
 
 Counters live in RAM and restart at zero after a reboot. A message is counted
 once, even when several repeaters relay it, and a relayed copy of a message
@@ -248,6 +279,7 @@ so it never works with half a pattern. When it saves the file, those rules are g
 | `> Filter: command error` | unknown subcommand |
 | `> Filter: syntax error 'filter malformed <on \| off>'` | bad `malformed` argument |
 | `> Filter: error <minutes> range is 1-10080, or off` | bad `age` argument |
+| `> Filter: error <minutes> range is 1-1440, or off` | bad `echo` argument |
 | `> Filter: error path prefix is 2-8 hex digits` | bad path prefix |
 | `> Filter: error <pattern> max N chars` | sender pattern over 48, text pattern over 64 characters (15 and 23 on STM32) |
 | `> Filter: error <secs> range is 0-65535, <prob> range is 1-100` | bad rule arguments |

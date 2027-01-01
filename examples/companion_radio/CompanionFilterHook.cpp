@@ -93,7 +93,10 @@ bool MyMesh::dmcFilterFlood(mesh::Packet* packet) {
       int len = mesh::Utils::MACThenDecrypt(channels[i].secret, data, &packet->payload[PATH_HASH_SIZE],
                                             packet->payload_len - PATH_HASH_SIZE);
       if (len > 0) {
-        verdict = _cfilter.checkGroupText(data, len, getRTCClock()->getCurrentTime(), millis(), (uint8_t)random(100));
+        uint32_t channel;
+        memcpy(&channel, channels[i].secret, sizeof(channel));
+        verdict = _cfilter.checkGroupText(data, len, getRTCClock()->getCurrentTime(), millis(), (uint8_t)random(100),
+                                          channel);
         break;
       }
     }
