@@ -7,24 +7,137 @@ serial. Private messages and other channels are outside Sentinel's scope.
 
 **[Packet reference and CLI guide](packet-reference.md)** · [Tests and implementation](sentinel/README.md) · [DMC packet filter](docs/packet_filter_reference.md)
 
-Dynamic name review uses a fixed buffer and reports candidates without
-changing the score. Inspect it with `filter sentinel names profile`.
+## Which part do I need?
 
-### Start safely
+- **First-time operator** — [connect over USB](#first-connection) and check what is active.
+- **Investigating a log entry** — [read sample decisions](packet-reference.md#worked-examples) and [look up the detector](#all-20-detectors).
+- **Choosing a board** — [check measured memory use](#build-verification) and [build the matching firmware](#build-and-update).
+- **Evaluating the filter** — [compare blocking and review results](#sentinel-10-test-results).
 
-Sentinel boots in protect mode. On an isolated test board check the master
-filter, dry-run state and rule switches before forwarding traffic.
-Global dry-run affects all DMC rules. The review window never blocks on its own.
+Sentinel examines parsed Public group text on flood routes. It uses local receipt
+time, message content and the displayed name. It cannot verify the sender.
+If Sentinel drops a packet, only this repeater stops forwarding that copy.
+Other repeaters and independent Dutch MeshCore rules make their own decisions.
+
+## First connection
+
+1. Confirm that you have the **repeater** build for your exact board. A companion or phone app will not provide these commands.
+2. Connect a data-capable USB cable. Open the board's serial port in a terminal such as PuTTY at **115200 baud**. Close other programs using that port.
+3. Enter each line separately and press Enter. Omit the output prompt `>`.
+4. Save the replies before changing anything. These checks are read-only.
 
 ```text
 filter
 filter sentinel stats
 filter sentinel rules
 filter sentinel research
-filter sentinel reuse profile
+filter sentinel names profile
+filter sentinel score
 ```
 
-### Build and update
+A possible reply to the second command is shown below.
+
+```text
+> Sentinel protect filter=on dry=0 names=0 campaign=0 echo=0 repeat7d=0
+```
+
+Here the master filter is enabled, dry-run is off and Sentinel can reject
+eligible traffic. A zero counter simply means no matching event has been
+recorded in the current history. It says nothing about total radio traffic.
+
+**To observe on an isolated board**, enter `filter sentinel monitor` before
+connecting it to live traffic. Verify the mode with `filter sentinel stats`.
+Monitor applies only to Sentinel. Other Dutch MeshCore rules remain in force.
+Reboot restores Protect and all 20 switches. Check again after any reset.
+
+**Two similarly named commands** matter when checking results. The
+`names=` field in `stats` counts the original `name` detector. For learned
+name parts use `filter sentinel names profile`. The short `rules` display
+covers switches 1–16. Use `research` for 17–19 and the profile for 20.
+
+## All 20 detectors
+
+The original 19 switches are listed first. Dynamic name review is number 20.
+Use the exact spelling in the **Switch** column. For example, enter
+`filter sentinel names profile` to check number 20. A stem is the part of
+a display name left after removing trailing digits.
+
+| # | Switch | What can trigger it | Family | Points |
+|---:|---|---|---|---:|
+| 1 | `name` | A built-in display name stem followed by one to six digits | Name | 10 |
+| 2 | `campaign` | The number changes on a known stem and both messages contain campaign context within 24 hours | Name | 70 |
+| 3 | `echo` | A copy adds the same number of trailing spaces to both name and text within 30 minutes | Copy | 15 |
+| 4 | `repeat7d` | The contextual number change occurs within seven days | Name | 30 |
+| 5 | `dynamic` | A strict echo arrives within 20 minutes for one predecessor or 10 minutes for several | Copy | 55 |
+| 6 | `text_only` | Only the message gains trailing spaces within 30 minutes, with at least 12 bytes of text | Copy | 45 |
+| 7 | `exact` | A third identical name and message pair appears within 10 minutes | Copy | 10 |
+| 8 | `chain` | A strict echo follows a version already padded by at least two spaces on each field | Copy | 65 |
+| 9 | `role` | A known combination of role names and dialogue patterns matches | Name | 60 |
+| 10 | `template` | Text matches a built-in phrase fingerprint | Phrase | 45 |
+| 11 | `learned` | Three stems use the same normalized phrase of at least 24 bytes within a day | Phrase | 35 |
+| 12 | `timer` | Extra spaces and the delay between copies follow the timing model | Review | 0 |
+| 13 | `reviewed` | A phrase matches the compiled list during its validity period | Phrase | 45 |
+| 14 | `burst` | Copy activity involves at least two other stems within three minutes | Review | 0 |
+| 15 | `phrase` | Six consecutive words recur under two other stems within a day | Review | 0 |
+| 16 | `dialogue` | A message combines several conversational cues, such as a greeting and radio terms | Review | 0 |
+| 17 | `linked` | Language, copy and sequence or timing evidence occur together | Review | 0 |
+| 18 | `restart` | A previously observed signal family returns after at least an hour of silence | Review | 0 |
+| 19 | `reuse` | The same normalized message appears under two earlier different stems | Review | 0 |
+| 20 | `names` | Reused text arrives under a name made of recently learned components | Review | 0 |
+
+Only the strongest match in each scored family counts. Add the three family
+scores, up to 100. At 70 or above, Protect requests a drop. The eight review
+switches add context to the log without raising the score. A zero-point hit
+can accompany a scored hit on the same packet.
+
+## Sentinel 1.0 test results
+
+The [tested firmware revision](https://github.com/Joehoehoepi/MeshCore/commit/e44aa70c86a76cdb37bbcc241b2b4b1ebadb4f22)
+was replayed against **66,051 records per platform** with separate channel
+histories. The live filter targets Public. Of 18,199 unique Public messages,
+1,424 were labelled spam. Each percentage below uses those same 1,424 as
+its denominator. Twelve spam labels on other channels were outside scope.
+
+| Decision or analysis | Confirmed spam found | Recall |
+|---|---:|---:|
+| Protect threshold alone | 612 | 42.98% |
+| Protect or a role or reuse signal | 1,245 | 87.43% |
+| Above plus dynamic name review | 1,265 | 88.83% |
+| Desktop reference with a different history model | 1,294 | 90.87% |
+| Any signal on ESP32 | 1,315 | 92.35% |
+| Any signal on nRF52 | 1,312 | 92.13% |
+
+**Only the first row estimates automatic blocking by Sentinel.** The other
+rows are offline comparisons. There is no 88.83% mode to select. Adding
+dynamic names to the review set found 20 more confirmed cases and 121 more
+unclassified messages. Both platforms agreed on this set.
+
+The combined review set missed 159 confirmed cases and included 2,466
+unclassified messages. It matched none of 20 known normal or 63 tentative
+control messages. Treating every signal as a block would have caught seven
+known normal messages. Labels were selected retrospectively. Precision and
+the network-wide false positive rate remain unknown.
+
+### Build verification
+
+| Repeater | Static RAM used / available (bytes) | Flash used / available (bytes) |
+|---|---:|---:|
+| Heltec T114 | 103,444 / 235,520 (43.9%) | 570,068 / 815,104 (69.9%) |
+| Heltec V4 | 136,156 / 2,097,152 (6.5%) | 1,289,041 / 6,553,600 (19.7%) |
+| XIAO S3 WIO | 134,864 / 327,680 (41.2%) | 1,238,709 / 3,342,336 (37.1%) |
+
+All three PlatformIO builds passed. ELF memory totals and image checksums
+were verified. Sentinel itself occupies 42,056 bytes on nRF52 and 47,176
+bytes on ESP32, already included above. Available memory is the build
+environment's reported budget. Static usage cannot predict peak runtime
+memory or radio performance.
+
+Ten Python tests and the synthetic C++ checks passed. The replay preserved
+previous decisions with the new advisory bit masked out. The WASI compiler
+ignored the GCC-specific `noclone` attribute. These were offline tests,
+with no on-air validation.
+
+## Build and update
 
 Build from this checkout with PlatformIO. Select one matching environment.
 

@@ -1,6 +1,122 @@
-# Sentinel 1.0 packet reference
+# Sentinel 1.0 packet reference and CLI guide
 
 [Branch overview](README.md) · [Base filter reference](docs/packet_filter_reference.md)
+
+[Connect](#first-connection) · [Decisions](#will-the-repeater-forward-my-packet) · [Troubleshooting](#troubleshooting) · [Detector list](#all-20-detectors) · [Serial logs](#test-log)
+
+CLI means command-line interface. Type commands one line at a time.
+Replace placeholders such as `<rule>` with a switch from the table.
+
+## First connection
+
+1. Confirm that you have the **repeater** build for your exact board. A companion or phone app will not provide these commands.
+2. Connect a data-capable USB cable. Open the board's serial port in a terminal such as PuTTY at **115200 baud**. Close other programs using that port.
+3. Enter each line separately and press Enter. Omit the output prompt `>`.
+4. Save the replies before changing anything. These checks are read-only.
+
+```text
+filter
+filter sentinel stats
+filter sentinel rules
+filter sentinel research
+filter sentinel names profile
+filter sentinel score
+```
+
+A possible reply to the second command is shown below.
+
+```text
+> Sentinel protect filter=on dry=0 names=0 campaign=0 echo=0 repeat7d=0
+```
+
+Here the master filter is enabled, dry-run is off and Sentinel can reject
+eligible traffic. A zero counter simply means no matching event has been
+recorded in the current history. It says nothing about total radio traffic.
+
+**To observe on an isolated board**, enter `filter sentinel monitor` before
+connecting it to live traffic. Verify the mode with `filter sentinel stats`.
+Monitor applies only to Sentinel. Other Dutch MeshCore rules remain in force.
+Reboot restores Protect and all 20 switches. Check again after any reset.
+
+**Two similarly named commands** matter when checking results. The
+`names=` field in `stats` counts the original `name` detector. For learned
+name parts use `filter sentinel names profile`. The short `rules` display
+covers switches 1–16. Use `research` for 17–19 and the profile for 20.
+
+## Will the repeater forward my packet?
+
+Read the rows from top to bottom. This table describes Sentinel's decision
+only. A local drop means this repeater declines to relay that copy. Other
+repeaters can still forward it.
+
+| Conditions | Effect on this copy |
+|---|---|
+| DMC master off, Sentinel off or traffic outside scope | No Sentinel inspection |
+| Eligible packet with no matching signal | No Sentinel event line |
+| At least one match, total below 70 | `candidate`, no Sentinel drop |
+| Total at least 70, Monitor or global dry-run active | `would_block`, no Sentinel drop |
+| Total at least 70, Protect active, global dry-run off | `blocked`, Sentinel rejects forwarding |
+
+### Worked examples
+
+The following synthetic log lines illustrate the format. Each line is one
+observation, even when it contains several tags.
+
+```text
+SENTINEL,1800000001,000102030405ABFF,candidate,reuse|names|score=0
+SENTINEL,1800000002,000102030405ACFF,candidate,echo|dynamic|score=55
+SENTINEL,1800000003,000102030405ADFF,would_block,name|campaign|repeat7d|score=70
+SENTINEL,1800000004,000102030405AEFF,blocked,role|template|score=100
+```
+
+1. Reused text and learned name parts give two review signals. Both carry zero points.
+2. Echo and dynamic are in the same family. Only 55 counts, even though 15 plus 55 would reach the threshold.
+3. A campaign reaches 70 on its own. The other name signals cannot raise that family further. Check mode and dry-run to understand why the packet was allowed by Sentinel.
+4. Role and template come from different families. Their 60 and 45 points add up to 105, capped at 100.
+
+### Check one detector
+
+```text
+filter sentinel names profile
+> names enabled=1 hits=12 last=1800000020 runs=3 latest=5
+```
+
+This example shows an enabled switch, 12 observations in three runs and
+five hits in the latest run. The last match is a Unix timestamp in seconds.
+A gap over 30 minutes or a backwards clock starts another run. A run does
+not represent a unique sender. Several rules may count the same message.
+
+### Compare settings on a spare board
+
+1. Save the current settings and serial log. Check the master switch and clock.
+2. Select Monitor. If the master is off, first review the other DMC rules.
+   Enabling it can change what else the repeater relays.
+3. Capture a baseline with `filter sentinel score` and the selected rule's profile.
+4. For a controlled test, use `filter sentinel names off`. Verify
+   `enabled=0` with the profile command. This discards learned name history.
+5. Restore the switch with `filter sentinel names on`. Check for
+   `enabled=1` and allow the detector to learn again. Re-enabling a switch
+   cannot recover discarded history.
+6. Compare events over similar intervals. Count individual records once.
+   For a fair comparison use the same offline input on both passes.
+7. Restore the original mode and verify it. Use Protect on a live repeater
+   only after reviewing the expected drops and existing network policy.
+
+### Troubleshooting
+
+| Symptom | What to check |
+|---|---|
+| No prompt | Check the data cable, serial port and 115200 baud. Close any other serial monitor. |
+| Unknown command | Verify you installed the Sentinel repeater build and entered the whole command, including `filter`. |
+| Counters stay at zero | Check master and mode, then confirm parsed Public flood text reaches the node. A quiet receiver and a quiet channel look alike here. |
+| Only 16 switches appear | The CLI reply has limited space. Read `research` and `names profile` as well. |
+| High count rises but no block occurs | Read `stats` for Monitor or dry-run. High counts include simulated decisions. |
+| Name review misses a familiar name | Check for earlier matching text, learned parts, the clock and cache eviction. A familiar name alone is insufficient. |
+| Stored events stop on ESP32 | At 64 KiB the file stops growing. Save it before erasing. Serial output continues. |
+| Counters vanish after a restart | Histories are volatile. Check mode again. The ESP32 audit file has a separate lifetime. |
+| A normal message was flagged | Save the event, mode, switch profile and time. Check whether it was actually blocked. Redact identifying data before sharing a report. |
+
+For the latest replay and build figures see [Sentinel 1.0 test results](README.md#sentinel-10-test-results).
 
 ## Processing a packet
 
@@ -44,6 +160,41 @@ Names counts an exact case-insensitive ASCII stem (DeBaron, VluggeJapie, ClownBa
 
 Echo compares the exact sender and body after removing trailing ASCII spaces. Both must gain the same positive number of spaces within 1800 seconds. A 64-bit non-cryptographic fingerprint, receipt time and padding lengths occupy 16 bytes per entry. The oldest entry is replaced after 256 ESP or 128 nRF observations. High traffic shortens effective retention. A false match is possible. No claimed hop counts are used. Short greetings, names and quotes may be legitimate. Validate before enforcement.
 
+## All 20 detectors
+
+The original 19 switches are listed first. Dynamic name review is number 20.
+Use the exact spelling in the **Switch** column. For example, enter
+`filter sentinel names profile` to check number 20. A stem is the part of
+a display name left after removing trailing digits.
+
+| # | Switch | What can trigger it | Family | Points |
+|---:|---|---|---|---:|
+| 1 | `name` | A built-in display name stem followed by one to six digits | Name | 10 |
+| 2 | `campaign` | The number changes on a known stem and both messages contain campaign context within 24 hours | Name | 70 |
+| 3 | `echo` | A copy adds the same number of trailing spaces to both name and text within 30 minutes | Copy | 15 |
+| 4 | `repeat7d` | The contextual number change occurs within seven days | Name | 30 |
+| 5 | `dynamic` | A strict echo arrives within 20 minutes for one predecessor or 10 minutes for several | Copy | 55 |
+| 6 | `text_only` | Only the message gains trailing spaces within 30 minutes, with at least 12 bytes of text | Copy | 45 |
+| 7 | `exact` | A third identical name and message pair appears within 10 minutes | Copy | 10 |
+| 8 | `chain` | A strict echo follows a version already padded by at least two spaces on each field | Copy | 65 |
+| 9 | `role` | A known combination of role names and dialogue patterns matches | Name | 60 |
+| 10 | `template` | Text matches a built-in phrase fingerprint | Phrase | 45 |
+| 11 | `learned` | Three stems use the same normalized phrase of at least 24 bytes within a day | Phrase | 35 |
+| 12 | `timer` | Extra spaces and the delay between copies follow the timing model | Review | 0 |
+| 13 | `reviewed` | A phrase matches the compiled list during its validity period | Phrase | 45 |
+| 14 | `burst` | Copy activity involves at least two other stems within three minutes | Review | 0 |
+| 15 | `phrase` | Six consecutive words recur under two other stems within a day | Review | 0 |
+| 16 | `dialogue` | A message combines several conversational cues, such as a greeting and radio terms | Review | 0 |
+| 17 | `linked` | Language, copy and sequence or timing evidence occur together | Review | 0 |
+| 18 | `restart` | A previously observed signal family returns after at least an hour of silence | Review | 0 |
+| 19 | `reuse` | The same normalized message appears under two earlier different stems | Review | 0 |
+| 20 | `names` | Reused text arrives under a name made of recently learned components | Review | 0 |
+
+Only the strongest match in each scored family counts. Add the three family
+scores, up to 100. At 70 or above, Protect requests a drop. The eight review
+switches add context to the log without raising the score. A zero-point hit
+can accompany a scored hit on the same packet.
+
 ## Detector switches and scores
 
 Dynamic is a strict echo within 1200 seconds for one previous version or 600 seconds
@@ -83,7 +234,7 @@ within 24 hours, including the current one. Numeric suffixes are ignored.
 Both targets retain 128 recent distinct learned pairs. Disabling learned
 clears its own table. Shared echo and campaign history remain available.
 
-The twelfth switch, `timer`, is enabled at boot and observational. Use
+Switch 12, `timer`, is enabled at boot and observational. Use
 `filter sentinel timer` for the count and parameters, or `filter sentinel timer off`
 and `filter sentinel timer on` to change it. The detector reuses the 30-minute echo
 history. It selects the latest earlier second for the same sender and text without
@@ -105,6 +256,9 @@ new rules or revocations. Do not edit the generated SentinelReviewed.h by hand.
 Burst flags a strict echo, text-only copy or timer match when two other distinct
 name stems occur among the preceding eight such observations within 180 seconds.
 It uses raw evidence independently of the switches for those source signals.
+
+### Dynamic name review
+
 Dynamic name review (`names`) is enabled by default and adds no score.
 Use `filter sentinel names profile`, `filter sentinel names off` (forgets
 the window) or `filter sentinel names on`. This is separate from `name`.
@@ -156,6 +310,17 @@ starts a new run for that rule. Disabling a rule pauses its counters.
 Clear and reboot reset all profiles. Disabling phrase clears its ring.
 Burst contributes zero points. Use `on` to restore either switch.
 
+## Interpreting the latest replay
+
+With all switches enabled, 612 out of 1,424 labelled Public spam messages
+reached the threshold (42.98%). Taking the union of threshold, role,
+reuse and names hits raised review coverage to 1,265 (88.83%).
+To reproduce that grouping in a serial capture, count a line once if
+its score is at least 70 or its tags include `role`, `reuse` or `names`.
+Match complete tags so that `name` and `names` remain distinct.
+A log contains only hits. Calculating recall also needs an independent list
+of labelled messages, including missed ones. See the [complete results](README.md#sentinel-10-test-results).
+
 ## Test log
 
 Every nonzero Sentinel signal produces a serial CSV line at 115200 baud:
@@ -168,8 +333,8 @@ packets. No private traffic, public message plaintext, or claimed hops are logge
 
 On ESP32 only the same events are appended to a separate file capped at 64 KiB.
 The first events are retained until the cap, then only serial events continue.
-Use USB serial `sentinel log erase` before a new test and `sentinel log` to dump
-the stored events at the end. Use PuTTY session logging to save the CSV lines
+Use USB serial `sentinel log` to dump stored events. Save and verify the copy
+before using `sentinel log erase`, which permanently clears that file. Use PuTTY session logging to save the CSV lines
 on your computer; there is no need to leave a computer connected during an ESP
 test. The file survives resets, but detector state does not. On nRF52 use serial
 capture instead. Sentinel's counters remain available with `filter sentinel stats`.
