@@ -69,7 +69,7 @@ Levels (queue lengths, percentages, voltages) are INTEGER. Running totals added 
 | `.2.14.0` | Counter32 | Duplicate direct packets received |
 | `.2.15.0` | Counter32 | Total receive air time (seconds) |
 | `.2.16.0` | INTEGER | Transmit duty cycle over the last ~60 s (%) |
-| `.2.17.0` | INTEGER | Error flags since boot (bitmask: 1 packet pool full, 2 CAD timeout, 4 start-RX timeout, 8 radio watchdog fired) |
+| `.2.17.0` | INTEGER | Error flags since boot (bitmask: 1 packet pool full, 2 CAD timeout, 4 start-RX timeout, 8 node restarted by its watchdog, 16 radio watchdog fired). In `v1.19.0.1` and older, 8 means radio watchdog fired |
 
 ### MQTT (.3.x.0)
 
@@ -141,6 +141,20 @@ Packet filter drop totals since boot or the last `clear stats`. In dry-run mode 
 | OID | Type | Description |
 |---|---|---|
 | `.8.1.0` | INTEGER | Neighbours in the neighbour table (always 0 on room servers without PSRAM, which keep no table) |
+
+### Battery gate (.11.x.0, repeater only)
+
+Groups .9 and .10 belong to the companion firmware.
+
+| OID | Type | Description |
+|---|---|---|
+| `.11.1.0` | INTEGER | Battery gate enabled (1 yes, 0 no) |
+| `.11.2.0` | INTEGER | Relaying suspended because of a low battery (1 yes, 0 no) |
+| `.11.3.0` | INTEGER | Last battery reading (mV) |
+| `.11.4.0` | INTEGER | Voltage below which relaying stops (mV) |
+| `.11.5.0` | INTEGER | Voltage at which relaying starts again (mV) |
+| `.11.6.0` | Counter32 | How often relaying was suspended |
+| `.11.7.0` | Counter32 | Packets held back while suspended |
 
 ## Example Output
 

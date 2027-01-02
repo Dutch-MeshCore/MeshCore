@@ -180,7 +180,7 @@ See [MQTT_IMPLEMENTATION.md](../MQTT_IMPLEMENTATION.md#firmware-updates-ota) for
 
 ---
 
-### Discover neighbor scopes (MQTT observer, PSRAM only)
+### Discover neighbor scopes (MQTT observer)
 
 Refreshes the zero-hop neighbor table, then queries each neighbor for its region
 scopes and publishes the assembled table to the MQTT `neighbors` topic once.
@@ -2178,7 +2178,7 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 
 ---
 
-#### View or change periodic neighbors publishing (MQTT observer, PSRAM only)
+#### View or change periodic neighbors publishing (MQTT observer)
 **Usage:**
 - `get mqtt.neighbors`
 - `set mqtt.neighbors <auto|on|off>`
@@ -2215,7 +2215,7 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 
 ---
 
-#### View or change neighbors for one MQTT slot (MQTT observer, PSRAM only)
+#### View or change neighbors for one MQTT slot (MQTT observer)
 **Usage:**
 - `get mqtt<N>.neighbors`
 - `set mqtt<N>.neighbors <auto|on|off>`
@@ -2258,7 +2258,7 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 
 ---
 
-#### View or change the neighbors publish interval (MQTT observer, PSRAM only)
+#### View or change the neighbors publish interval (MQTT observer)
 **Usage:**
 - `get mqtt.neighbors.interval`
 - `set mqtt.neighbors.interval <hours>`
@@ -2268,7 +2268,7 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 
 **Default:** `24` (hours)
 
-> **Note:** Out-of-range values are rejected (not clamped). Requires a PSRAM board.
+> **Note:** Out-of-range values are rejected (not clamped). Requires a build with the neighbors feature (see above).
 
 ---
 

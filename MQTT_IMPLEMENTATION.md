@@ -9,22 +9,24 @@ that publishes the packets it hears to up to six MQTT brokers. For the companion
 You need the device, WiFi credentials, and a console: USB serial at 115200 baud, or a
 repeater admin login from the companion app.
 
-**1. Flash.** Use the [MeshCore Observer Flasher](https://observer.gessaman.com/): pick
-**MQTT Observer Firmware** and your device, then flash from Chrome or Edge. To build it
+**1. Flash.** Use the [DutchMeshCore Toolbox flasher](https://toolbox.dutchmeshcore.nl/#/flasher):
+pick the MQTT firmware and your device, then flash from Chrome or Edge. The files are also on
+[GitHub Releases](https://github.com/Dutch-MeshCore/MeshCore/releases). To build it
 yourself, see [Build Configuration](#build-configuration).
 
-**2. Set the radio** on a fresh flash. These must match the rest of your mesh:
+**2. Check the radio.** DMC builds start on the settings of the Dutch mesh (869.618 MHz, 62.5 kHz,
+SF8), so there is normally nothing to set. In another mesh, use the values of that mesh:
 
 ```bash
-set radio 910.525,62.5,7,5    # <freq_MHz>,<bw_kHz>,<sf>,<cr>
-set tx 22
+get radio
+set radio <freq_MHz>,<bw_kHz>,<sf>,<cr>
 ```
 
-**3. Set the identity:**
+**3. Set the identity.** `mqtt.iata` is the code of an airport near you:
 
 ```bash
 set name MyObserver
-set mqtt.iata SEA
+set mqtt.iata AMS
 set prv.key <64_hex_chars>    # optional: keep the identity of a node you are replacing
 ```
 
@@ -35,11 +37,13 @@ set wifi.ssid YourWiFiNetwork
 set wifi.pwd YourWiFiPassword
 ```
 
-**5. Optional settings:**
+**5. Optional settings.** Slots 1 to 3 already have a broker ([see below](#slots-and-memory-limits)),
+so add another one in slot 4. The timezone is `Europe/Amsterdam` unless you change it; published
+timestamps stay UTC either way.
 
 ```bash
-set mqtt3.preset meshmapper   # add a broker (slots 1 and 2 default to Let's Mesh US and EU)
-set timezone America/New_York # published timestamps stay UTC either way
+set mqtt4.preset meshmapper
+set timezone Europe/Brussels
 set repeat off                # receive-only observer
 ```
 
@@ -59,8 +63,8 @@ MQTT origin is the node name.
 Each of the six slots holds one preset:
 
 ```bash
-set mqtt3.preset meshmapper
-set mqtt3.preset none         # disable the slot
+set mqtt4.preset meshmapper
+set mqtt4.preset none         # disable the slot
 ```
 
 Broker address, transport, and credentials ship in the firmware. The **Extra setup**
@@ -72,8 +76,8 @@ that slot, see [Per-slot region codes](#per-slot-region-codes)).
 
 | Preset | Broker | Auth | Extra setup |
 |--------|--------|------|-------------|
-| `analyzer-us` | `wss://mqtt-us-v1.letsmesh.net:443/mqtt` | JWT | default slot 1 |
-| `analyzer-eu` | `wss://mqtt-eu-v1.letsmesh.net:443/mqtt` | JWT | default slot 2 |
+| `analyzer-us` | `wss://mqtt-us-v1.letsmesh.net:443/mqtt` | JWT | |
+| `analyzer-eu` | `wss://mqtt-eu-v1.letsmesh.net:443/mqtt` | JWT | |
 | `nz-analyzer` | `wss://meshcore-mqtt-1.baird.io:443` | JWT | |
 | `meshmapper` | `wss://mqtt.meshmapper.net:443/mqtt` | JWT | |
 | `meshrank` | `mqtts://meshrank.net:8883` | token in topic | `set mqttN.token <token>` |
@@ -87,8 +91,8 @@ that slot, see [Per-slot region codes](#per-slot-region-codes)).
 | `meshat.se` | `wss://meshcore-mqtt.meshat.se:443` | JWT | |
 | `eastidahomesh` | `mqtt://live.eastidahomesh.com:1883` | none | |
 | `coloradomesh` | `wss://mqtt.meshcore.coloradomesh.org:443` | JWT | |
-| `dutchmeshcore-1` | `wss://collector1.dutchmeshcore.nl:443/mqtt` | JWT | |
-| `dutchmeshcore-2` | `wss://collector2.dutchmeshcore.nl:443/mqtt` | JWT | |
+| `dutchmeshcore-1` | `wss://collector1.dutchmeshcore.nl:443/mqtt` | JWT | default slot 1 |
+| `dutchmeshcore-2` | `wss://collector2.dutchmeshcore.nl:443/mqtt` | JWT | default slot 2 |
 | `meshcore-ca-1` | `wss://mqtt1.meshcore.ca:443/mqtt` | JWT | |
 | `meshcore-ca-2` | `wss://mqtt2.meshcore.ca:443/mqtt` | JWT | |
 | `meshcore-fi` | `wss://mc-mqtt.meshcore.fi:443/` | JWT | |
@@ -124,7 +128,8 @@ that slot, see [Per-slot region codes](#per-slot-region-codes)).
 
 ### Slots and Memory Limits
 
-Fresh installs use `analyzer-us` in slot 1, `analyzer-eu` in slot 2, and `none` in 3-6.
+Fresh installs use `dutchmeshcore-1` in slot 1, `dutchmeshcore-2` in slot 2,
+`meshcore-analyzer-eu` in slot 3, and `none` in 4-6.
 
 - **With PSRAM:** all six slots can be active.
 - **Without PSRAM:** at most two TLS slots (`wss://` or `mqtts://`); each needs about 40 KB
@@ -135,7 +140,7 @@ Fresh installs use `analyzer-us` in slot 1, `analyzer-eu` in slot 2, and `none` 
 
 **Neighbors publication** (`WITH_MQTT_NEIGHBORS`) is on for every PSRAM board, and for the
 ESP32-S3 boards without PSRAM that set `-D MQTT_NEIGHBORS_WITHOUT_PSRAM=1` (Heltec V3/WSL3,
-RAK3112, Heltec Tracker v1.1/v2). Those builds cap the table at 20 entries and spend about
+Wireless Paper, Wireless Tracker V1/V1.1/V2). Those builds cap the table at 20 entries and spend about
 7.4 KB of static DRAM (9.6 KB on room servers) plus up to 13 KB per publish, from the same
 heap TLS uses. Classic ESP32 builds leave it off.
 
@@ -325,7 +330,7 @@ or the scheme's default.
 | `{iata}` | `mqttN.iata`, else `mqtt.iata` |
 | `{device}` | public key, 64 hex chars |
 | `{token}` | `mqttN.token` |
-| `{type}` | `status`, `packets`, `raw`, or `neighbors` |
+| `{type}` | `status`, `packets`, `raw`, `neighbors`, `filter`, or `config` |
 
 ### Per-slot region codes
 
@@ -408,6 +413,7 @@ set mqtt2.extras all
 | `get/set mqtt.interval <1-60>` | Status interval, minutes | 5 |
 | `get/set mqtt.neighbors auto\|on\|off` | Periodic neighbors publish (neighbors builds); `auto` only for presets that ask for it | auto |
 | `get/set mqtt.neighbors.interval <12-336>` | Neighbors interval, hours | 24 |
+| `get/set mqtt.filter.interval <60-600>` | Seconds between messages on the `filter` topic (repeaters) | 60 |
 | `get/set mqtt.config on\|off` | Publish the node config to the `config` topic | on (new installs) |
 | `get/set mqtt.breaker.interval <10-30>` | Minutes between retries once a slot stops reconnecting | 30 |
 | `get/set mqtt.selfheal on\|off` | Reboot when MQTT is stuck in a state only a reboot clears; `get` shows the last cause and count | off |
@@ -606,6 +612,7 @@ traffic and never forces a reconnect.
 | `meshcore/{IATA}/{PUBLIC_KEY}/packets` | Decoded packet with RF data |
 | `meshcore/{IATA}/{PUBLIC_KEY}/raw` | Raw packet hex |
 | `meshcore/{IATA}/{PUBLIC_KEY}/neighbors` | Zero-hop repeater neighbors with SNR, age, and scopes. QoS 0 |
+| `meshcore/{IATA}/{PUBLIC_KEY}/filter` | Packet filter drop counters, repeaters only. Only to slots whose `mqttN.extras` includes `filter` |
 | `meshcore/{IATA}/{PUBLIC_KEY}/config` | Non-sensitive node configuration. On by default on new installs |
 
 `{PUBLIC_KEY}` is 64 hex characters. MeshRank uses `meshrank/uplink/{token}/{PUBLIC_KEY}/<type>`.
@@ -834,8 +841,9 @@ normally after that.
 **A partition change usually erases settings** (WiFi, MQTT, name, admin password), so plan
 to reconfigure. A device coming from non-MeshCore firmware is always erased.
 
-To flash: use the [web flasher](https://observer.gessaman.com/), whose Download menu
-also has the merged, erase, and bootloader files, or:
+To flash: use the [Toolbox flasher](https://toolbox.dutchmeshcore.nl/#/flasher) or a file from
+[GitHub Releases](https://github.com/Dutch-MeshCore/MeshCore/releases) (`*-merged.bin` for a full
+flash), or build it:
 
 ```bash
 pio run -t mergebin -e LilyGo_T3S3_sx1262_repeater_observer_mqtt
@@ -856,10 +864,10 @@ node that already has `/mqtt.json`.
 
 | Macro | Default |
 |-------|---------|
-| `MQTT_DEFAULT_SLOT1_PRESET` … `SLOT6_PRESET` | `analyzer-us`, `analyzer-eu`, then `none` |
+| `MQTT_DEFAULT_SLOT1_PRESET` … `SLOT6_PRESET` | `dutchmeshcore-1`, `dutchmeshcore-2`, `meshcore-analyzer-eu`, then `none` |
 | `MQTT_DEFAULT_IATA` | blank |
-| `MQTT_DEFAULT_TIMEZONE` | blank |
-| `MQTT_DEFAULT_TIMEZONE_OFFSET` | `0` |
+| `MQTT_DEFAULT_TIMEZONE` | `Europe/Amsterdam` |
+| `MQTT_DEFAULT_TIMEZONE_OFFSET` | `1` |
 
 ```ini
 build_flags =

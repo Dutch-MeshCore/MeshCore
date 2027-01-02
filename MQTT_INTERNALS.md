@@ -65,7 +65,7 @@ scheduled time are expired at dequeue, so under throttle the queue holds only fr
 traffic and admin responses reach the trickle of TX budget. Non-observer builds keep
 the upstream pool behavior.
 
-### Neighbors publication path (PSRAM only)
+### Neighbors publication path
 
 Periodic neighbors publishing is gated on `WITH_MQTT_NEIGHBORS`
 (`defined(BOARD_HAS_PSRAM) && defined(MAX_NEIGHBOURS) && MAX_NEIGHBOURS > 0`,
