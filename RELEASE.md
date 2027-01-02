@@ -1,15 +1,11 @@
 # Releasing Firmware
 
-GitHub Actions is set up to automatically build and release firmware.
+DutchMeshCore firmware is released with the **DMC Firmware Release** button on GitHub: Actions → DMC
+Firmware Release → Run workflow. It checks out the right branch itself and creates a draft release,
+which you review and publish by hand.
 
-It will automatically build firmware when one of the following tag formats are pushed.
+See [Building a release](https://github.com/Dutch-MeshCore/MeshCore/blob/dmc-dev/dmc-docs/releases.en.md#building-a-release-maintainers)
+for the firmware sets, channels and options.
 
-- `companion-v1.0.0`
-- `repeater-v1.0.0`
-- `room-server-v1.0.0`
-
-> NOTE: replace `v1.0.0` with the version you want to release as.
-
-- You can push one, or more tags on the same commit, and they will all build separately.
-- Once the firmware has been built, a new (draft) GitHub Release will be created.
-- You will need to update the release notes, and publish it.
+Do not push the upstream tags (`companion-v1.0.0`, `repeater-v1.0.0`, `room-server-v1.0.0`): they do not
+make a DMC release.
