@@ -102,7 +102,7 @@ everyone on the network can ask for it, as an app on port 5000 always could.
 | Radio Settings | A list of countries with the settings that are used there, from the list of the MeshCore apps. "Own values" opens the frequency, bandwidth, spreading factor and coding rate. |
 | Default Region | The region that your messages carry, such as `nl-nh`. The name is enough: the key follows from it, as on a repeater. Names that start with `$` (private regions) are refused: repeaters cannot store a key for them yet. |
 | Message Filter | One choice of what to hide, see below. |
-| Filter Rules | Under Advanced: the [receive filter](companion_filter_reference.md) as a form, with counters. "My signatures" are rules with several conditions: a message is hidden only when all of them match. |
+| Filter Rules | Under Advanced: the [receive filter](companion_filter_reference.md) as a form, with counters. "My signatures" are rules with several conditions: a message is hidden only when all of them match. "Hide repeated messages" is [`filter echo`](companion_filter_reference.md#echoes): it helps only you and not the mesh, and it also hides a message that somebody sends again on purpose. |
 | Filter Templates | Ready-made filter settings, see below. |
 | Screen and Buzzer, GPS, Battery | Forms for the board itself, under Settings. The page asks for them when you open Settings and shows only what the radio answers. See below. |
 | Save and Restore | The settings of the radio as a file, see below. |

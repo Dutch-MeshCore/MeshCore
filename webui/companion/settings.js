@@ -643,7 +643,7 @@ function localCommands({fem, buzzer, screen} = {}) {
     ["filter stats malformed","Hidden as malformed"], ["filter stats age","Hidden by age"],
     ["filter stats path","Hidden by path"], ["filter stats sender","Hidden by sender"],
     ["filter stats text","Hidden by text"], ["filter malformed on","Hide malformed packets"],
-    ["filter malformed off","Keep malformed packets"], ["filter age ","Minutes, or off"],
+    ["filter malformed off","Keep malformed packets"], ["filter age ","Minutes, or off"], ["filter echo ","Minutes, or off"],
     ["filter path list","Blocked path hashes"], ["filter path add ","Block a path hash"],
     ["filter path remove ","Unblock a path hash"], ["filter sender list","Blocked senders"],
     ["filter sender add ","Block a sender"], ["filter sender remove ","Unblock a sender"], ["filter sender get ","One rule in full, 1 to 64"],
@@ -659,7 +659,7 @@ function localCommands({fem, buzzer, screen} = {}) {
     ["filter forged run ","Hops in a row, 2 to 8"], ["filter forged clear","Erase the made-up hops"],
     ["filter key list","Nodes with hidden adverts"], ["filter key add ","Hide the adverts of a node"],
     ["filter key remove ","Show the adverts of a node"], ["filter key clear","Erase the key rules"],
-    ["filter stats forged","Hidden by made-up hops"], ["filter stats key","Hidden adverts per node"],
+    ["filter stats forged","Hidden by made-up hops"], ["filter stats echo","Hidden as repeated"], ["filter stats key","Hidden adverts per node"],
     ["filter stats allow","Shown per allowed sender"],
     ["reboot","Restart the radio"], ["poweroff","Power off"], ["shutdown","Power off"]
   ];
