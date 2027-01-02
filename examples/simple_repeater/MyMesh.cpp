@@ -1807,6 +1807,10 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
 #endif
   } else if (memcmp(command, "clock mesh", 10) == 0 && (command[10] == 0 || command[10] == ' ')) {
     handleMeshClockCommand(&command[10], reply);
+#if defined(ESP32_PLATFORM)
+  } else if (sender_timestamp == 0 && (!strcmp(command, "sentinel log") || !strcmp(command, "sentinel log erase"))) {
+    Filter::sentinelLogCommand(_fs, !strcmp(command, "sentinel log erase"), reply);
+#endif
   } else if (memcmp(command, "filter", 6) == 0) {
     _filter.handleCommand(_fs, command, reply);
   } else if (handleBatGateCommand(command, reply)) {

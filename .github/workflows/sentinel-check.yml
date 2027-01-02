@@ -1,0 +1,23 @@
+name: Sentinel checks
+on:
+  push:
+    branches: [sentinel]
+  pull_request:
+    branches: [sentinel]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [heltec_v4_repeater, Heltec_t114_repeater]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash sentinel/test.sh
+      - run: pipx install platformio==6.1.18
+      - run: pio run -e ${{ matrix.board }} -j 2

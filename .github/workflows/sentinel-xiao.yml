@@ -1,0 +1,29 @@
+name: Sentinel XIAO S3 WIO
+on:
+  push:
+    branches: [sentinel]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash sentinel/test.sh
+      - run: pipx install platformio==6.1.18
+      - run: pio run -e Xiao_S3_WIO_repeater -t mergebin -j 2
+      - run: |
+          test -s .pio/build/Xiao_S3_WIO_repeater/firmware-merged.bin
+          mkdir -p dist
+          cp .pio/build/Xiao_S3_WIO_repeater/firmware-merged.bin dist/Sentinel-XIAO-S3-WIO-repeater-merged.bin
+          cd dist
+          sha256sum Sentinel-XIAO-S3-WIO-repeater-merged.bin > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sentinel-XIAO-S3-WIO-repeater
+          path: dist/
+          if-no-files-found: error

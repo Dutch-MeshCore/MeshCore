@@ -356,6 +356,9 @@ public:
     _guard.resetStats();
 #endif
   }
+#if defined(ESP32_PLATFORM)
+  static void sentinelLogCommand(FILESYSTEM* fs, bool erase, char* reply);
+#endif
   bool allowPacketForward(const mesh::Packet *packet);
   bool hasPriority(const mesh::Packet *packet);
   static bool srcHash(const mesh::Packet *packet, uint8_t *out);
