@@ -82,6 +82,7 @@ struct Counters {
   uint32_t whitelist = 0;                                // group texts on a channel not on the whitelist
   uint32_t path_later = 0;                               // relayed by `filter path first`: a blocked prefix only further on
   uint32_t forged = 0;                                   // channel floods that start with listed made-up hops
+  uint32_t echo = 0;                                     // group texts hidden by `filter echo`, companion only
 
 #ifndef DMC_NO_FILTER_BIG_RULES
   uint32_t rules_cut = 0;                                // messages on which a pattern ran out of steps

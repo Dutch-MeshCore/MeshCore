@@ -16,6 +16,7 @@
 #include "../simple_repeater/MessageContent.h"
 #include "../simple_repeater/PathBlock.h"
 #include "../simple_repeater/SenderRules.h"
+#include "EchoMemory.h"
 #include "SignatureRules.h"
 
 // DMC receive-side filter for the companion firmware. A companion does not
@@ -24,7 +25,7 @@
 //
 //   DROP  junk (malformed text, too old, via a blocked repeater, made-up hops):
 //         not shown, and not repeated either when the companion has repeat enabled.
-//   HIDE  personal taste (sender / text rules, signatures, adverts of one node): not shown,
+//   HIDE  personal taste (sender / text rules, signatures, echoes, adverts of one node): not shown,
 //         but still repeated, so one user's mute list never censors the mesh for
 //         others.
 //
@@ -62,6 +63,7 @@ public:
   ForgedPrefs forged;
   Signature signatures[SIGNATURE_COUNT] = {};
   bool dryrun = false;                                  // count what the rules match, hide nothing
+  uint16_t echo_mins = 0;                               // 0 = off
 
   CompanionFilterPrefs() : _sender(sender_rules, FILTER_SENDER_RULES), _text(text_rules, FILTER_TEXT_RULES),
 #ifndef DMC_NO_FILTER_BIG_RULES
@@ -204,6 +206,7 @@ protected:
     if (!write || FilterForged::count(forged) > 0 || forged.run != FILTER_FORGED_RUN_DEFAULT) def("forged", _forged);
     if (!write || Signatures::any(signatures)) def("sig", _sig);
     if (!write || dryrun) def("dryrun", dryrun);
+    if (!write || echo_mins != 0) def("echo", echo_mins);
   }
 };
 
@@ -214,6 +217,7 @@ class CompanionFilter {
   uint32_t _text_last[FILTER_TEXT_RULES];     // throttle state per text rule
   KeyRuleState _keys;                         // throttle state and counts per key rule
   uint32_t _sig_hits[SIGNATURE_COUNT] = {};   // messages each signature matched
+  EchoMemory _echoes;
   uint8_t _judged[CFILTER_JUDGED_COUNT][MAX_HASH_SIZE];
   uint8_t _judged_count = 0;
   uint8_t _judged_next = 0;
@@ -245,9 +249,10 @@ public:
 
   // `data` is a decrypted GRP_TXT plaintext (timestamp, flags, "Sender: text").
   // `roll` is a random 0..99 for the rules' probability. `packet` is the one it came in, for a signature
-  // that looks at the route.
+  // that looks at the route. `channel` tells channels apart for `filter echo`: the start of the key, since
+  // channels can share a hash byte.
   CFilterVerdict checkGroupText(const uint8_t* data, int len, uint32_t now_secs, uint32_t now_ms, uint8_t roll,
-                                const mesh::Packet* packet = nullptr);
+                                const mesh::Packet* packet = nullptr, uint32_t channel = 0);
 
   // True when this packet hash was judged recently; otherwise records it.
   // The caller lets such a copy through to the mesh's own duplicate check.
