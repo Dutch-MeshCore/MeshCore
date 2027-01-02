@@ -141,3 +141,14 @@ the stored events at the end. Use PuTTY session logging to save the CSV lines
 on your computer; there is no need to leave a computer connected during an ESP
 test. The file survives resets, but detector state does not. On nRF52 use serial
 capture instead. Sentinel's counters remain available with `filter sentinel stats`.
+## Sentinel 1.0 offline name review
+
+From the repository root run `python -B -m unittest sentinel.test_name_review`.
+The Python helper in [name_review.py](name_review.py) accepts sorted batches of
+receipt seconds, record ID, trusted channel label, display name and text.
+It emits IDs for human review and never changes the repeater's forwarding policy.
+Equal timestamps are evaluated before learning from that batch.
+
+Use a separate run per recording. This desktop tool keeps message history in
+memory for the duration of a run. Keep inputs private. The history is not
+sized for a microcontroller. Name components cannot authenticate a sender.
