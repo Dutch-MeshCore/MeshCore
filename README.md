@@ -1,3 +1,48 @@
+# MeshCore Sentinel 1.0
+
+This branch adds a local Public flood filter to the Dutch MeshCore repeater.
+It runs on ESP32 and nRF52 without a network service. Nineteen individually
+switchable detectors share a bounded history and report packet decisions over
+serial. Private messages and other channels are outside Sentinel's scope.
+
+**[Packet reference and CLI guide](packet-reference.md)** · [Tests and implementation](sentinel/README.md) · [DMC packet filter](docs/packet_filter_reference.md)
+
+### Start safely
+
+Sentinel boots in protect mode. On an isolated test board check the master
+filter, dry-run state and rule switches before forwarding traffic.
+Global dry-run affects all DMC rules. The review window never blocks on its own.
+
+```text
+filter
+filter sentinel stats
+filter sentinel rules
+filter sentinel research
+filter sentinel reuse profile
+```
+
+### Build and update
+
+Build from this checkout with PlatformIO. Select one matching environment.
+
+```sh
+pio run -e Heltec_t114_repeater
+pio run -e heltec_v4_repeater
+pio run -e Xiao_S3_WIO_repeater
+```
+
+For [MeshCore Flasher](https://flasher.meshcore.io/) custom firmware, use the
+T114 application DFU ZIP with a compatible bootloader. ESP32 application BINs
+require an existing compatible bootloader and partition layout. Keep erase
+disabled for application updates. Do not rename an application BIN to a
+merged image. Back up settings before updating. Serial flashing requires
+a supported browser and USB connection. No automatic catalog entry is implied.
+
+Sentinel 1.0 is the filter version. The underlying MeshCore version is tracked separately.
+The original project documentation follows below.
+
+---
+
 ## About MeshCore
 
 MeshCore is a lightweight, portable C++ library that enables multi-hop packet routing for embedded projects using LoRa and other packet radios. It is designed for developers who want to create resilient, decentralized communication networks that work without the internet.

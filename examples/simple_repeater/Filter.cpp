@@ -27,7 +27,7 @@ void Filter::sentinelLogCommand(FILESYSTEM* fs, bool erase, char* reply) {
   if (f) {
     Serial.println("event,time,packet_hash,decision,signals");
     while (f.available()) {
-      char line[128];
+      char line[224];
       size_t n = f.readBytesUntil('\n', line, sizeof(line)-1);
       if (n == 0) break;
       line[n] = 0;
@@ -43,7 +43,7 @@ static void logSentinel(const mesh::Packet* packet, unsigned signals, uint32_t n
   if (!signals) return;
   uint8_t hash[MAX_HASH_SIZE];
   packet->calculatePacketHash(hash);
-  char line[112];
+  char line[224];
   int n = SentinelLog::format(line, sizeof(line), now, hash, signals, sentinel.mode, dryrun);
   if (n <= 0 || size_t(n) >= sizeof(line)) return;
   Serial.print(line);
@@ -1015,6 +1015,10 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
 
 #if defined(ESP32_PLATFORM) || defined(NRF52_PLATFORM)
   if (n >= 2 && !strcmp(parts[1], "sentinel")) {
+    if (n == 4) {
+      sentinel.toggle(parts[2], parts[3], reply, FILTER_REPLY_SIZE);
+      return;
+    }
     sentinel.command(n == 2 ? "stats" : n == 3 ? parts[2] : "?", reply, FILTER_REPLY_SIZE,
                      _prefs.filter_enabled, _prefs.dryrun);
     return;
@@ -2196,7 +2200,14 @@ bool Filter::load(FILESYSTEM* fs) {
   _guard.setSalt(_rng_state ^ ((uint32_t)nextRandom() << 8) ^ ((uint32_t)nextRandom() << 24));
 #endif
 
-  if (fs == nullptr || !fs->exists(FILTER_PREFS_FILE)) return true;
+  if (fs == nullptr) return true;
+  if (!fs->exists(FILTER_PREFS_FILE)) {
+#if defined(ESP32_PLATFORM) || defined(NRF52_PLATFORM)
+    // Fresh install only. Never override a saved master switch or dry-run.
+    _prefs.filter_enabled = true;
+#endif
+    return true;
+  }
 
 #if defined(RP2040_PLATFORM)
   File file = fs->open(FILTER_PREFS_FILE, "r");
