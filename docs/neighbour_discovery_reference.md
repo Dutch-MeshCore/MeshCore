@@ -62,10 +62,12 @@ Enable or disable automatic publishing:
 
 ```text
 get mqtt.neighbors
-set mqtt.neighbors <on|off>
+set mqtt.neighbors <auto|on|off>
 ```
 
-**Default:** `off`.
+**Default:** `auto`: publish only to slots whose preset asks for it. `on` publishes to every slot,
+`off` stops it for all of them. With `auto` or `on` you can also decide per slot:
+`set mqtt<N>.neighbors <auto|on|off>`.
 
 When enabled, each cycle first runs a 60-second zero-hop refresh (equivalent to `discover.neighbors`), then queries the refreshed table for scopes and publishes when the scope-query phase completes. The setting is read live by the mesh loop - no restart is required, and enabling it triggers a discovery on the next pass.
 
@@ -96,7 +98,7 @@ nbr: <next>/<last>
 meshcore/{IATA}/{DEVICE_PUBLIC_KEY}/neighbors
 ```
 
-The table is published to **every configured slot's** `neighbors` topic at QoS 0, retained only where the broker preset allows it. MeshRank slots use `meshrank/uplink/{token}/{DEVICE_PUBLIC_KEY}/neighbors` instead.
+Periodic publishing goes to the slots that `mqtt.neighbors` and `mqtt<N>.neighbors` allow, on their `neighbors` topic at QoS 0, retained only where the broker preset allows it. MeshRank slots use `meshrank/uplink/{token}/{DEVICE_PUBLIC_KEY}/neighbors` instead.
 
 ## Message Format
 
@@ -144,8 +146,8 @@ Field notes:
 
 | Board class | Neighbour discovery |
 | ----------- | ------------------- |
-| PSRAM (Heltec V3/V4, Station G2/G3, T-Beam Supreme, …) | Compiled in; full table |
-| Non-PSRAM (Heltec Wireless Tracker v1.1/v2, …) | Only when built with `MQTT_NEIGHBORS_WITHOUT_PSRAM`; capped at 20 neighbours per pass, sets `truncated` |
+| PSRAM (Heltec V4, Station G2/G3, RAK3112, T-Beam Supreme, …) | Compiled in; full table |
+| Non-PSRAM (Heltec V3, WSL3, Wireless Paper, Wireless Tracker V1/V1.1/V2) | Only when built with `MQTT_NEIGHBORS_WITHOUT_PSRAM`; capped at 20 neighbours per pass, sets `truncated` |
 | Non-observer / feature not compiled in | `Err - neighbors not enabled in this build` |
 
 ---
@@ -154,7 +156,7 @@ Field notes:
 
 * Neighbour discovery is an **observer** feature, gated on the build - check `get mqtt.neighbors` before relying on it.
 * `discover.neighbors` only refreshes the local zero-hop table; `discover.scopes` refreshes **and publishes** once.
-* Periodic publishing defaults to `off`; enable it with `set mqtt.neighbors on` and tune the cadence with `set mqtt.neighbors.interval <12-336>`.
-* The table is published to every configured broker slot's `neighbors` topic.
+* Periodic publishing defaults to `auto`; send it to every slot with `set mqtt.neighbors on` and tune the cadence with `set mqtt.neighbors.interval <12-336>`.
+* Which broker slots get the table depends on `mqtt.neighbors`, `mqtt<N>.neighbors` and the preset.
 * Always compare `neighbors.length` against `total_neighbors`, and treat `heard_secs_ago: null` as *unknown*.
 * Non-PSRAM builds cap the pass at 20 neighbours and flag it with `truncated`.
