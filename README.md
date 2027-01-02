@@ -1,3 +1,21 @@
+> ## DutchMeshCore (DMC) firmware
+>
+> This is the DutchMeshCore fork of [meshcore-dev/MeshCore](https://github.com/meshcore-dev/MeshCore):
+> repeater firmware with a packet filter, MQTT observer firmware and companion firmware for the
+> Dutch mesh. Do you want to use it?
+>
+> - **Flash it**: [Toolbox flasher](https://toolbox.dutchmeshcore.nl/#/flasher), or download from
+>   [Releases](https://github.com/Dutch-MeshCore/MeshCore/releases)
+> - **Set it up**: [DMC docs](https://github.com/Dutch-MeshCore/MeshCore/blob/dmc-dev/dmc-docs/index.en.md)
+>   ([Nederlands](https://github.com/Dutch-MeshCore/MeshCore/blob/dmc-dev/dmc-docs/index.md),
+>   [Deutsch](https://github.com/Dutch-MeshCore/MeshCore/blob/dmc-dev/dmc-docs/index.de.md)) and the
+>   [Toolbox](https://toolbox.dutchmeshcore.nl)
+> - **Report a problem**: [issues of this repository](https://github.com/Dutch-MeshCore/MeshCore/issues)
+> - **Contribute**: open pull requests against `dmc-dev`, not `dev`
+>
+> The text below comes from the original project. Its flasher, `dev` branch and issue tracker are
+> for the official MeshCore firmware, not for DMC.
+
 ## About MeshCore
 
 MeshCore is a lightweight, portable C++ library that enables multi-hop packet routing for embedded projects using LoRa and other packet radios. It is designed for developers who want to create resilient, decentralized communication networks that work without the internet.

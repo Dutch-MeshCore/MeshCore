@@ -6,6 +6,9 @@ CLI-referentie zie
 en
 [`docs/packet_filter_reference.md`](https://github.com/Dutch-MeshCore/MeshCore/blob/dmc-dev/docs/packet_filter_reference.md).
 
+Deze pagina beschrijft de stabiele versie, tenzij er **dev** bij staat. Die twee documenten beschrijven
+de nieuwste dev-build: geeft een commando een fout, kijk dan met `ver` welke versie je draait.
+
 ## Packet filter
 
 `filter ...` (alleen repeater). Standaard **uit**. Direct-routed pakketten en
@@ -42,9 +45,13 @@ ACL-contactpakketten worden overgeslagen. De status wordt bewaard in `/filter_pr
   dat kanaal, of op elk kanaal als er geen is opgegeven)
 - `filter snr <dB>|off` (-30 tot 20; floods die zwakker binnenkomen niet doorsturen)
 - `filter age <minuten>|off` (1-10080; groepsberichten op Public en gevolgde kanalen die ouder zijn
-  dan dit worden gedropt, volgens de klok van de repeater; doet niets zolang de klok niet is gezet)
+  dan dit, of evenveel in de toekomst liggen, worden gedropt, volgens de klok van de repeater; doet niets zolang de klok niet is gezet)
 - `filter stats <topic>` met topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|allow|age|snr`
   (`air` = geschatte bespaarde zendtijd)
+- **dev**: `filter whitelist`, `filter key`, `filter forged` (ook `dm`), `filter air`, `filter flow`, `filter loop`,
+  `filter multipart`, `filter hops unscoped`, `filter advert time`, `filter path first`, `filter rules` en
+  `filter help <groep>`. Ook: 16 pad-prefixen, en tot 64 afzender- en 64 tekstregels van 48 en 64 tekens
+  (stabiel: 8 van elk, 15 en 23 tekens)
 
 ### Pakkettypes
 
@@ -67,11 +74,13 @@ directe berichten worden nooit gefilterd. Opgeslagen in `/cfilter.json`. Zie
 - `filter`: status en totalen per reden
 - `filter help` / `filter on` / `filter off` / `filter reset`
 - `filter malformed on|off` (foute tijdstempel, lege tekst of ongeldige UTF-8, op elk kanaal dat je hebt)
-- `filter age <minuten>|off` (1-10080; groepsberichten ouder dan dit)
+- `filter age <minuten>|off` (1-10080; groepsberichten ouder dan dit, of evenveel in de toekomst)
 - `filter path list|add|remove <hex>` (max. 8; adverts en groepsverkeer via die repeater)
 - `filter sender add <naam> [secs] [prob]` / `remove` / `list` (max. 8; `Bot*` = prefix)
 - `filter text add <patroon> [secs] [prob]` / `remove` / `list` (max. 8; `^` = begin van het bericht, `\s` = spatie)
 - `filter stats malformed|age|path|sender|text`
+- **dev**: `filter dryrun`, `filter allow`, `filter key`, `filter forged`, `filter echo`, `filter path first` en
+  `filter rules`
 
 Met repeat aan worden malformed/age/path-berichten ook niet doorgestuurd; sender/text-regels
 verbergen een bericht alleen voor jou en het wordt nog steeds doorgestuurd voor anderen.
@@ -128,6 +137,25 @@ DMC voegde `auto` toe en veranderde de standaard van 50% naar `auto`.
   verouderde upstream-mechanisme).
 - `get dutycycle`: toont de huidige instelling.
 
+## Andere repeater-commando's
+
+Alles hieronder staat standaard **uit** en zit sinds `v1.19.0.1` in de stabiele repeater. Uitleg en
+voorbeelden staan in
+[`docs/cli_commands.md`](https://github.com/Dutch-MeshCore/MeshCore/blob/dmc-dev/docs/cli_commands.md).
+
+- **Klok uit het mesh**: `clock mesh on|off`, `clock mesh quorum <3-16>`, `clock mesh window <10-3600>`,
+  `clock mesh timeout <10-1440>`, `clock mesh` (status). Zet de klok van een repeater zonder gps of
+  internet met de tijd uit adverts.
+- **Accubewaking**: `set bat.gate on|off`, `set bat.gate.cut <mV>`, `set bat.gate.resume <mV>`,
+  `get bat.gate.status`. Stopt met doorsturen bij een lage accuspanning (standaard 3400 mV) en begint
+  vanzelf weer (3600 mV).
+- **Zuiniger ontvangen**: `set radio.rxps off|1|2|3`, alleen SX1262, SX1268 en LLCC68.
+- **Kloksnelheid**: `set cpu.freq default|80|160|240`, alleen ESP32. Een observer weigert `80`.
+- **Tweede preset**: `radio2 ...`. De repeater luistert af en toe kort op een andere preset. Dit is geen
+  brug tussen twee netwerken: er is maar één radio.
+- **Opdrachten voor veel repeaters tegelijk**: `fleet ...`, zie
+  [`docs/fleet_reference.md`](https://github.com/Dutch-MeshCore/MeshCore/blob/dmc-dev/docs/fleet_reference.md).
+
 ## Observer / MQTT
 
 Alleen op ESP32 observer-builds.
@@ -143,7 +171,7 @@ Alleen op ESP32 observer-builds.
   `config`-topic, opgeslagen in `/mqtt.json`), `set mqtt.filter.interval <60-600>`,
   `set mqtt.neighbors <auto|on|off>` (standaard `auto`: alleen naar slots waarvan de preset
   erom vraagt), `set mqtt<N>.neighbors <auto|on|off>` (per slot) en
-  `set mqtt.neighbors.interval <uren>` (alleen met PSRAM)
+  `set mqtt.neighbors.interval <uren>` (niet op klassieke ESP32-boards zoals Heltec V2 en T-Beam)
 - **Herverbinden en self-heal**: `set mqtt.breaker.interval <10-30>` (minuten tussen pogingen
   zodra een slot niet meer herverbindt; standaard 30), `set mqtt.selfheal <on|off>` (herstart
   als MQTT vastzit in een toestand die alleen een herstart oplost; standaard `off`)
@@ -155,6 +183,13 @@ Alleen op ESP32 observer-builds.
   ThinkNode M7-Ethernet-builds), `get link.dns` (actieve DNS-resolvers en gateway)
 - **Advertcontrole**: `set mqtt.advert.verify <on|off>` / `get mqtt.advert.verify`
   (publiceer geen adverts waarvan de handtekening niet klopt; standaard `off`)
+- **Per broker**: `set mqtt<N>.filter <all|none|lijst>` (welke pakkettypes),
+  `set mqtt<N>.extras <none|filter|config|all>` (of het slot de topics `filter` en `config` krijgt)
+- **Meldingen**: `set alert on|off`, `set alert.hashtag <naam>` of `set alert.psk <32 hex>`, `alert test`
+  (bericht op een eigen kanaal als wifi of een broker lang wegvalt; standaard `off`)
+- **SNMP**: `set snmp on|off`, `set snmp.community <tekst>` (daarna herstarten; standaard `off`)
+- **Webpaneel en updates**: `start webconfig [ap]` / `stop webconfig`, `ota check`, `ota update`, `ota branch`,
+  zie [Webpaneel](web-panel.md)
 - **Handmatige OTA**: `stop ota` (stopt een inactieve `start ota`-webserver en geeft
   poort 80 vrij; weigert tijdens een upload)
 
@@ -165,6 +200,6 @@ Gepubliceerde topics (suffixen op een gemeenschappelijk prefix): `status`, `pack
 
 De [Companion Observer](releases.md#companion-observer) kent dezelfde wifi-, MQTT-, NTP-,
 netwerk- en diagnose-opdrachten, via de seriële USB-console, de opdrachtregel in de app en
-remote admin, plus het [companionfilter](#companion-filter). Hij weigert `ota ...` en
-`set mqtt.selfheal`; SNMP, storingsmeldingen, het webportaal en buurpublicatie zitten er niet
+remote admin, plus het [companionfilter](#companion-filter). Dev-builds kennen ook
+`ota check`, `ota update` en `ota branch`; `v1.19.0` en ouder niet. Hij weigert `set mqtt.selfheal`; SNMP, storingsmeldingen, het webportaal en buurpublicatie zitten er niet
 in.

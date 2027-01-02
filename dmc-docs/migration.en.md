@@ -34,7 +34,7 @@ Then pick a broker preset and reboot the device.
 ## Verify
 
 ```text
-get wifi.status
+get link.status
 get mqtt.status
 ```
 
@@ -52,8 +52,8 @@ firmware reads meshcomod's settings once and stores them in its own format.
   the boot selector as well, or the device keeps booting meshcomod:
 
 ```text
-esptool.py --chip esp32s3 erase_region 0xe000 0x2000
-esptool.py --chip esp32s3 write_flash 0x10000 <firmware>.bin
+esptool.py erase_region 0xe000 0x2000
+esptool.py write_flash 0x10000 <firmware>.bin
 ```
 
 - Data that meshcomod keeps on an SD card (Launcher installs) is not picked up.

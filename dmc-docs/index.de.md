@@ -21,7 +21,9 @@ Siehe [Releases](releases.md).
 
 Beginne bei [Boards](boards.md), um Hardware zu wählen, flashe über
 [Releases](releases.md), [migriere](migration.md) ein vorhandenes Gerät und
-konfiguriere es über das [Webpanel](web-panel.md).
+konfiguriere es über die serielle Konsole oder mit der
+[Toolbox](https://toolbox.dutchmeshcore.nl). Ein Observer hat auch ein
+[Webpanel](web-panel.md).
 
 ## Entwicklerhinweise
 
@@ -33,9 +35,9 @@ die DMC zusätzlich zu Upstream bereitstellt, stehen in [Custom CLI](custom-cli.
 DutchMeshCore ist ein reiner Downstream-Fork von
 [meshcore-dev/MeshCore](https://github.com/meshcore-dev/MeshCore). Änderungen fließen von
 Upstream ein, nie umgekehrt. Der Basis-Branch ist `dmc-dev`, aktuell mit der
-Upstream-Firmware `v1.18.0` synchronisiert (Quellversion `v1.18.0.01`). Builds melden
-zum Beispiel `v1.18.0-dutchmeshcore.nl-<hash>`; Dev-Builds tragen eine Kanalmarkierung:
-`v1.18.0-dev-dutchmeshcore.nl-<hash>`. Diese Seite dokumentiert die
+Upstream-Firmware `v1.19.0` synchronisiert. Die aktuelle DMC-Version ist `v1.19.0.1`. Builds
+melden zum Beispiel `v1.19.0.1-dutchmeshcore.nl-<hash>`; Dev-Builds tragen eine
+Kanalmarkierung: `v1.19.0.1-dev-dutchmeshcore.nl-<hash>`. Diese Seite dokumentiert die
 DMC-Ergänzungen; allgemeine MeshCore-Konzepte findest du im Upstream-Projekt.
 
 ## DutchMeshCore-Verweise

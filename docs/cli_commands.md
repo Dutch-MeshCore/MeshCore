@@ -12,6 +12,7 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 - [Information](#info)
 - [Packet Filter](#packet-filter-repeater-only)
 - [Fleet Jobs](#fleet-jobs-repeater-only)
+- [Second Preset: radio2](#second-preset-radio2-repeater-only)
 - [Companion Receive Filter](#companion-receive-filter-companion-only)
 - [Companion Packet Log](#companion-packet-log-companion-only)
 - [Companion SNMP, OTA and MAC](#companion-snmp-ota-and-mac-companion-only)
@@ -121,6 +122,7 @@ Lets a repeater without GPS, NTP or a battery-backed clock set its clock from th
 
 **ESP32 repeaters, room servers and sensors:** this opens an update page, and the reply shows its address: `Started: http://192.168.4.1/update`.
 
+- **In DMC `v1.19.0.1` and older the page has no password**: anyone on the same network or hotspot can upload firmware. The login below is in dev builds after that version.
 - The page asks for a login: user `admin` and the admin password. Without an admin password the reply is `Error: set an admin password first` and the page does not open.
 - Change the factory password first (`password <new password>`). Use a long one with plain ASCII characters only.
 - A password changed while the page is open counts from the next `start ota`.
@@ -286,6 +288,8 @@ The packet filter drops flood (multi-hop) packets that exceed configurable limit
 
 Find more information in [packet_filter_reference.md](packet_filter_reference.md)
 
+These sections describe the latest dev build. Not every command is in the stable version: see [Stable and dev builds](packet_filter_reference.md#stable-and-dev-builds).
+
 Configuration and statistics are kept apart: `filter <setting>` shows and changes a setting, `filter stats <topic>` reports what that setting dropped.
 
 **STM32 repeaters** (wio-e5, wio-e5-mini, RAK3x72, Tiny Relay, Nucleo WL55JC) leave out `filter flow`, `filter whitelist`, `filter advert time`, `filter hops unscoped`, `filter multipart`, `filter watch`, `filter allow`, `filter path first`, `filter key`, `filter forged` and `filter air` for lack of flash; those reply `> Filter: <name> not supported on this board`. See [STM32 repeaters](packet_filter_reference.md#stm32-repeaters-256-kb-flash).
@@ -295,7 +299,7 @@ Configuration and statistics are kept apart: `filter <setting>` shows and change
 ### Enabling and resetting
 **Usage:**
 - `filter help` — the core commands and the help groups
-- `filter help <group>` — one group's settings and their `filter stats` topics; groups: `limits` (hops, rate, snr, age, advert, multipart, flow, air), `route` (path, loop, hash, key, forged), `channels` (channel, whitelist, watch), `content` (sender, text, allow, malformed)
+- `filter help <group>` — one group's settings and their `filter stats` topics; groups: `limits` (hops, rate, snr, age, advert, multipart, flow, air), `route` (path, loop, hash, key, forged), `channels` (channel, whitelist, watch), `content` (sender, text, rules, allow, malformed)
 - `filter on`
 - `filter off`
 - `filter reset` — restore the default settings (counters are not affected)

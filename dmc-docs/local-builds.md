@@ -45,9 +45,9 @@ pio device monitor --port <PORT> --baud 115200
 
 ## Release-achtige builds
 
-`build.sh` maakt gemerkte artefacten. Met `FIRMWARE_VERSION=v1.18.0` meldt de node
-`v1.18.0-dutchmeshcore.nl-<hash>` in `ver`, of `v1.18.0-dev-dutchmeshcore.nl-<hash>` met
-`DMC_CHANNEL=dev`. De bestandsnaam blijft `<env>-v1.18.0-<hash>.bin`.
+`build.sh` maakt gemerkte artefacten. Met `FIRMWARE_VERSION=v1.19.0.1` meldt de node
+`v1.19.0.1-dutchmeshcore.nl-<hash>` in `ver`, of `v1.19.0.1-dev-dutchmeshcore.nl-<hash>` met
+`DMC_CHANNEL=dev`. De bestandsnaam blijft `<env>-v1.19.0.1-<hash>.bin`.
 
 ## Firmwaresets
 
@@ -58,12 +58,12 @@ de branch die de envs heeft:
 | --- | --- | --- |
 | `bash build.sh build-dmc-repeater-firmwares` | `dmc-dev`, `dmc-dev-packetlog` | elke `*_repeater` |
 | `bash build.sh build-room-server-firmwares` | `dmc-dev` | elke `*_room_server` |
-| `bash build.sh build-companion-firmwares` | `dmc-dev` | elke companion |
+| `bash build.sh build-companion-firmwares` | `dmc-dev` | elke `*_companion_radio_usb` en `*_companion_radio_ble` (bouw wifi per board met `build-firmware`) |
 | `bash build.sh build-repeater-mqtt-firmwares` | `dmc-observer-dev` | elke `*_repeater_observer_mqtt` |
 | `bash build.sh build-room-server-mqtt-firmwares` | `dmc-observer-dev` | elke `*_room_server_observer_mqtt` |
 | `bash build.sh build-companion-observer-firmwares` | `dmc-observer-dev` | elke `*_companion_observer_wifi` |
 
-Companion Observer-builds melden `v1.18.0-dutchmeshcore.nl-comp-obs-<hash>`. Voor
+Companion Observer-builds melden `v1.19.0.1-dutchmeshcore.nl-comp-obs-<hash>`. Voor
 observer-targets downloadt `build.sh` eerst de mbedTLS-bibliotheken met kleinere TLS-buffers
 (`scripts/fetch_mbedtls_4k.sh`, vastgepind op SHA-256), dus de eerste build heeft internet
 nodig.
@@ -73,7 +73,7 @@ Om een set zonder GitHub-runners als concept-pre-release te publiceren, gebruik 
 
 ```bash
 GITHUB_TOKEN=... bash scripts/publish-release.sh \
-  build-companion-observer-firmwares v1.18.0 dmc-companion-observer-v1.18.0 "DMC Companion Observer Firmware v1.18.0"
+  build-companion-observer-firmwares v1.19.0.1 dmc-companion-observer-v1.19.0.1 "DMC Companion Observer Firmware v1.19.0.1"
 ```
 
 Controleer het concept op GitHub en publiceer het met de hand. De gewone weg is de

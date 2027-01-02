@@ -34,7 +34,7 @@ Kies daarna een broker-preset en herstart het apparaat.
 ## Controleren
 
 ```text
-get wifi.status
+get link.status
 get mqtt.status
 ```
 
@@ -52,8 +52,8 @@ start leest de DMC-firmware de meshcomod-instellingen één keer en slaat ze op 
   app-slot. Wis dan ook de bootkeuze, anders blijft het apparaat meshcomod starten:
 
 ```text
-esptool.py --chip esp32s3 erase_region 0xe000 0x2000
-esptool.py --chip esp32s3 write_flash 0x10000 <firmware>.bin
+esptool.py erase_region 0xe000 0x2000
+esptool.py write_flash 0x10000 <firmware>.bin
 ```
 
 - Gegevens die meshcomod op een SD-kaart bewaart (Launcher-installaties) worden niet overgenomen.
