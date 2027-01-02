@@ -94,7 +94,7 @@ their current stays the same.
 - **Noise floor.** Each RSSI read has to wait for the next listen window, so with `rxps` on
   the noise floor is measured in one ~30 ms burst of continuous receive every
   60 s instead of continuously (`RXPS_NOISE_FLOOR_INTERVAL_MS`). The floor in
-  `get stats` updates more slowly.
+  `stats-radio` (serial only) updates more slowly.
 - **`int.thresh` and `cad`.** Both still work. Before each transmit the radio
   is woken and listens again, so the RSSI or CAD check runs on a live receiver.
 - **Weak signals.** Detection with only `m` symbols has less margin near the
@@ -133,14 +133,14 @@ Estimated ESP32-S3 module current with the radio idle and WiFi/BLE off
 
 With `powersaving on`, the CPU sleeps most of the time and the clock matters
 less. Without it, the clock is the largest knob. A lower clock makes packet
-processing take longer. 80 MHz is fine for repeating, but the web/WiFi
-features of observer builds are slower.
+processing take longer. 80 MHz is fine for repeating. Observer builds
+refuse 80 MHz, because secure broker connections then time out; use 160 there.
 
 ## Toward single-digit mA on an ESP32 repeater
 
 1. `powersaving on`: the CPU light-sleeps between packets.
 2. `set radio.rxps 2` (at SF7/8, with v1.16+ neighbours): radio from ~4.6 to ~2 mA.
-3. `set cpu.freq 80` on boards that are built at 240 MHz.
+3. `set cpu.freq 80` on boards that are built at 240 MHz (not on observers, see above).
 4. Board losses (LDO quiescent current, LEDs, the display, a USB-serial chip)
    set the floor. Measure the whole board before and after.
 

@@ -1,7 +1,8 @@
 # Repeater API
 
 The DMC "API" is the repeater/observer CLI, reachable over several transports. There is
-**no REST `/api/*` interface** in DMC.
+**no public REST API**. The web panel of an observer uses `/api/*` addresses itself; those are
+internal and can change with any version.
 
 ## What it is
 
@@ -12,7 +13,8 @@ CLI.
 ## Transports
 
 - **USB serial** at 115200 baud.
-- **TCP CLI on port 23** for `_ethernet` builds (RAK4631). Status via `eth.status`.
+- **TCP CLI on port 23** for `_ethernet` builds (RAK4631). Status via `eth.status`. These builds are
+  not in the releases; [build them yourself](local-builds.md).
 
 ## Reply contract
 
@@ -22,7 +24,7 @@ among others, parse them.
 
 ## Examples
 
-Serial (send a command and read the reply):
+Serial, on an observer (send a command and read the reply):
 
 ```text
 get mqtt.status
@@ -33,7 +35,7 @@ TCP on an ethernet build:
 ```bash
 # Connect to the CLI on port 23 and ask for status
 nc <repeater-ip> 23
-get mqtt.status
+eth.status
 ```
 
 ## Common use cases

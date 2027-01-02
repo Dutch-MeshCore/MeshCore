@@ -9,8 +9,8 @@ eenvoudigste manier om te flashen is de webflasher.
 2. Kies je firmwaretype (track) en board.
 3. Kies een versie (standaard de nieuwste).
 4. Kies een image-type: **Update** of **Full Flash**.
-5. Flash, en stel het apparaat daarna in via het [Webpaneel](web-panel.md) of de
-   seriële console.
+5. Flash, en stel het apparaat daarna in via de seriële console of de Toolbox. Een observer
+   kan ook via het [Webpaneel](web-panel.md).
 
 ## Firmware-tracks
 
@@ -36,12 +36,15 @@ geen filter, omdat een room server per definitie niet repeat.
 
 ## Stabiele en dev-releases
 
-- **Stabiel**: een release per versie, bijvoorbeeld `dmc-repeater-v1.17.1`.
+- **Stabiel**: een release per versie, bijvoorbeeld `dmc-repeater-v1.19.0.1`. Nu is dat
+  `v1.19.0.1` voor de repeater, de packetlog-repeater en de MQTT-repeater, en `v1.19.0` voor de
+  MQTT-room-server en de companions. Alles staat op
+  [GitHub Releases](https://github.com/Dutch-MeshCore/MeshCore/releases).
 - **Dev**: doorlopende pre-releases die vanaf de branch ter plekke opnieuw worden gebouwd:
-  `dmc-repeater-dev`, `dmc-repeater-packetlog-dev` en `observer-mqtt-dev`. Ze draaien nu op
-  `v1.18.0` (upstream MeshCore v1.18.0, samengevoegd op 2026-10-15). Een dev-build meldt
-  `v1.18.0-dev-dutchmeshcore.nl-<hash>` in `ver`; de bestandsnaam heeft geen `-dev`. De
-  Toolbox-flasher toont ze als `1.18.0-dev`.
+  `dmc-repeater-dev`, `dmc-repeater-packetlog-dev` en `observer-mqtt-dev`. Een dev-build
+  meldt `v1.19.0.1-dev-dutchmeshcore.nl-<hash>` in `ver`; de bestandsnaam heeft geen `-dev`. De
+  Toolbox-flasher toont ze als `1.19.0.1-dev`. Nieuwe functies staan hier eerst in, en de
+  commando-overzichten op GitHub beschrijven deze builds.
 - **Companions**: `dmc-companion-dev` (Companion Filter) en `dmc-companion-observer-dev`
   (Companion Observer) zijn ook doorlopende dev-releases; versie-releases heten
   `dmc-companion-vX.Y.Z` en `dmc-companion-observer-vX.Y.Z`. De Companion Observer meldt
@@ -49,8 +52,16 @@ geen filter, omdat een room server per definitie niet repeat.
 
 ## Bestandskeuze
 
-- `*.bin`: incrementele update voor een apparaat dat al DMC-firmware draait.
-- `*-merged.bin`: volledige flash-image vanaf adres `0x0` voor een schone installatie.
+| Chip | Bestand | Waarvoor |
+| --- | --- | --- |
+| ESP32 | `*.bin` | Update voor een apparaat dat al DMC-firmware draait |
+| ESP32 | `*-merged.bin` | Volledige flash-image vanaf adres `0x0` voor een schone installatie |
+| nRF52 | `*.uf2` | Druk twee keer op reset en kopieer het bestand naar de USB-schijf die verschijnt |
+| nRF52 | `*.zip` | Update via Bluetooth (DFU) of de webflasher |
+| RP2040 | `*.uf2` | Houd BOOTSEL ingedrukt bij het aansluiten en kopieer het bestand naar de USB-schijf |
+| STM32 | `*.hex`, `*.bin` | Flash met STM32CubeProgrammer |
+
+Een `*.partsig`-bestand is alleen voor de OTA-server; dat flash je niet.
 
 ESP32: heeft het apparaat ooit over the air (OTA) een update gehad, dan draait het mogelijk
 vanuit het tweede app-slot. Een `*.bin` op `0x10000` komt dan in het andere slot terecht en het
@@ -58,17 +69,17 @@ apparaat blijft de oude firmware starten. Update opnieuw over the air, of wis ee
 bootkeuze:
 
 ```text
-esptool.py --chip esp32s3 erase_region 0xe000 0x2000
-esptool.py --chip esp32s3 write_flash 0x10000 <firmware>.bin
+esptool.py erase_region 0xe000 0x2000
+esptool.py write_flash 0x10000 <firmware>.bin
 ```
 
 ## Setup na het flashen
 
-- **`dmc-dev` (repeater)**: configureer via seriële console of het
-  [Webpaneel](web-panel.md).
+- **`dmc-dev` (repeater)**: configureer via de seriële console, als beheerder vanuit de app, of
+  met de [Toolbox](https://toolbox.dutchmeshcore.nl). Een gewone repeater heeft geen webpaneel.
 - **`dmc-dev-packetlog`**: zoals de repeater; geen extra configuratie voor packetlog.
 - **`dmc-observer-dev` (observer)**: stel wifi in en `set mqtt.iata <code>`, kies een
-  broker-preset. Zie [Custom CLI](custom-cli.md).
+  broker-preset. Dat kan ook via het [Webpaneel](web-panel.md). Zie [Custom CLI](custom-cli.md).
 - **Companion Observer**: zie de volgende sectie.
 
 ## Companion Observer
@@ -96,8 +107,10 @@ Een companion-radio en een MQTT-observer in één image. De MeshCore-app verbind
   doorsturen.
 - **Ontvangstfilter**: het DMC-companionfilter (`filter ...`) zit erin. Het verandert alleen
   wat de app toont en wat herhaald wordt; de observer uploadt nog steeds elk gehoord pakket.
-- **Niet aanwezig**: pull-OTA, SNMP, het webportaal, storingsmeldingen, MQTT-self-heal en
-  buurpublicatie. Updaten gaat via USB.
+- **Niet aanwezig**: SNMP, het webportaal, storingsmeldingen, MQTT-self-heal en
+  buurpublicatie.
+- **Updaten**: `v1.19.0` en ouder alleen via USB. Dev-builds vanaf `v1.19.0.1` hebben ook
+  `ota check`, `ota update` en `ota branch`.
 - **Heltec V3** (geen PSRAM): hooguit 150 contacten en 2 actieve MQTT-slots. Boards met PSRAM
   houden 350 contacten.
 
@@ -119,15 +132,22 @@ Firmware Release → Run workflow. De workflow checkt zelf de juiste branch uit.
 | `observer-mqtt` | `dmc-observer-dev` | `*_observer_mqtt` |
 | `companion` | `dmc-dev` | `*_companion_radio_ble`, `*_companion_radio_wifi` |
 | `companion-observer` | `dmc-observer-dev` | `*_companion_observer_wifi` |
+| `observer-mqtt-poll` | `dmc-observer-poll-dev` | testkanaal, alleen `dev` |
+| `companion-web` | `dmc-dev-companion-web` | `*_companion_radio_web`, test, alleen `dev` |
 
 - **Kanaal `dev`** bouwt de doorlopende pre-release `dmc-<firmware>-dev` ter plekke opnieuw
   (`observer-mqtt-dev` voor `observer-mqtt`) met `DMC_CHANNEL=dev`. `repeater-mqtt` en
-  `room-server-mqtt` zijn alleen voor releases. `dmc-companion-observer-dev` voedt alleen de
-  Toolbox-flasher, nooit de OTA-server, omdat de Companion Observer geen pull-OTA heeft.
+  `room-server-mqtt` zijn alleen voor releases. Een gewone room server staat wel in
+  de lijst, maar is nog niet uitgebracht.
 - **Kanaal `release`** maakt de concept-pre-release `dmc-<firmware>-<versie>`; controleer
-  hem en publiceer hem met de hand. Een bestaande tag wordt geweigerd.
-- Elk board bouwt op een eigen runner. Een board dat faalt, staat in de samenvatting van de
-  run en wordt weggelaten; de rest wordt toch gepubliceerd.
+  hem en publiceer hem met de hand. Een bestaande tag wordt geweigerd, tenzij je `boards` invult.
+- **Kanaal `check`** bouwt alle boards en publiceert niets. Doe dit na een upstream-sync.
+- **Niet elk board wordt elke keer gebouwd.** `.github/firmware-tiers.json` op `main` bepaalt dat:
+  `core` bij dev en release, niet genoemde boards alleen bij een release, `on_request` alleen op
+  verzoek. Met `boards` bouw je losse boards bij in een bestaande release, met `all_boards` alles.
+- Boards bouwen in groepen van hooguit 12 per runner, en er draait één run tegelijk. Een board
+  dat faalt, staat in de samenvatting van de run en wordt weggelaten; de rest wordt toch
+  gepubliceerd.
 
 Alternatieven voor de Companion Observer: de workflow **Build Companion Observer Firmwares**
 (alleen handmatig: Run workflow, *Use workflow from* `dmc-observer-dev`, versie invullen)

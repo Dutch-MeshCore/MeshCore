@@ -81,7 +81,7 @@ Space-separated terms: `*` every node · `tag` has tag (any of these) ·
 A job runs only if **every** command is allowed at the lower of the key's
 level and the node's `fleet maxlevel`; otherwise nothing runs (`deny`).
 
-* **read** — `get …`, `ver`, `board`, `clock`, `neighbors`, `stats-*`,
+* **read** — `get …`, `ver`, `board`, `clock`, `neighbors`,
   `filter` / `filter stats` / `filter list`, `fleet status|stats|key`
 * **config** — `set …` (other than below), `filter …`, `advert`, `region …`,
   `clear stats`, `log start|stop`, `neighbor.remove`, `discover.neighbors`,

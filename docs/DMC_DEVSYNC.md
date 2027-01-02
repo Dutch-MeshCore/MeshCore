@@ -1,5 +1,9 @@
 # DMC devsync — `dmc-dev` @ v1.17.1.01
 
+> **Historical.** These notes are from September 2026 and describe v1.17.1.01. Versions, defaults
+> (such as the `dc.gate` threshold) and board lists have changed since. For the current state see
+> the [DMC docs](../dmc-docs/index.en.md).
+
 Handoff notes for whoever (agent or human) continues from the 2026-09-11 consolidation of
 `dmc-dev`. Durable, fork-specific context that isn't obvious from the diff. See also
 [`AGENTS.md`](../AGENTS.md) (contributor rules) and `docs/packet_filter_reference.md`.

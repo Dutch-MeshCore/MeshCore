@@ -1,5 +1,11 @@
 # MeshCore Companion Receive Filter
 
+## Stable and dev builds
+
+This page describes the latest **dev** build. The stable companion `v1.19.0` does not have
+`filter dryrun`, `allow`, `key`, `forged`, `echo`, `rules`, `path first`, `sender clear`,
+`text clear` or `help <group>`. Check your version with `ver`.
+
 ## Overview
 
 A DMC-only filter in the companion firmware that keeps junk and unwanted channel

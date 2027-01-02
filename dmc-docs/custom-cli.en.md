@@ -5,6 +5,9 @@ These are the commands DMC adds on top of upstream MeshCore. For the full CLI re
 and
 [`docs/packet_filter_reference.md`](https://github.com/Dutch-MeshCore/MeshCore/blob/dmc-dev/docs/packet_filter_reference.md).
 
+This page describes the stable version, unless it says **dev**. Those two documents describe the
+latest dev build: if a command gives an error, check with `ver` which version you run.
+
 ## Packet filter
 
 `filter ...` (repeater only). **Off** by default. Direct-routed packets and ACL-contact
@@ -39,9 +42,13 @@ packets bypass it. State is persisted to `/filter_prefs`.
   that channel, or on every channel when none is given)
 - `filter snr <dB>|off` (-30 to 20; do not relay floods heard below this SNR)
 - `filter age <minutes>|off` (1-10080; drop group texts on Public and watched channels older than
-  this, by the repeater's clock; inactive while the clock is not set)
+  this, or as far in the future, by the repeater's clock; inactive while the clock is not set)
 - `filter stats <topic>` where topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|allow|age|snr`
   (`air` = estimated airtime saved)
+- **dev**: `filter whitelist`, `filter key`, `filter forged` (also `dm`), `filter air`, `filter flow`, `filter loop`,
+  `filter multipart`, `filter hops unscoped`, `filter advert time`, `filter path first`, `filter rules` and
+  `filter help <group>`. Also: 16 path prefixes, and up to 64 sender and 64 text rules of 48 and 64
+  characters (stable: 8 of each, 15 and 23 characters)
 
 ### Packet types
 
@@ -64,11 +71,13 @@ messages are never filtered. Saved to `/cfilter.json`. See
 - `filter`: status and per-reason totals
 - `filter help` / `filter on` / `filter off` / `filter reset`
 - `filter malformed on|off` (bad timestamp, empty text or invalid UTF-8, on every channel you hold)
-- `filter age <minutes>|off` (1-10080; group text older than this)
+- `filter age <minutes>|off` (1-10080; group text older than this, or as far in the future)
 - `filter path list|add|remove <hex>` (up to 8; adverts and group traffic relayed by that repeater)
 - `filter sender add <name> [secs] [prob]` / `remove` / `list` (up to 8; `Bot*` = prefix)
 - `filter text add <pattern> [secs] [prob]` / `remove` / `list` (up to 8; `^` = start of message, `\s` = space)
 - `filter stats malformed|age|path|sender|text`
+- **dev**: `filter dryrun`, `filter allow`, `filter key`, `filter forged`, `filter echo`, `filter path first` and
+  `filter rules`
 
 With repeat enabled, malformed/age/path messages are not repeated either; sender/text rules only
 hide a message from you and it is still repeated for others.
@@ -124,6 +133,25 @@ DMC added `auto` and changed the default from 50% to `auto`.
   deprecated upstream mechanism).
 - `get dutycycle`: shows the current setting.
 
+## Other repeater commands
+
+Everything below is **off** by default and in the stable repeater since `v1.19.0.1`. Explanation and
+examples are in
+[`docs/cli_commands.md`](https://github.com/Dutch-MeshCore/MeshCore/blob/dmc-dev/docs/cli_commands.md).
+
+- **Clock from the mesh**: `clock mesh on|off`, `clock mesh quorum <3-16>`, `clock mesh window <10-3600>`,
+  `clock mesh timeout <10-1440>`, `clock mesh` (status). Sets the clock of a repeater without GPS or
+  internet from the time in adverts.
+- **Battery gate**: `set bat.gate on|off`, `set bat.gate.cut <mV>`, `set bat.gate.resume <mV>`,
+  `get bat.gate.status`. Stops relaying at a low battery voltage (default 3400 mV) and starts again by
+  itself (3600 mV).
+- **Receive power saving**: `set radio.rxps off|1|2|3`, SX1262, SX1268 and LLCC68 only.
+- **CPU clock**: `set cpu.freq default|80|160|240`, ESP32 only. An observer refuses `80`.
+- **Second preset**: `radio2 ...`. The repeater briefly listens on another preset now and then. This is
+  not a bridge between two networks: there is only one radio.
+- **Jobs for many repeaters at once**: `fleet ...`, see
+  [`docs/fleet_reference.md`](https://github.com/Dutch-MeshCore/MeshCore/blob/dmc-dev/docs/fleet_reference.md).
+
 ## Observer / MQTT
 
 ESP32 observer builds only.
@@ -139,7 +167,7 @@ ESP32 observer builds only.
   `config` topic, stored in `/mqtt.json`), `set mqtt.filter.interval <60-600>`,
   `set mqtt.neighbors <auto|on|off>` (default `auto`: only to slots whose preset asks for
   it), `set mqtt<N>.neighbors <auto|on|off>` (per slot) and
-  `set mqtt.neighbors.interval <hours>` (PSRAM only)
+  `set mqtt.neighbors.interval <hours>` (not on classic ESP32 boards such as the Heltec V2 and T-Beam)
 - **Reconnects and self-heal**: `set mqtt.breaker.interval <10-30>` (minutes between retries
   once a slot stopped reconnecting; default 30), `set mqtt.selfheal <on|off>` (reboot when
   MQTT is stuck in a state only a reboot clears; default `off`)
@@ -151,6 +179,13 @@ ESP32 observer builds only.
   ThinkNode M7 Ethernet builds), `get link.dns` (live DNS resolvers and gateway)
 - **Advert check**: `set mqtt.advert.verify <on|off>` / `get mqtt.advert.verify`
   (skip publishing adverts whose signature fails; default `off`)
+- **Per broker**: `set mqtt<N>.filter <all|none|list>` (which packet types),
+  `set mqtt<N>.extras <none|filter|config|all>` (whether the slot gets the `filter` and `config` topics)
+- **Alerts**: `set alert on|off`, `set alert.hashtag <name>` or `set alert.psk <32 hex>`, `alert test`
+  (message on a channel of your own when WiFi or a broker stays away; default `off`)
+- **SNMP**: `set snmp on|off`, `set snmp.community <text>` (reboot afterwards; default `off`)
+- **Web panel and updates**: `start webconfig [ap]` / `stop webconfig`, `ota check`, `ota update`, `ota branch`,
+  see [Web Panel](web-panel.md)
 - **Manual OTA**: `stop ota` (stops an idle `start ota` web server and frees port 80;
   refuses during an upload)
 
@@ -161,6 +196,6 @@ Published topics (suffixes off a common prefix): `status`, `packets`, `filter`,
 
 The [Companion Observer](releases.md#companion-observer) answers the same WiFi, MQTT, NTP,
 network-link and diagnostics commands, from the USB serial console, the app's command line
-and remote admin, plus the [companion filter](#companion-filter). It refuses `ota ...` and
-`set mqtt.selfheal`; SNMP, fault alerts, the web portal and neighbour publishing are not
+and remote admin, plus the [companion filter](#companion-filter). Dev builds also
+have `ota check`, `ota update` and `ota branch`; `v1.19.0` and older do not. It refuses `set mqtt.selfheal`; SNMP, fault alerts, the web portal and neighbour publishing are not
 built in.

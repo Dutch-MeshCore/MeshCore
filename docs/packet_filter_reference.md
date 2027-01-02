@@ -41,6 +41,24 @@ Configuration and statistics are kept apart. Every `filter <setting>` command
 shows and changes a setting; every `filter stats <topic>` command reports what
 that setting actually dropped. See [Statistics](#statistics).
 
+## Stable and dev builds
+
+This page describes the latest **dev** build. The stable repeater `v1.19.0.1` has a
+smaller set; a command it does not know replies `> Filter: command error`. Check your
+version with `ver`.
+
+| Only in dev builds after `v1.19.0.1` | In stable `v1.19.0.1` |
+| ------------------------------------ | --------------------- |
+| `filter loop`, `filter whitelist`, `filter flow`, `filter key`, `filter forged`, `filter air`, `filter multipart`, `filter rules` | not there |
+| `filter hops unscoped`, `filter advert time`, `filter path first` | not there |
+| `filter help <group>` | `filter help` lists everything on one line |
+| 16 path prefixes | 8 |
+| up to 64 sender and 64 text rules, of 48 and 64 characters | 8 of each, of 15 and 23 characters |
+| `filter sender clear`, `filter text clear`, and lists that continue with a number | not there |
+
+The rest works in both: `on`, `off`, `dryrun`, `types`, `count`, `hops`, `rate`, `channel`,
+`hash`, `malformed`, `advert`, `path`, `sender`, `text`, `watch`, `allow`, `age` and `snr`.
+
 ## STM32 repeaters (256 KB flash)
 
 The STM32 repeaters (wio-e5, wio-e5-mini, RAK3x72, Tiny Relay, Nucleo WL55JC)
@@ -167,7 +185,7 @@ filter help
 > filter help [limits|route|channels|content]
 
 filter help limits
-> filter [hops|rate|snr|age|advert|multipart|flow]
+> filter [hops|rate|snr|age|advert|multipart|flow|air]
 > filter stats [hops|rate|snr|age|advert|unscoped|multipart|flow|sweep|dead]
 ```
 
@@ -176,7 +194,7 @@ filter help limits
 | `limits` | hops (incl. `hops unscoped`), rate, snr, age, advert (incl. `advert time`), multipart, flow (incl. `flow sweep`, `flow dead`), air | hops, rate, snr, age, advert, unscoped, multipart, flow, sweep, dead |
 | `route` | path, loop, hash, key, forged | path, loop, hash, key, forged |
 | `channels` | channel, whitelist, watch | channel, whitelist |
-| `content` | sender, text, allow, malformed | sender, text, allow, malformed |
+| `content` | sender, text, rules, allow, malformed | sender, text, allow, malformed |
 
 The Toolbox reads these replies to find out which filter features a radio
 has, so the group names, the names in them and the two-line format do not
@@ -635,7 +653,7 @@ its response travel in opposite directions, so they are two flows.
 ```text
 filter flow on
 filter flow
-> Filter: flow on, direct off, acl x4, req 3/60s, conv 6/20s, group 10/12s, anon 4/150s
+> Filter: flow on, direct off, acl x4, req 3/60s, conv 6/20s, group 10/12s, anon 4/150s, sweep off, dead off
 ```
 
 Defaults: off; `req 3/60s`, `conv 6/20s`, `group 10/12s`, `anon 4/150s`; direct
@@ -1907,7 +1925,7 @@ ahead.
 
 ```text
 filter stats flow
-> flow on, tracked 12/32, machine 1, evicted 0, drops req: 41, conv: 3, group: 0, anon: 6, direct: 9
+flow on, tracked 12/32, machine 1, evicted 0, drops req: 41, conv: 3, group: 0, anon: 6, direct: 9
 ```
 
 Flows currently holding information (bucket not yet full again) against the
@@ -1920,9 +1938,9 @@ direct-routed packets (they are included in the class counts as well). See
 
 ```text
 filter stats sweep
-> sweep on, keys 3/16, drops 12
+sweep on, keys 3/16, drops 12
 filter stats dead
-> dead on, flows 9/32, held 2, drops 41, revived 1
+dead on, flows 9/32, held 2, drops 41, revived 1
 ```
 
 `sweep`: the keys inside a live window against the table size, and the logins
@@ -2058,14 +2076,16 @@ Filter settings are stored in:
 The following settings persist across reboots:
 
 * Filter enabled/disabled
-* Hop limits
+* Hop limits, also the un-scoped ones
 * Rate limits
+* Multipart check
 * Blocked channels
 * Channel whitelist (on/off and its entries), its daily limit and check hour
 * Minimum hash size
 * Malformed message filtering
 * Dry-run
-* Advert window (hours)
+* Advert window (hours), the advert timestamp check and its margin
+* Full-key rules
 * Blocked path prefixes and `filter path first`
 * The list of made-up hops, its run and `filter forged dm`
 * The airtime gate and its limit
@@ -2073,7 +2093,7 @@ The following settings persist across reboots:
 * Minimum SNR
 * Message age limit
 * Loop check
-* Per-flow limits (on/off, class buckets, direct, ACL multiplier)
+* Per-flow limits (on/off, class buckets, direct, ACL multiplier), login sweep and dead targets
 
 Files written by older firmware are shorter; the settings they do not contain
 load at their defaults.
@@ -2092,18 +2112,24 @@ added.
   far more messages. The long lists stay in their files. Update again and they are
   back, together with what you changed in the meantime.
 * **A damaged file** is not used. The radio then has the same first 8 short rules.
- The advert origin cache, the flow table and the
-whitelist limit's counts and blocks are not persisted.
+
+The advert origin cache, the flow table and the whitelist limit's counts and blocks are
+not persisted.
 
 ---
 
 # Recommended Configuration
 
-In any case, if you want to block the spammer (July 2026), make sure to use the following, which is included in the busy repeater example, but not in the typical repeater.
+**Spam with made-up hops** (the generator seen in the Netherlands since 2026): in dev builds use
+[`filter forged`](#made-up-hops), which only drops packets that start with hops from its list.
+
+On stable `v1.19.0.1` a rate limit on direct messages is the only brake on that part of the spam:
 
 ```text
 filter rate 02 5 60
 ```
+
+It also slows real direct messages down, so raise the limit or remove it when the spam stops.
 
 ## Typical Public Repeater
 
@@ -2193,8 +2219,8 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 * Filtering is disabled by default. You have to enable it.
 * In dry-run every drop is counted but nothing is dropped; the status line ends in `(dry-run)`.
 * Only forwarded packets are filtered.
-* Direct-routed packets bypass the filter, except the per-flow limits with `filter flow direct on`.
-* Channel blocking only affects `GRP_TXT` packets.
+* Direct-routed packets bypass the filter, except the full-key rules, and the per-flow limits with `filter flow direct on`.
+* Channel blocking affects `GRP_TXT` and `GRP_DATA` packets (in stable `v1.19.0.1` only `GRP_TXT`).
 * Malformed message validation only applies to `GRP_TXT` packets.
 * Rate limits are applied per packet type, not per sender. The advert window (per origin) and the per-flow limits (per conversation) are the exceptions.
 * Path prefixes are matched against one path entry at a time; a prefix longer than a 2- or 3-byte hash matches an entry equal to its first bytes, and is never cut down to a 1-byte entry.
@@ -2225,6 +2251,13 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 | `> Filter: error <max_hops> range is 0-64` | Hop limit outside `0`–`64`, or not a number |
 | `> Filter: error <limit> and <soft> range is 0-65535` | Rate limit or soft cutoff out of range, or not a number |
 | `> Filter: error <secs> must not be negative` | Negative rate window |
+| `> Filter: error <soft> must be less than <limit>` | Soft cutoff equal to or above the limit |
+| `> Filter: error <max_hops> range is 0-64, or off` | `filter hops unscoped` limit out of range |
+| `> Filter: error path first is 1-3 or off` | `filter path first` outside `1`-`3` |
+| `> Filter: error 'filter advert time <on \| off \| skew minutes 1-10080>'` | Wrong argument for the advert timestamp check |
+| `> Filter: error <hour> range is 0-23 (UTC)` | Check hour of the whitelist limit out of range |
+| `> Filter: error key prefix is 8-16 hex digits` | Full-key rule with a prefix of the wrong length or not hex |
+| `> Filter: error key list is full` | No room for another full-key rule |
 | `> Filter: error hash bytes range is 1-3` | Minimum path hash size outside `1`–`3`, or not a number |
 | `> Filter: error <hours> range is 0-720` | Advert window outside `0`–`720`, or not a number or `off` |
 | `> Filter: error <minutes> range is 1-10080, or off` | Message age limit out of range or not a number |

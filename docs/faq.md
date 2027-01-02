@@ -768,7 +768,7 @@ After this bootloader is flashed onto the device, you can trigger an over-the-ai
 4. You should see `Started: http://192.168.4.1/update` to confirm the repeater device is now in OTA mode.
 5. The command `start ota` on an ESP32-based device starts a Wi-Fi hotspot named `MeshCore-OTA`.
 6. From your phone or computer connect to the `MeshCore-OTA` hotspot.
-7. From a browser, go to <http://192.168.4.1/update>, log in as user `admin` with the admin password of the repeater, and upload the non-merged bin from the flasher. The repeater restarts after the upload. The page can stay at 100%: the upload is done when the hotspot disappears, and `ver` then shows the new version. If you do not upload anything, restart it yourself to close the page.
+7. From a browser, go to <http://192.168.4.1/update>, log in as user `admin` with the admin password of the repeater (DMC `v1.19.0.1` and older have no login here), and upload the non-merged bin from the flasher. The repeater restarts after the upload. The page can stay at 100%: the upload is done when the hotspot disappears, and `ver` then shows the new version. If you do not upload anything, restart it yourself to close the page.
 
 
 ### 7.3. Q: Is there a way to lower the chance of a failed OTA device firmware update (DFU)?

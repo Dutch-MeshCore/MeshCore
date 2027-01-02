@@ -34,7 +34,7 @@ Wähle danach ein Broker-Preset und starte das Gerät neu.
 ## Überprüfen
 
 ```text
-get wifi.status
+get link.status
 get mqtt.status
 ```
 
@@ -53,8 +53,8 @@ liest die DMC-Firmware die meshcomod-Einstellungen einmal ein und speichert sie 
   dann auch die Boot-Auswahl, sonst startet das Gerät weiter meshcomod:
 
 ```text
-esptool.py --chip esp32s3 erase_region 0xe000 0x2000
-esptool.py --chip esp32s3 write_flash 0x10000 <firmware>.bin
+esptool.py erase_region 0xe000 0x2000
+esptool.py write_flash 0x10000 <firmware>.bin
 ```
 
 - Daten, die meshcomod auf einer SD-Karte ablegt (Launcher-Installationen), werden nicht übernommen.
