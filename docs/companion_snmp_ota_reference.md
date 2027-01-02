@@ -87,6 +87,7 @@ has no data for is not registered and reads `noSuchObject`, never a fake 0.
 | `.9.4.0` | Integer | channels |
 | `.10.1.0` | Integer | receive filter on (0/1) |
 | `.10.2.0` - `.10.6.0` | Counter32 | receive filter: malformed, age, path, sender, text |
+| `.10.7.0`, `.10.8.0` | Counter32 | receive filter: made-up hops, adverts hidden by a key rule |
 
 Not registered: `.2.16` (TX duty cycle), `.3` (MQTT and NTP), `.6` (duty gate),
 `.7` (repeater packet filter), `.8` (neighbours), `.9.2` (meshcomod WebSocket clients).

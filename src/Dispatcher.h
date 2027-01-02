@@ -80,6 +80,10 @@ public:
 
   virtual float getLastRSSI() const { return 0; }
   virtual float getLastSNR() const { return 0; }
+
+  // DMC: how far the sender of the last packet was beside our own frequency, in Hz. False: not measured.
+  virtual bool measuresFrequencyError() const { return false; }
+  virtual bool getLastFrequencyError(int32_t& hz) const { return false; }
 };
 
 /**
@@ -112,6 +116,7 @@ typedef uint32_t  DispatcherAction;
 #define ERR_EVENT_FULL              (1 << 0)
 #define ERR_EVENT_CAD_TIMEOUT       (1 << 1)
 #define ERR_EVENT_STARTRX_TIMEOUT   (1 << 2)
+#define ERR_EVENT_WATCHDOG_RESET    (1 << 3)
 #define ERR_EVENT_DIAG1             (1 << 8)    // role-specific error flag
 
 /**

@@ -13,6 +13,7 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 - [Packet Filter](#packet-filter-repeater-only)
 - [Fleet Jobs](#fleet-jobs-repeater-only)
 - [Companion Receive Filter](#companion-receive-filter-companion-only)
+- [Companion Packet Log](#companion-packet-log-companion-only)
 - [Companion SNMP, OTA and MAC](#companion-snmp-ota-and-mac-companion-only)
 - [Configuration](#configuration)
   - [Radio](#radio)
@@ -118,6 +119,14 @@ Lets a repeater without GPS, NTP or a battery-backed clock set its clock from th
 **Usage:**
 - `start ota`
 
+**ESP32 repeaters, room servers and sensors:** this opens an update page, and the reply shows its address: `Started: http://192.168.4.1/update`.
+
+- The page asks for a login: user `admin` and the admin password. Without an admin password the reply is `Error: set an admin password first` and the page does not open.
+- Change the factory password first (`password <new password>`). Use a long one with plain ASCII characters only.
+- A password changed while the page is open counts from the next `start ota`.
+- To upload with `curl`, add `--digest` and send the MD5 of the file before the file: `curl --digest -u admin -F "MD5=<md5 of the file>" -F "file=@firmware.bin" http://192.168.4.1/update`
+- The page uses plain HTTP and the hotspot has no password. Someone who listens on the same network or hotspot can reuse a captured login until the next `start ota` or a restart, so restart the node when you are done. It restarts by itself after an upload. The page can stay at 100%: check the new version with `ver`.
+
 ---
 
 ### Erase/Factory Reset
@@ -197,8 +206,9 @@ Lets a repeater without GPS, NTP or a battery-backed clock set its clock from th
 | 1 | `ERR_EVENT_FULL` | A packet failed to send because the memory pool was full. |
 | 2 | `ERR_EVENT_CAD_TIMEOUT` | After waiting 4 seconds for a gap, a packet was transmitted into a busy network. |
 | 4 | `ERR_EVENT_STARTRX_TIMEOUT` | The radio was out of receive mode for more than 8 seconds. |
+| 8 | `ERR_EVENT_WATCHDOG_RESET` | nRF52 only: the watchdog restarted the node. Shown in the app's repeater status, not by `stats-core`. |
 
-Flags stay set until the node reboots or `clear stats` is run.
+Flags stay set until the node reboots or `clear stats` is run. `clear stats` doesn't clear `ERR_EVENT_WATCHDOG_RESET`.
 
 ---
 
@@ -278,14 +288,14 @@ Find more information in [packet_filter_reference.md](packet_filter_reference.md
 
 Configuration and statistics are kept apart: `filter <setting>` shows and changes a setting, `filter stats <topic>` reports what that setting dropped.
 
-**STM32 repeaters** (wio-e5, wio-e5-mini, RAK3x72, Tiny Relay, Nucleo WL55JC) leave out `filter flow`, `filter whitelist`, `filter advert time`, `filter hops unscoped`, `filter multipart`, `filter watch`, `filter allow`, `filter path first` and `filter key` for lack of flash; those reply `> Filter: <name> not supported on this board`. See [STM32 repeaters](packet_filter_reference.md#stm32-repeaters-256-kb-flash).
+**STM32 repeaters** (wio-e5, wio-e5-mini, RAK3x72, Tiny Relay, Nucleo WL55JC) leave out `filter flow`, `filter whitelist`, `filter advert time`, `filter hops unscoped`, `filter multipart`, `filter watch`, `filter allow`, `filter path first`, `filter key`, `filter forged` and `filter air` for lack of flash; those reply `> Filter: <name> not supported on this board`. See [STM32 repeaters](packet_filter_reference.md#stm32-repeaters-256-kb-flash).
 
 ---
 
 ### Enabling and resetting
 **Usage:**
 - `filter help` — the core commands and the help groups
-- `filter help <group>` — one group's settings and their `filter stats` topics; groups: `limits` (hops, rate, snr, age, advert, multipart, flow), `route` (path, loop, hash), `channels` (channel, whitelist, watch), `content` (sender, text, allow, malformed)
+- `filter help <group>` — one group's settings and their `filter stats` topics; groups: `limits` (hops, rate, snr, age, advert, multipart, flow, air), `route` (path, loop, hash, key, forged), `channels` (channel, whitelist, watch), `content` (sender, text, allow, malformed)
 - `filter on`
 - `filter off`
 - `filter reset` — restore the default settings (counters are not affected)
@@ -323,7 +333,7 @@ filter
 - `filter stats advert` — drops by the per-origin advert window
 - `filter stats path` — drops per blocked path prefix
 - `filter stats air` — estimated time-on-air the drops saved (in dry-run: would have saved)
-- `filter stats sender` / `filter stats text` — drops (and throttle passes) per sender/text rule
+- `filter stats sender [from]` / `filter stats text [from]`: drops (and throttle passes) per sender/text rule; with a number in pages that end in `, more: <n>`
 - `filter stats age` — group texts dropped by the message age limit (`filter age <minutes>|off`)
 - `filter stats allow` — per allow exception, the messages from senders it covers
 - `filter stats snr` — floods dropped by the minimum SNR
@@ -570,21 +580,64 @@ filter whitelist on
 
 ---
 
-### Sender and text rules (GRP_TXT)
+### Made-up hops (GRP_TXT, GRP_DATA, optionally TXT_MSG)
 **Usage:**
-- `filter sender list`
-- `filter sender add <pattern> [secs] [prob]`
-- `filter sender remove <pattern>`
-- `filter text list`
-- `filter text add <pattern> [secs] [prob]`
-- `filter text remove <pattern>`
+- `filter forged list [from]`
+- `filter forged add <hash,hash,...>`
+- `filter forged remove <hash,hash,...>`
+- `filter forged clear`
+- `filter forged run <2-8>`
+- `filter forged dm`
+- `filter forged dm <on|off>`
+- `filter stats forged`: list size, run and drops, then the direct message switch and its drops
 
 **Parameters:**
-- `pattern`: Sender: exact name, `*` at the end for a prefix (up to 15 characters). Text: substring, `^` at the start or `$` at the end to anchor it (up to 23 characters). Both take the extended syntax (`a|b`, `[a-z]`, `{n,m}`, `\s` whitespace, `\` escapes); see [Pattern syntax](packet_filter_reference.md#pattern-syntax).
+- `hash`: A path hash of 4 or 6 hex digits (2 or 3 bytes), comma separated without spaces. Up to 128.
+- `run`: How many hops from the start of the path must all be on the list. Default `3`.
+- `dm`: `on` also drops flooded direct messages (TXT_MSG) that start with listed hops. Default `off`.
+- `from`: the entry to start the list at; a reply that cannot hold every entry ends with `more: <n>`.
+
+**Note:** Drops a channel flood whose first `run` hops are all listed, in any order. Empty (inactive) by default. Hops are only compared with entries of the same width. With `dm on`, messages to or from an access-list contact are still relayed; direct-routed messages, requests, logins and every other type are never dropped by this rule. For the list and its false positives see [packet_filter_reference.md](packet_filter_reference.md#made-up-hops).
+
+---
+
+### Airtime per neighbour (GRP_TXT, GRP_DATA, ADVERT)
+**Usage:**
+- `filter air`: the neighbours heard in the past hour and their airtime, busiest first
+- `filter air gate <on|off>`
+- `filter air limit <1-100|auto>`
+- `filter air clear`: forget every neighbour's airtime
+- `filter stats air gate`: drops, and which neighbours are over the limit now
+
+**Parameters:**
+- `gate`: `on` stops relaying channel traffic and adverts from a neighbour at the limit, until it is back under it. Default `off`.
+- `limit`: percent of an hour. Default `auto`, the legal duty cycle of the tuned frequency (10% on 869.4-869.65 MHz; none outside 863-870 MHz).
+
+**Note:** Direct messages, logins, direct-routed packets and whitelisted channels still pass. See [packet_filter_reference.md](packet_filter_reference.md#airtime-per-neighbour).
+
+---
+
+### Sender and text rules (GRP_TXT)
+**Usage:**
+- `filter rules`
+- `filter sender list [from]`
+- `filter sender add <pattern> [secs] [prob]`
+- `filter sender remove <pattern>`
+- `filter sender clear`
+- `filter text list [from]`
+- `filter text add <pattern> [secs] [prob]`
+- `filter text remove <pattern>`
+- `filter text clear`
+
+**Parameters:**
+- `pattern`: Sender: exact name, `*` at the end for a prefix (up to 48 characters). Text: substring, `^` at the start or `$` at the end to anchor it (up to 64 characters). Both take the extended syntax (`a|b`, `[a-z]`, `{n,m}`, `\s` whitespace, `\` escapes); see [Pattern syntax](packet_filter_reference.md#pattern-syntax).
 - `secs` (optional): `0` (default) drops every match; otherwise one match per `secs` seconds passes (throttle), `0`–`65535`.
 - `prob` (optional): `1`–`100` (default `100`), the share of matches the rule decides.
+- `from` (optional): the rule to start at, counted from 1. The reply is then a page that ends in `,more: <n>` when there is more. Without it the reply is what fits, ending in `..` when that is not everything.
 
-**Note:** Up to 8 rules of each kind, checked top to bottom. They read only Public and watched channels, and only plain group texts. Drops (and throttle passes) per rule are reported by `filter stats sender` / `filter stats text`.
+**Limits:** `filter rules` replies `> Rules: sender 3/64 max 48, text 40/64 max 64, cut short 0`: rules in use, rules that fit, longest pattern, and messages for which not every pattern could be tried. ESP32 and RP2040: 64 sender and 64 text rules. nRF52: 32 and 64. STM32: 8 and 8 with patterns of 15 and 23 characters; there `filter rules` replies `> Filter: rules not supported on this board`, and `clear` and `from` do not exist.
+
+**Note:** Rules are checked top to bottom. They read only Public and watched channels, and only plain group texts. Drops (and throttle passes) per rule are reported by `filter stats sender` / `filter stats text`.
 
 ---
 
@@ -606,7 +659,7 @@ filter whitelist on
 - `filter allow remove <sender> [channel]`
 
 **Parameters:**
-- `sender`: A sender pattern, as for `filter sender`.
+- `sender`: A sender pattern, as for `filter sender`, up to 15 characters.
 - `channel` (optional): `Public`, a watched channel's name, or a `#name`; omitted or `any` means every channel the rules read.
 
 **Note:** Up to 8. An exception only skips the sender and text rules, not the rate limit, the age limit, channel blocking or the channel whitelist (`filter whitelist`, which picks channels, not senders). Remove one with the channel it was added with. Counts are reported by `filter stats allow`.
@@ -682,12 +735,29 @@ Find more information in [companion_filter_reference.md](companion_filter_refere
 - `filter reset` — restore the defaults (counters are not affected)
 - `filter malformed` / `filter malformed <on|off>` — drop group text with a bad timestamp, empty text or invalid UTF-8, on every channel the companion holds
 - `filter age` / `filter age <minutes>|off` — drop group text stamped more than this many minutes in the past or future (1–10080)
+- `filter echo` / `filter echo <minutes>|off`: hide a channel message that was already shown in the last minutes with the same sender and text (1–1440)
 - `filter path list|add|remove <hex>` — drop flood adverts and group traffic relayed by a repeater whose ID starts with the prefix (2–8 hex digits, up to 8)
-- `filter sender list|add <name> [secs] [prob]|remove <name>` — hide group text by sender (up to 8; `Bot*` = prefix)
-- `filter text list|add <pattern> [secs] [prob]|remove <pattern>` — hide group text by content (up to 8; `^` = start of message)
+- `filter sender list [from]|add <name> [secs] [prob]|remove <name>|clear`: hide group text by sender (`Bot*` = prefix)
+- `filter text list [from]|add <pattern> [secs] [prob]|remove <pattern>|clear`: hide group text by content (`^` = start of message)
+- `filter rules`: rules in use, rules that fit and longest pattern, same reply as the repeater. ESP32: 64 sender and 64 text rules; nRF52: 16 and 32; STM32: 8 and 8 (15 and 23 characters)
+- `filter sender get <n>` / `filter text get <n>`: one rule in full: `> <secs> <prob> <hidden> <let through> <pattern>`, or `> empty`
 - `filter stats malformed|age|path|sender|text` — what each setting filtered, in the same formats as the repeater filter
+- `filter help limits|route|content`: every rule of a group and its statistics, in the format of the repeater; `filter help` itself stays as it was
+- `filter dryrun` / `filter dryrun on|off`: count what the rules match and hide nothing; the reply to `filter` then ends in ` (dry-run)`
+- `filter path first` / `filter path first <1-3>|off`: compare the path prefixes with the first hops only, or with every hop (default)
+- `filter forged list [from]|add <hash,...>|remove <hash,...>|run <2-8>|clear`: drop channel traffic whose first hops are all on this list of made-up hops (up to 128 hashes of 4 or 6 hex digits), same commands and replies as the repeater
+- `filter key list [from]|add <hex> [secs]|remove <hex>|clear`: hide the flood adverts of a node by the start of its public key (8-16 hex digits, up to 8)
+- `filter allow list|add <sender>|remove <sender>`: senders the sender and text rules let through, on every channel (up to 8)
+- `filter allow get <1-8>`: one exception in full: `> <let through> <pattern>`, or `> empty`
+- `filter stats forged|key|allow`: in the same formats as the repeater filter
 
-**Note:** Malformed, age and path filtering *drop* a packet: with repeat enabled it is not repeated either. Sender and text rules only *hide* it: it is still repeated for others.
+**Note:** Malformed, age, path and forged filtering *drop* a packet: with repeat enabled it is not repeated either. Sender, text and key rules only *hide* it: it is still repeated for others.
+
+---
+
+## Companion Packet Log (Companion Only)
+
+An app can ask for more about each packet that a companion hears: packets over 173 bytes, the time that it was heard, and how far beside our own frequency it was sent. There is no command for it: see [companion_rx_log_reference.md](companion_rx_log_reference.md).
 
 ---
 
@@ -853,6 +923,20 @@ Refer to the node's manual for the correct settings to use.
 
 ---
 
+#### View or change extra side-detector spreading factors (LR2021 only)
+**Usage:**
+- `get extra.sf`
+- `set extra.sf <sf1> [<sf2> <sf3>]`
+
+**Parameters:**
+- `sf1`, `sf2`, `sf3`: Up to 3 space-separated spreading factors for LR2021 side detectors
+
+**Notes:**
+- Only available on builds with `USE_LR2021` defined.
+- `get extra.sf` prints the configured spreading factors as a comma-separated list, or `No extra SF configured` if none are set.
+
+---
+
 ### System
 
 #### View or change this node's name
@@ -974,6 +1058,8 @@ Refer to the node's manual for the correct settings to use.
 **Default:** `<blank>`
 
 **Note:** `|` characters are translated to newlines
+
+**Note:** An app gets the firmware version, node name and owner info in one answer of at most 163 bytes. If they are longer together, the end of the owner info is left out of the answer. `get owner.info` shows the whole text.
 
 **Note:** Requires firmware 1.12+
 
@@ -1851,7 +1937,7 @@ region save
 ---
 
 #### GPS anti-spoofing guard (When built with `GPS_GUARD`)
-With `GPS_GUARD`, a fix becomes the node's last fix (position, telemetry, adverts) only after it passes plausibility checks: at least `GPS_GUARD_MIN_SATS` satellites, HDOP ≤ `GPS_GUARD_MAX_HDOP10`/10, inside the optional build-time region (`GPS_GUARD_LAT_MIN/MAX`, `GPS_GUARD_LON_MIN/MAX`), within the fence around the node's configured `lat`/`lon` (if set), no jump faster than `GPS_GUARD_MAX_SPEED_KMH`, and `GPS_GUARD_STABLE_FIXES` consistent fixes in a row. An unverified position is never reported.
+With `GPS_GUARD`, a fix becomes the node's last fix (position, telemetry, adverts) only after it passes plausibility checks: a position on Earth (latitude within ±90°, longitude within ±180°), at least `GPS_GUARD_MIN_SATS` satellites, HDOP ≤ `GPS_GUARD_MAX_HDOP10`/10, inside the optional build-time region (`GPS_GUARD_LAT_MIN/MAX`, `GPS_GUARD_LON_MIN/MAX`), within the fence around the node's configured `lat`/`lon` (if set), no jump faster than `GPS_GUARD_MAX_SPEED_KMH`, and `GPS_GUARD_STABLE_FIXES` consistent fixes in a row. An unverified position is never reported.
 
 GPS time is written to the clock only while such a fix is current, never earlier than the firmware build date, and, once the clock holds a plausible time (from the build date to 10 years after it), only within `GPS_GUARD_TIME_MAX_STEP` seconds for the first sync and within clock drift (`GPS_GUARD_TIME_DRIFT_BASE` s + `GPS_GUARD_TIME_DRIFT_PPM`) afterwards. Setting the clock manually (`time`, `clock sync`) resets that anchor. A clock outside that window (e.g. a bogus date in 2080) is corrected by the first trusted fix.
 
@@ -2052,7 +2138,7 @@ Ethernet support is available on RAK4631 boards with a RAK13800 (W5100S) Etherne
 
 `> Sentinel <mode> filter=<on|off> dry=<0|1> names=<n> campaign=<n> echo=<n> repeat7d=<n>`
 
-Sentinel starts in protect with all nineteen switches on. On ESP32 and nRF52, if the
+Sentinel starts in protect with all twenty switches on. On ESP32 and nRF52, if the
 filesystem is available and no filter preferences file exists, the DMC master
 filter also starts on. Its other default limits then apply, including hop and
 rate limits. Existing master-off and global dry-run settings remain effective.
@@ -2106,6 +2192,19 @@ new rules or revocations. Do not edit the generated SentinelReviewed.h by hand.
 Burst flags a strict echo, text-only copy or timer match when two other distinct
 name stems occur among the preceding eight such observations within 180 seconds.
 It uses raw evidence independently of the switches for those source signals.
+Dynamic name review (`names`) is enabled by default and adds no score.
+Use `filter sentinel names profile`, `filter sentinel names off` (forgets
+the window) or `filter sentinel names on`. This is separate from `name`.
+For Public text of 12–90 characters, repeated under different stems,
+the third distinct stem teaches name components for 24 hours. Learning
+takes effect in the next receipt second. A candidate needs prior reuse
+and all components learned. Routine phrases and leading mentions are
+excluded from candidates. Names may end in zero or two digits.
+The fixed buffer holds 480 observations for up to seven days and 320
+component fingerprints (up to four parts per name, ASCII case folding).
+Eviction and hash collisions can affect results. Never infer identity
+from a match. The detector uses under 18,000 bytes of static storage.
+
 Sentinel 1.0 integrates the advisory reuse window. Use `filter sentinel reuse profile`,
 `filter sentinel reuse on` or `filter sentinel reuse off`. Research output also
 includes the reuse switch and count. Disabling reuse or clearing history forgets

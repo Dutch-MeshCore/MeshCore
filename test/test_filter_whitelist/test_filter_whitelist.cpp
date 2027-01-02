@@ -327,6 +327,43 @@ TEST_F(WhitelistTest, GroupDataSkipsTheContentRules) {
   EXPECT_TRUE(filter.allowPacketForward(&gd));
 }
 
+// Issue 153: the group-data rate budget is shared by every channel, so data the
+// channel lists drop must not use it up. Same order as group text.
+TEST_F(WhitelistTest, UnlistedGroupDataDoesNotUseTheRateBudget) {
+  command(filter, fs, "filter rate 6 2 60", reply);        // GRP_DATA: 2 per 60 s
+  command(filter, fs, "filter whitelist add #listed", reply);
+  command(filter, fs, "filter whitelist on", reply);
+  mesh::Packet no = groupData(other.hash[0], other.secret);
+  mesh::Packet ok = groupData(listed.hash[0], listed.secret);
+  for (int i = 0; i < 5; i++) EXPECT_FALSE(filter.allowPacketForward(&no));
+  EXPECT_TRUE(filter.allowPacketForward(&ok));
+  EXPECT_TRUE(filter.allowPacketForward(&ok));
+  EXPECT_FALSE(filter.allowPacketForward(&ok)) << "the budget itself still applies";
+  command(filter, fs, "filter stats whitelist", reply);
+  EXPECT_STREQ("> Whitelist: on, 1 channel, dropped 5", reply) << "counted as whitelist drops, not rate drops";
+}
+
+TEST_F(WhitelistTest, BlockedGroupDataDoesNotUseTheRateBudget) {
+  command(filter, fs, "filter rate 6 2 60", reply);
+  command(filter, fs, "filter channel add #listed", reply);
+  mesh::Packet blocked = groupData(listed.hash[0], listed.secret);
+  mesh::Packet ok = groupData(other.hash[0], other.secret);
+  for (int i = 0; i < 5; i++) EXPECT_FALSE(filter.allowPacketForward(&blocked));
+  EXPECT_TRUE(filter.allowPacketForward(&ok));
+  EXPECT_TRUE(filter.allowPacketForward(&ok));
+  EXPECT_FALSE(filter.allowPacketForward(&ok));
+}
+
+// Too short for the channel lists, but still limited.
+TEST_F(WhitelistTest, ShortGroupDataIsStillRateLimited) {
+  command(filter, fs, "filter rate 6 2 60", reply);
+  mesh::Packet gd = flood(PAYLOAD_TYPE_GRP_DATA);
+  gd.payload_len = PATH_HASH_SIZE + CIPHER_MAC_SIZE;
+  EXPECT_TRUE(filter.allowPacketForward(&gd));
+  EXPECT_TRUE(filter.allowPacketForward(&gd));
+  EXPECT_FALSE(filter.allowPacketForward(&gd));
+}
+
 TEST_F(WhitelistTest, FilterOffIgnoresTheWhitelist) {
   command(filter, fs, "filter whitelist add #listed", reply);
   command(filter, fs, "filter whitelist on", reply);

@@ -292,7 +292,7 @@ uint8_t MyMesh::getExtraAckTransmitCount() const {
 }
 
 void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
-  if (_serial->isConnected() && len + 3 <= MAX_FRAME_SIZE) {
+  if (_serial->isConnected() && !dmcLogRx(snr, rssi, raw, len) && len + 3 <= MAX_FRAME_SIZE) {   // DMC: long packets
     int i = 0;
     out_frame[i++] = PUSH_CODE_LOG_RX_DATA;
     out_frame[i++] = (int8_t)(snr * 4);
@@ -678,6 +678,10 @@ uint8_t MyMesh::onContactRequest(const ContactInfo &contact, uint32_t sender_tim
 }
 
 void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, uint8_t len) {
+  if (len < 4) return;
+  if (len > MAX_FRAME_SIZE - 4) { // largest frame below writes 8-byte header + (len - 4) bytes
+    len = MAX_FRAME_SIZE - 4;
+  }
   uint32_t tag;
   memcpy(&tag, data, 4);
 
@@ -686,12 +690,12 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
     pending_login = 0;
 
     int i = 0;
-    if (memcmp(&data[4], "OK", 2) == 0) { // legacy Repeater login OK response
+    if (len >= 6 && memcmp(&data[4], "OK", 2) == 0) { // legacy Repeater login OK response
       out_frame[i++] = PUSH_CODE_LOGIN_SUCCESS;
       out_frame[i++] = 0; // legacy: is_admin = false
       memcpy(&out_frame[i], contact.id.pub_key, 6);
       i += 6;                                     // pub_key_prefix
-    } else if (data[4] == RESP_SERVER_LOGIN_OK) { // new login response
+    } else if (len >= 8 && data[4] == RESP_SERVER_LOGIN_OK) { // new login response
       uint16_t keep_alive_secs = ((uint16_t)data[5]) * 16;
       if (keep_alive_secs > 0) {
         startConnection(contact, keep_alive_secs);
@@ -703,7 +707,7 @@ void MyMesh::onContactResponse(const ContactInfo &contact, const uint8_t *data, 
       memcpy(&out_frame[i], &tag, 4);
       i += 4; // NEW: include server timestamp
       out_frame[i++] = data[7]; // NEW (v7): ACL permissions
-      out_frame[i++] = data[12]; // FIRMWARE_VER_LEVEL
+      out_frame[i++] = (len >= 13) ? data[12] : 0; // FIRMWARE_VER_LEVEL
     } else {
       out_frame[i++] = PUSH_CODE_LOGIN_FAIL;
       out_frame[i++] = 0; // reserved
@@ -971,6 +975,7 @@ void MyMesh::begin() {
   _store->loadPrefs(_prefs);
   loadCompanionFilter(_cfilter, *_store);   // DMC companion filter
   loadCompanionNet(_cnet, *_store);   // DMC companion SNMP / OTA settings
+  if (importMeshcomodWifi(_prefs, *_store, _cnet.had_wifi)) saveCompanionNet(_cnet, *_store);
   sensors.node_lat = _prefs.node_lat;
   sensors.node_lon = _prefs.node_lon;
 
@@ -991,6 +996,7 @@ void MyMesh::begin() {
     savePrefs();
   }
 #endif
+  _prefs.path_hash_mode = constrain(_prefs.path_hash_mode, 0, 2);   // as CommonCLI; mode 3 reserved for future
   _prefs.adc_multiplier = constrain(_prefs.adc_multiplier, 0.0f, 10.0f);
   if (!board.setAdcMultiplier(_prefs.adc_multiplier)) _prefs.adc_multiplier = 0.0f;
 
@@ -1081,6 +1087,7 @@ void MyMesh::handleCmdFrame(size_t len) {
     MESH_DEBUG_PRINTLN("App %s connected", app_name);
 
     _iter_started = false; // stop any left-over ContactsIterator
+    rx_log_wants = 0;      // DMC: an app has to ask for long packets itself
     int i = 0;
     out_frame[i++] = RESP_CODE_SELF_INFO;
     out_frame[i++] = ADV_TYPE_CHAT; // what this node Advert identifies as (maybe node's pronouns too?? :-)
@@ -1477,8 +1484,12 @@ void MyMesh::handleCmdFrame(size_t len) {
     memcpy(&af, &cmd_frame[i], 4);
     i += 4;
     _prefs.rx_delay_base = ((float)rx) / 1000.0f;
-    _prefs.airtime_factor = ((float)af) / 1000.0f;
-    _prefs.dutycycle_auto = 0;   // an explicit airtime factor takes over from the derived limit
+    // An explicit airtime factor takes over from the derived limit. The one that is in force already is none: an app
+    // that only changes the RX delay sends back what it read.
+    if (!isAirtimeFactorInForce(af, _prefs.dutycycle_auto, _prefs.airtime_factor, _prefs.freq)) {
+      _prefs.airtime_factor = ((float)af) / 1000.0f;
+      _prefs.dutycycle_auto = 0;
+    }
     savePrefs();
     writeOKFrame();
   } else if (cmd_frame[0] == CMD_GET_TUNING_PARAMS) {
@@ -1963,6 +1974,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       memcpy(&out_frame[i], &n_recv_direct, 4); i += 4;
       memcpy(&out_frame[i], &n_recv_errors, 4); i += 4;
       _serial->writeFrame(out_frame, i);
+    } else if (dmcRxLogCommand(len)) {   // DMC
     } else {
       writeErrFrame(ERR_CODE_ILLEGAL_ARG); // invalid stats sub-type
     }

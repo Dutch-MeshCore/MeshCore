@@ -43,6 +43,9 @@ protected:
   float packetScoreInt(float snr, int sf, int packet_len);
   virtual bool isReceivingPacket() =0;
   virtual bool lastRxHadCRC() { return true; }
+  float _freq_error = 0;        // DMC: of the last packet, in Hz
+  bool _freq_error_ok = false;
+  virtual bool readFrequencyError(float& hz) { return false; }
   virtual void doResetAGC();
 
 public:
@@ -95,6 +98,10 @@ public:
 
   virtual float getLastRSSI() const override;
   virtual float getLastSNR() const override;
+  bool getLastFrequencyError(int32_t& hz) const override {
+    if (_freq_error_ok) hz = lroundf(_freq_error);
+    return _freq_error_ok;
+  }
 
   float packetScore(float snr, int packet_len) override { return packetScoreInt(snr, 10, packet_len); }  // assume sf=10
 

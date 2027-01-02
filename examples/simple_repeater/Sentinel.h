@@ -4,7 +4,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "SentinelDynamic.h"
-#include "SentinelWindow.h"
+#include "SentinelNames.h"
 #include "SentinelLanguage.h"
 #include "SentinelReviewed.h"
 // One instance for Public. All times are local receipt seconds.
@@ -52,12 +52,13 @@ public:
   enum Signal { Candidate=1, Campaign=2, EchoCopy=4, Returning=8,
                 DynamicEcho=16, TextEcho=32, Exact=64, Chain=128,
                 Role=256, TemplateMatch=512, Learned=1024, High=2048, Timer=4096, Reviewed=8192, Burst=16384,
-                Phrase=32768, Dialogue=65536, Linked=131072, Restart=262144, Reuse=524288, All=Reuse|Linked|Restart|2047|Timer|Reviewed|Burst|Phrase|Dialogue };
+                Phrase=32768, Dialogue=65536, Linked=131072, Restart=262144, Reuse=524288, NameReview=1048576, All=NameReview|Reuse|Linked|Restart|2047|Timer|Reviewed|Burst|Phrase|Dialogue };
 private:
   SentinelDynamic learned;
   SentinelLanguage language;
-  struct History { uint32_t total, last, runs, inRun; } profiles[19]={};
+  struct History { uint32_t total, last, runs, inRun; } profiles[20]={};
   SentinelWindow reuse;
+  SentinelNames nameReview;
   static unsigned ruleBit(unsigned i) { return 1u<<(i+(i>=11)); }
   uint32_t learnedHits=0, highHits=0;
   unsigned active=All;
@@ -114,7 +115,7 @@ private:
 #endif
   unsigned record(unsigned f,uint32_t now) {
     f = research(f&active,now);
-    for(unsigned i=0;i<19;++i) if(f&ruleBit(i)) {
+    for(unsigned i=0;i<20;++i) if(f&ruleBit(i)) {
       History& h=profiles[i];
       if(!h.total || now<h.last || now-h.last>1800) {
         ++h.runs;
@@ -147,8 +148,8 @@ public:
   }
   void toggle(const char* rule,const char* value,char* out,size_t cap) {
     static const char* const names[]={"name","campaign","echo","repeat7d","dynamic",
-                                     "text_only","exact","chain","role","template","learned","timer","reviewed","burst","phrase","dialogue","linked","restart","reuse"};
-    for(unsigned i=0;i<19;++i) if(!strcmp(rule,names[i])) {
+                                     "text_only","exact","chain","role","template","learned","timer","reviewed","burst","phrase","dialogue","linked","restart","reuse","names"};
+    for(unsigned i=0;i<20;++i) if(!strcmp(rule,names[i])) {
       const unsigned bit=ruleBit(i);
       if(!strcmp(value,"profile")) {
         const History& h=profiles[i];
@@ -167,6 +168,7 @@ public:
         nextArrival=0;
       }
       if(bit==Reuse && !(active&Reuse))reuse.clear();
+      if(bit==NameReview && !(active&NameReview))nameReview.clear();
       if(bit==Phrase && !(active&Phrase)) language.clear();
       if(i==10 && !(active&Learned)) learned.clear();
       snprintf(out,cap,"> Sentinel %s %s",names[i],value);
@@ -184,6 +186,7 @@ public:
     if((active&Learned) && learned.inspect(a,x,b,y,now)) flags|=Learned;
     if((active&Reviewed) && SentinelReviewed::matches(b,y,now)) flags|=Reviewed;
     if((active&Reuse)&&reuse.inspect(a,x,b,y,now))flags|=Reuse;
+    if((active&NameReview)&&nameReview.inspect(a,x,b,y,now))flags|=NameReview;
     if(active&(Phrase|Dialogue)) flags|=language.inspect(a,x,b,y,now,(active&Phrase)!=0);
     const uint64_t key=mix(mix(14695981039346656037ULL,a,x), "\0",1);
     const uint64_t id=mix(key,b,y);
@@ -299,6 +302,7 @@ public:
       memset(profiles,0,sizeof profiles);
       resetPhases();
       reuse.clear();
+      nameReview.clear();
       language.clear();
       learned.clear();
       timerHits=learnedHits=highHits=0;

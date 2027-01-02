@@ -10,6 +10,7 @@ public:
   CustomSTM32WLxWrapper(CustomSTM32WLx& radio, mesh::MainBoard& board) : RadioLibWrapper(radio, board) { }
 
   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
+    idle();  // standby while reconfiguring; the next recvRaw() restarts Rx
     ((CustomSTM32WLx *)_radio)->setFrequency(freq);
     ((CustomSTM32WLx *)_radio)->setSpreadingFactor(sf);
     ((CustomSTM32WLx *)_radio)->setBandwidth(bw);
@@ -40,5 +41,13 @@ public:
   }
   uint8_t getSpreadingFactor() const override { return ((CustomSTM32WLx *)_radio)->spreadingFactor; }
 
+#if SX126X_REGISTER_PATCH == 2
+  void begin() override {
+    ((CustomSTM32WLx *)_radio)->applyAgcLockupFix();
+    RadioLibWrapper::begin();
+  }
+  void doResetAGC() override { sx126xResetAGC((SX126x *)_radio, getRxBoostedGainMode()); ((CustomSTM32WLx *)_radio)->applyAgcLockupFix(); }
+#else
   void doResetAGC() override { sx126xResetAGC((SX126x *)_radio, getRxBoostedGainMode()); }
+#endif
 };

@@ -1,11 +1,14 @@
 # MeshCore Sentinel 1.0
 
 This branch adds a local Public flood filter to the Dutch MeshCore repeater.
-It runs on ESP32 and nRF52 without a network service. Nineteen individually
+It runs on ESP32 and nRF52 without a network service. Twenty individually
 switchable detectors share a bounded history and report packet decisions over
 serial. Private messages and other channels are outside Sentinel's scope.
 
 **[Packet reference and CLI guide](packet-reference.md)** · [Tests and implementation](sentinel/README.md) · [DMC packet filter](docs/packet_filter_reference.md)
+
+Dynamic name review uses a fixed buffer and reports candidates without
+changing the score. Inspect it with `filter sentinel names profile`.
 
 ### Start safely
 

@@ -55,7 +55,7 @@ static void checkEchoes() {
 }
 static void switches() {
   char out[160];
-  const char* names[]={"name","campaign","echo","repeat7d","dynamic","text_only","exact","chain","role","template","learned","timer","reviewed","burst","phrase","dialogue","linked","restart","reuse"};
+  const char* names[]={"name","campaign","echo","repeat7d","dynamic","text_only","exact","chain","role","template","learned","timer","reviewed","burst","phrase","dialogue","linked","restart","reuse","names"};
   for(auto name:names) s.toggle(name,"off",out,sizeof out);
   s.command("clear",out,sizeof out,true,false);
   s.command("rules",out,sizeof out,true,false);
@@ -156,6 +156,15 @@ static void checkProfiles() {
   assert(strstr(out,"hits=0 last=0 runs=0 latest=0"));
 }
 int main() {
+  static SentinelNames learned;
+  auto sample=[](const char* name,unsigned t){
+    return learned.inspect(name,strlen(name),"synthetic payload",17,t);
+  };
+  assert(!sample("RedBlue",1) && !sample("BlueGreen",2) && !sample("GreenRed",3));
+  assert(!sample("RedGreen",3) && sample("GreenBlue42",4));
+  assert(!sample("RedGreen",86404));
+  learned.clear();
+  assert(!sample("GreenBlue42",5));
   static SentinelWindow w;
   const char* msg="This is a sample";
   assert(!w.inspect("A1",2,msg,16,1));
@@ -164,7 +173,7 @@ int main() {
   assert(w.inspect("C",1,msg,16,4));
   assert(!w.inspect("D",1,msg,16,604805));
   const char* testNames[]={"A","B","C"}; for(auto a:testNames) assert(!w.inspect(a,1,"Goedemorgen hier",16,604806));
-  assert(!Sentinel::score(Sentinel::Reuse));
+  assert(!Sentinel::score(Sentinel::Reuse|Sentinel::NameReview));
 #ifdef TEST_SWITCHES
   {
     static Sentinel probe;
@@ -213,7 +222,7 @@ int main() {
   SentinelLog::format(out,sizeof out,123,hash,Sentinel::EchoCopy|Sentinel::DynamicEcho,Sentinel::Monitor,false);
   assert(!strcmp(out,"SENTINEL,123,000102030405ABFF,candidate,echo|dynamic|score=55\n"));
   char log[224];
-  assert(SentinelLog::format(log,sizeof log,UINT32_MAX,hash,1048575,Sentinel::Monitor,false)<224);
+  assert(SentinelLog::format(log,sizeof log,UINT32_MAX,hash,2097151,Sentinel::Monitor,false)<224);
   s.toggle("timer","off",out,sizeof out);
   checkEchoes();
   s.toggle("timer","on",out,sizeof out);

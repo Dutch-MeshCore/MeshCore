@@ -22,6 +22,7 @@ int main(){
       s.toggle("dialogue",mask&65536?"on":"off",reply,sizeof reply);
       s.toggle("linked",mask&131072?"on":"off",reply,sizeof reply);
       s.toggle("restart",mask&262144?"on":"off",reply,sizeof reply);
+      s.toggle("names",mask&1048576?"on":"off",reply,sizeof reply);
       s.toggle("reuse",mask&524288?"on":"off",reply,sizeof reply);
       continue;
     }
@@ -36,7 +37,7 @@ int main(){
         |(unsigned(bool(f&Sentinel::Timer))<<21)
         |(unsigned(bool(f&Sentinel::Reviewed))<<22)|(unsigned(bool(f&Sentinel::Burst))<<23)
         |(unsigned(bool(f&Sentinel::Phrase))<<24)|(unsigned(bool(f&Sentinel::Dialogue))<<25)
-        |(unsigned(bool(f&Sentinel::Linked))<<26)|(unsigned(bool(f&Sentinel::Restart))<<27)|(unsigned(bool(f&Sentinel::Reuse))<<28);
+        |(unsigned(bool(f&Sentinel::Linked))<<26)|(unsigned(bool(f&Sentinel::Restart))<<27)|(unsigned(bool(f&Sentinel::Reuse))<<28)|(unsigned(bool(f&Sentinel::NameReview))<<29);
     printf("%u\n",f);
   }
 }

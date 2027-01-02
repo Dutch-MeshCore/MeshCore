@@ -10,6 +10,7 @@ public:
   CustomLLCC68Wrapper(CustomLLCC68& radio, mesh::MainBoard& board) : RadioLibWrapper(radio, board) { }
 
   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
+    idle();  // standby while reconfiguring; the next recvRaw() restarts Rx
     ((CustomLLCC68 *)_radio)->setFrequency(freq);
     ((CustomLLCC68 *)_radio)->setSpreadingFactor(sf);
     ((CustomLLCC68 *)_radio)->setBandwidth(bw);
@@ -34,6 +35,12 @@ public:
   }
   float getLastRSSI() const override { return _rxps_cached ? _rxps_rssi : ((CustomLLCC68 *)_radio)->getRSSI(); }
   float getLastSNR() const override { return _rxps_cached ? _rxps_snr : ((CustomLLCC68 *)_radio)->getSNR(); }
+
+  bool measuresFrequencyError() const override { return true; }   // DMC
+  bool readFrequencyError(float& hz) override {
+    hz = ((CustomLLCC68 *)_radio)->getFrequencyError();
+    return true;
+  }
 
   float packetScore(float snr, int packet_len) override {
     int sf = ((CustomLLCC68 *)_radio)->spreadingFactor;

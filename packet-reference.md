@@ -21,9 +21,9 @@ displayed name nor an audit hash proves who sent it.
 | `monitor`, `protect`, `off` | Record only, enforce the score, or bypass Sentinel |
 | `clear` | Clear RAM history and counters without erasing the audit file |
 
-The three scored families below contain twelve switches. Seven further
+The three scored families below contain twelve switches. Eight further
 switches add evidence without points. These are `timer`, `burst`, `phrase`,
-`dialogue`, `linked`, `restart` and `reuse`. In research output the first
+`dialogue`, `linked`, `restart`, `reuse` and `names`. In research output the first
 number in each pair is the enable bit and the second is the hit count.
 A missing or reset clock can invalidate time-based comparisons.
 
@@ -51,7 +51,7 @@ with multiple previous versions. Text_only requires a body of at least 12 UTF-8
 bytes, an unchanged sender including padding, increased trailing body spaces
 within 1800 seconds, and no strict match.
 
-Sentinel starts in protect with all nineteen switches on. On ESP32 and nRF52, if the
+Sentinel starts in protect with all twenty switches on. On ESP32 and nRF52, if the
 filesystem is available and no filter preferences file exists, the DMC master
 filter also starts on. Its other default limits then apply, including hop and
 rate limits. Existing master-off and global dry-run settings remain effective.
@@ -105,6 +105,19 @@ new rules or revocations. Do not edit the generated SentinelReviewed.h by hand.
 Burst flags a strict echo, text-only copy or timer match when two other distinct
 name stems occur among the preceding eight such observations within 180 seconds.
 It uses raw evidence independently of the switches for those source signals.
+Dynamic name review (`names`) is enabled by default and adds no score.
+Use `filter sentinel names profile`, `filter sentinel names off` (forgets
+the window) or `filter sentinel names on`. This is separate from `name`.
+For Public text of 12–90 characters, repeated under different stems,
+the third distinct stem teaches name components for 24 hours. Learning
+takes effect in the next receipt second. A candidate needs prior reuse
+and all components learned. Routine phrases and leading mentions are
+excluded from candidates. Names may end in zero or two digits.
+The fixed buffer holds 480 observations for up to seven days and 320
+component fingerprints (up to four parts per name, ASCII case folding).
+Eviction and hash collisions can affect results. Never infer identity
+from a match. The detector uses under 18,000 bytes of static storage.
+
 Sentinel 1.0 integrates the advisory reuse window. Use `filter sentinel reuse profile`,
 `filter sentinel reuse on` or `filter sentinel reuse off`. Research output also
 includes the reuse switch and count. Disabling reuse or clearing history forgets

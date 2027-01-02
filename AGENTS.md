@@ -40,6 +40,8 @@ base (currently synced to upstream `v1.18.0`, embedded firmware version `v1.18.0
 - a **frequency-derived duty-cycle default** (`set dutycycle auto`) — `src/helpers/DutyCycleLimits.{cpp,h}`.
 - a **companion receive filter** (`filter ...` on companions) — `examples/companion_radio/CompanionFilter*`,
   reusing the repeater filter's header-only rule engine; see `docs/companion_filter_reference.md`.
+- **more about each heard packet on a companion**, for an app that asks (no command) — `examples/companion_radio/CompanionRxLog*`:
+  long packets, reception time and frequency error; see `docs/companion_rx_log_reference.md`.
 - **mesh clock sync** (`clock mesh ...` on repeaters, opt-in) — header-only `src/helpers/MeshClock.h`,
   tested in `test/test_mesh_clock/`: sets an unset clock from the median of signed advert timestamps.
 
@@ -77,8 +79,13 @@ duty-cycle auto   src/helpers/CommonRadioPrefs.{cpp,h}, src/helpers/CommonCLI.{c
                   examples/companion_radio/{MyMesh.cpp,NodePrefs.h}, examples/simple_sensor/SensorMesh.cpp
 gps default on    src/helpers/CommonCLI.{cpp,h}, examples/companion_radio/{MyMesh.cpp,NodePrefs.h},
                   variants/sensecap_solar/platformio.ini, docs/cli_commands.md
+companion rx log  examples/companion_radio/MyMesh.{cpp,h}
+frequency error   src/Dispatcher.h, src/helpers/radiolib/RadioLibWrappers.{cpp,h},
+                  src/helpers/radiolib/Custom{SX1262,SX1268,LLCC68,SX1276}Wrapper.h
 mesh clock sync   src/helpers/CommonCLI.h (NodePrefs "clock"), examples/simple_repeater/MyMesh.{cpp,h},
                   docs/cli_commands.md
+boot logo         src/helpers/ui/{companion-new,companion-orig,companion-tiny,server}/UITask.cpp,
+                  variants/heltec_meshpocket_v2/ui-{companion,server}/UITask.cpp
 variant tweaks    variants/minewsemi_me25ls01/platformio.ini, variants/tenstar_c3/target.h
 ```
 

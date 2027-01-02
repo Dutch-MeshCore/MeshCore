@@ -372,6 +372,15 @@ TEST(TxBudget, NeverExceedsTheMaximumOrGoesNegative) {
   EXPECT_EQ(0ul, b.budget_ms);
 }
 
+// A loop that refills every few ms must earn as much as one that refills rarely.
+TEST(TxBudget, ShortRefillsKeepTheFraction) {
+  TxBudget b;
+  b.reset(0, 3600000, 0.1f);
+  b.spend(360000);
+  for (unsigned long t = 0; t <= 100000; t += 19) b.refill(t, 3600000, 0.1f);   // 1.9 ms earned per call
+  EXPECT_NEAR(10000.0, (double)b.budget_ms, 10.0);
+}
+
 TEST(TxBudget, TwoPresetsAreIndependent) {
   TxBudget home, alt;
   home.reset(0, 3600000, 0.1f);

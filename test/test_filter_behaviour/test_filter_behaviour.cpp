@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <vector>
 
 // Both headers in one translation unit: the filter must not redefine a type
 // the shared helpers already own.
@@ -154,6 +155,25 @@ TEST_F(FilterTest, OverlongChannelNameIsRejected) {
   EXPECT_EQ(run("filter channel add #23456789012345678901234567890123"), "Failed");   // 33
   EXPECT_EQ(run("filter channel add #2345678901234567890123456789012"), "Failed");    // 32
   EXPECT_NE(run("filter channel add #234567890123456789012345678901"), "Failed");     // 31
+}
+
+// Issue 155: `filter reset` rebuilds the settings in place. Every byte must end
+// up at its default, whatever was stored there before.
+TEST_F(FilterTest, ResetRestoresEveryByteOfThePrefs) {
+  static const FilterPrefs defaults;   // static: padding is zero as well
+  FsMock kept(true);                   // keeps what is saved
+  kept.raw(FILTER_PREFS_FILE).assign(sizeof(FilterPrefs), 0xAB);
+  ASSERT_TRUE(filter.load(&kept));
+
+  char cmd[] = "filter reset";
+  char reply[FILTER_REPLY_SIZE] = "";
+  filter.handleCommand(&kept, cmd, reply);
+  EXPECT_STREQ("> Filter: preferences reset", reply);
+
+  const std::vector<uint8_t>& saved = kept.raw(FILTER_PREFS_FILE);
+  ASSERT_EQ(sizeof(FilterPrefs), saved.size());
+  const uint8_t* want = reinterpret_cast<const uint8_t*>(&defaults);
+  for (size_t i = 0; i < saved.size(); i++) ASSERT_EQ(want[i], saved[i]) << "byte " << i;
 }
 
 int main(int argc, char** argv) {

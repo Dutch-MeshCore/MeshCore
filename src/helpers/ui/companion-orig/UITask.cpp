@@ -1,6 +1,7 @@
 #include "UITask.h"
 #include <Arduino.h>
 #include <helpers/TxtDataHelpers.h>
+#include "../DmcBootLogo.h"
 #include "target.h"
 
 #define AUTO_OFF_MILLIS     15000   // 15 seconds
@@ -273,16 +274,13 @@ void UITask::renderCurrScreen() {
     _display->print(tmp);
     _display->setColor(UIColor::secondary_txt); // last color will be kept on T114
   } else if ((millis() - ui_started_at) < BOOT_SCREEN_MILLIS) { // boot screen
-    // meshcore logo
-    _display->setColor(UIColor::corp_blue);
-    int logoWidth = 128;
-    _display->drawXbm((_display->width() - logoWidth) / 2, 3, meshcore_logo, logoWidth, 13);
+    drawDmcBootLogo(*_display);
 
     // version info
     _display->setColor(UIColor::primary_txt);
     _display->setTextSize(1);
     uint16_t textWidth = _display->getTextWidth(_version_info);
-    _display->setCursor((_display->width() - textWidth) / 2, 22);
+    _display->setCursor((_display->width() - textWidth) / 2, 35);
     _display->print(_version_info);
   } else {  // home screen
     // node name

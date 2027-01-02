@@ -2,6 +2,7 @@
 #include <helpers/TxtDataHelpers.h>
 #include "target.h"
 #include "u8g2_icons.h"
+#include "DmcBootLogoTiny.h"
 
 #ifdef ENABLE_WIFI_INTERFACE
   #include <WiFi.h>
@@ -56,10 +57,8 @@ public:
 
   int render(DisplayDriver& display) override {
     if (millis() < version_after) {
-    // meshcore logo
     display.setColor(UIColor::corp_blue);
-    int logoWidth = 72;
-    display.drawXbm(0, 0, meshcore_logo, 72, 36);
+    display.drawXbm(0, 0, dmc_boot_logo_tiny, 72, 36);
     } else {
 
     // meshcore website
@@ -434,7 +433,7 @@ public:
     }
 #if ENV_INCLUDE_GPS == 1
     if (c == KEY_ENTER && _page == HomePage::GPS) {
-      _task->toggleGPS();
+      if (_node_prefs->ui_gps_action == 1) _task->triggerGPS(); else _task->toggleGPS();
       return true;
     }
 #endif
@@ -876,6 +875,16 @@ void UITask::toggleGPS() {
       }
     }
   }
+}
+
+void UITask::triggerGPS() {
+  LocationProvider* location = _sensors != NULL ? _sensors->getLocationProvider() : NULL;
+  if (location != NULL && !(location->hasHardwareEnableState() && !location->isHardwareEnabled())
+      && location->startOnce()) {
+    notify(UIEventType::ack);
+    showAlert("GPS: Acquiring", 800);
+  }
+  _next_refresh = 0;
 }
 
 void UITask::toggleBuzzer() {

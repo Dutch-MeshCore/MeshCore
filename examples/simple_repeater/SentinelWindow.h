@@ -11,6 +11,7 @@ class SentinelWindow {
   uint32_t last=0;
   static bool digit(char c){return c>='0' && c<='9';}
   static bool word(char c){return digit(c)||(c>='a'&&c<='z')||c=='_'||uint8_t(c)>=128;}
+public:
   static unsigned normalize(char* out,const char* s,size_t n){
     unsigned k=0;
     bool gap=false;

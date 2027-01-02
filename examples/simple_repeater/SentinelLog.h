@@ -17,7 +17,7 @@ inline int format(char* out, size_t cap, uint32_t when, const uint8_t hash[8],
     hex[2*i+1] = digits[hash[i] & 15];
   }
   hex[16] = 0;
-  return snprintf(out, cap, "SENTINEL,%lu,%s,%s,%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%sscore=%u\n",
+  return snprintf(out, cap, "SENTINEL,%lu,%s,%s,%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%sscore=%u\n",
                   (unsigned long)when, hex, decision(flags, mode, dryrun),
                   flags & Sentinel::Candidate ? "name|" : "",
                   flags & Sentinel::Campaign ? "campaign|" : "",
@@ -38,6 +38,7 @@ inline int format(char* out, size_t cap, uint32_t when, const uint8_t hash[8],
                   flags & Sentinel::Linked ? "link|" : "",
                   flags & Sentinel::Restart ? "resume|" : "",
                   flags & Sentinel::Reuse ? "reuse|" : "",
+                  flags & Sentinel::NameReview ? "names|" : "",
                   Sentinel::score(flags));
 }
 }

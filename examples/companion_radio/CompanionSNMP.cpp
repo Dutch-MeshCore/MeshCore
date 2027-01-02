@@ -60,6 +60,8 @@ static uint32_t s_cf_age = 0;
 static uint32_t s_cf_path = 0;
 static uint32_t s_cf_sender = 0;
 static uint32_t s_cf_text = 0;
+static uint32_t s_cf_forged = 0;
+static uint32_t s_cf_key = 0;
 static uint32_t s_last_stats_ms = 0;
 static uint32_t s_last_health_ms = 0;
 static bool s_health_read = false;
@@ -80,6 +82,8 @@ static void copyCounters() {
   s_cf_path = c.path;
   s_cf_sender = c.sender;
   s_cf_text = c.text;
+  s_cf_forged = c.forged;
+  s_cf_key = s_mesh->dmcFilterKeyDrops();
 }
 
 static void registerHandlers(SNMPAgent* a) {
@@ -146,6 +150,8 @@ static void registerHandlers(SNMPAgent* a) {
   a->addCounter32Handler(MESHCORE_OID_BASE ".10.4.0", &s_cf_path);
   a->addCounter32Handler(MESHCORE_OID_BASE ".10.5.0", &s_cf_sender);
   a->addCounter32Handler(MESHCORE_OID_BASE ".10.6.0", &s_cf_text);
+  a->addCounter32Handler(MESHCORE_OID_BASE ".10.7.0", &s_cf_forged);
+  a->addCounter32Handler(MESHCORE_OID_BASE ".10.8.0", &s_cf_key);
 }
 
 static void startAgent(const char* community) {

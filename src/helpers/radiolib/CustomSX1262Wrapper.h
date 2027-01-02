@@ -14,6 +14,7 @@ public:
   CustomSX1262Wrapper(CustomSX1262& radio, mesh::MainBoard& board) : RadioLibWrapper(radio, board) { }
 
   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
+    idle();  // standby while reconfiguring; the next recvRaw() restarts Rx
     ((CustomSX1262 *)_radio)->setFrequency(freq);
     ((CustomSX1262 *)_radio)->setSpreadingFactor(sf);
     ((CustomSX1262 *)_radio)->setBandwidth(bw);
@@ -38,6 +39,12 @@ public:
   float getLastRSSI() const override { return _rxps_cached ? _rxps_rssi : ((CustomSX1262 *)_radio)->getRSSI(); }
   float getLastSNR() const override { return _rxps_cached ? _rxps_snr : ((CustomSX1262 *)_radio)->getSNR(); }
 
+  bool measuresFrequencyError() const override { return true; }   // DMC
+  bool readFrequencyError(float& hz) override {
+    hz = ((CustomSX1262 *)_radio)->getFrequencyError();
+    return true;
+  }
+
   float packetScore(float snr, int packet_len) override {
     int sf = ((CustomSX1262 *)_radio)->spreadingFactor;
     return packetScoreInt(snr, sf, packet_len);
@@ -49,13 +56,15 @@ public:
 
   bool supportsRxBoostedGain() const override { return true; }
   bool setRxBoostedGainMode(bool en) override {
-    return ((CustomSX1262 *)_radio)->setRxBoostedGainMode(en) == RADIOLIB_ERR_NONE;
+    bool ok = ((CustomSX1262 *)_radio)->setRxBoostedGainMode(en) == RADIOLIB_ERR_NONE;
+    ((CustomSX1262 *)_radio)->applyAgcLockupFix();   // RadioLib just reset the retention list to the RX gain only
+    return ok;
   }
   bool getRxBoostedGainMode() const override {
     return ((CustomSX1262 *)_radio)->getRxBoostedGainMode();
   }
 
-  void doResetAGC() override { sx126xResetAGC((SX126x *)_radio, getRxBoostedGainMode()); }
+  void doResetAGC() override { sx126xResetAGC((SX126x *)_radio, getRxBoostedGainMode()); ((CustomSX1262 *)_radio)->applyAgcLockupFix(); }
 
   // rx power save (receive duty cycle)
   bool supportsRxPowerSave() const override { return true; }

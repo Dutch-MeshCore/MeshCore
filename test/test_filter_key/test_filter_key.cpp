@@ -355,8 +355,12 @@ TEST_F(KeyFilterTest, OlderPrefsFileLoadsWithNoRules) {
 
 TEST_F(KeyFilterTest, HelpNamesIt) {
   std::string route = run("filter help route");
-  EXPECT_NE(std::string::npos, route.find("|key]\n")) << route;
-  EXPECT_NE(std::string::npos, route.find("> filter stats [path|loop|hash|key]")) << route;
+  // on both lines, wherever later rules put it: |key| or |key]
+  size_t settings = route.find("|key"), stats = route.rfind("|key");
+  ASSERT_NE(std::string::npos, settings) << route;
+  EXPECT_LT(settings, route.find("> filter stats [")) << route;
+  EXPECT_GT(stats, route.find("> filter stats [")) << route;
+  for (size_t at : { settings, stats }) EXPECT_TRUE(route[at + 4] == '|' || route[at + 4] == ']') << route;
 }
 
 TEST_F(KeyFilterTest, ResetStatsKeepsRules) {

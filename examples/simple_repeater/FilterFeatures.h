@@ -25,6 +25,9 @@
   #define DMC_NO_FILTER_ALLOW         // filter allow, filter stats allow
   #define DMC_NO_FILTER_PATH_FIRST    // filter path first (the path list itself stays)
   #define DMC_NO_FILTER_KEY           // filter key, filter stats key
+  #define DMC_NO_FILTER_FORGED        // filter forged, filter stats forged
+  #define DMC_NO_FILTER_AIR           // filter air, filter stats air gate (~0.9 KB of RAM too)
+  #define DMC_NO_FILTER_BIG_RULES     // 8 short sender and text rules, no pages, no `filter rules` (~9 KB of RAM)
 #endif
 // Not in the list above, but can be set on its own:
 //   DMC_NO_FILTER_AGE                // filter age, filter stats age (~0.5 KB)

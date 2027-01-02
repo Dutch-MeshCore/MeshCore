@@ -23,6 +23,7 @@
 #endif
 
 #include "CompanionFilter.h"
+#include "CompanionRxLog.h"     // DMC: long packets in the receive log
 #include "CompanionNet.h"
 #include "MeshcomodPrefs.h"
 #include "DataStore.h"
@@ -129,13 +130,24 @@ protected:
   bool dmcFilterFlood(mesh::Packet* packet);
   bool dmcFilterHidden(const mesh::Packet* packet);
   bool dmcFilterCommand(const char* command, char* reply);
+  void onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, uint32_t timestamp, const uint8_t* app_data, size_t app_data_len) override;
+  bool importContact(const uint8_t src_buf[], uint8_t len);
   CompanionFilter _cfilter;
   uint8_t _cfilter_hidden[MAX_HASH_SIZE];
   bool _cfilter_hidden_set = false;
+  bool _cfilter_import = false;
+  uint8_t _cfilter_import_key[PUB_KEY_SIZE];
 
   // DMC companion network extras: SNMP, OTA, MAC (CompanionNet.cpp)
   bool dmcNetCommand(const char* command, uint32_t sender_timestamp, char* reply);
   CompanionNetPrefs _cnet;
+
+  // DMC long packets in the receive log (CompanionRxLogHook.cpp)
+  // Also the time at which a packet was heard, and how far beside our frequency it was.
+  bool dmcLogRx(float snr, float rssi, const uint8_t* raw, int len);
+  bool dmcRxLogCommand(size_t len);   // false: not a question for it
+  CompanionRxLog _rx_log;
+  uint8_t rx_log_wants = 0;           // of the app whose command runs
 
   void sendFloodScoped(const TransportKey& scope, mesh::Packet* pkt, uint32_t delay_millis);
   void sendFloodScoped(const ContactInfo& recipient, mesh::Packet* pkt, uint32_t delay_millis=0) override;
@@ -212,6 +224,7 @@ public:
   int dmcTxQueueLen() const { return _mgr->getOutboundTotal(); }
   uint16_t dmcErrFlags() const { return _err_flags; }
   const Counters& dmcFilterCounters() const { return _cfilter.counters(); }
+  uint32_t dmcFilterKeyDrops() const { return _cfilter.keyDrops(); }
   bool dmcFilterEnabled() const { return _cfilter.isEnabled(); }
 
 private:
