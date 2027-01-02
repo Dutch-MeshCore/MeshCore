@@ -9,13 +9,13 @@ function duration(seconds) {
 }
 
 // What the radio did not answer is undefined, and its row is left out.
-function overviewRows({core, radio, packets, battery, clock, contacts, maxContacts, web, wifi, ip, duty, filter, forged, key, air, sampler}) {
+function overviewRows({core, radio, packets, battery, clock, contacts, maxContacts, web, wifi, ip, duty, filter, forged, echoes, key, air, sampler}) {
   const mv = battery?.mv || core?.mv;
   const known = rows => rows.filter(([, value]) => value !== undefined && value !== false && value !== "");
   const free = web?.match(/ free=(\d+)/), browsers = web?.match(/ browsers=(\d+)/);
-  const counts = filter && [...filter.counts.map(([name, count]) => [name, Number(count)]), ["Forged", forged], ["Key", key]];
+  const counts = filter && [...filter.counts.map(([name, count]) => [name, Number(count)]), ["Forged", forged], ["Echo", echoes], ["Key", key]];
   const labels = {Malformed:T`Hidden as broken`, Age:T`Hidden by age`, Path:T`Hidden by repeater`, Sender:T`Hidden by sender`,
-    Text:T`Hidden by text`, Forged:T`Hidden by made-up hops`, Key:T`Hidden adverts`};
+    Text:T`Hidden by text`, Forged:T`Hidden by made-up hops`, Echo:T`Hidden as repeated`, Key:T`Hidden adverts`};
   return {
     // 0 mV means the board reports no battery.
     tiles:known([[T`Battery`, mv ? (mv / 1000).toFixed(2) + " V" : undefined], [T`On for`, core && duration(core.uptime)],
@@ -61,6 +61,7 @@ function setupOverview({link, sampler, device, self, firmware, contacts, $, elem
         const filter = filterSummary(await ask("filter") || "");
         slow = {wifi:await ask("get wifi.status"), ip:await ask("get wifi.ip"), web:await ask("get web.status"), duty:await ask("get dutycycle"), filter,
           forged:filter && Number((await ask("filter stats forged"))?.match(/dropped (\d+)/)?.[1] || 0),
+          echoes:filter && Number(echoCounts(await ask("filter echo"))[2] || 0),
           key:filter && keyRules(await ask("filter stats key") || "").reduce((sum, rule) => sum + rule.hidden, 0)};
       }
       const battery = await read(cmd.battery(), 12), clock = await read(cmd.clock(), 9), stats = [];

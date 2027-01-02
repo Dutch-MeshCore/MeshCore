@@ -441,6 +441,8 @@ try {
           <label class="check"><input id="filterMalformed" type="checkbox">Hide broken messages</label>
           <label>Hide messages older than (minutes)<input id="filterAge" type="number" min="1" max="10080" placeholder="No limit"></label>
           <small>Also hides messages from that far in the future. Works once the radio has the right time.</small>
+          <label>Hide repeated messages for (minutes)<input id="filterEcho" type="number" min="1" max="1440" placeholder="Off"></label>
+          <small><b>It helps only you, not the mesh.</b> You can miss real messages: somebody who sends the same text again on purpose, such as a call for help, is hidden too. In a test, 60 minutes hid 41% of those.</small>
           <div class="pair">
             <label>Look for a repeater at<select id="pathFirst">
               <option value="0">Every hop</option>

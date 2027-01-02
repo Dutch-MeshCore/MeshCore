@@ -54,7 +54,7 @@ FILTER_PATH_HELP = "> filter path [ list | add | remove ] <hex prefix, 2-8 digit
 FILTER_RULE_HELP = "> filter sender|text [ list | add <pattern> [secs] [prob] | remove <pattern> ]"
 FILTER_SIG_HELP = "> filter sig [ list | get <n> | remove <n> | add ] sender=<p> text=<p> path=<hex> hops=<n or n-m>"
 FILTER_ALLOW_HELP = "> filter allow [ list | add <sender> | remove <sender> ]"
-FILTER_GROUPS = {"limits": "> filter [age]\n> filter stats [age]",
+FILTER_GROUPS = {"limits": "> filter [age|echo]\n> filter stats [age|echo]",
                  "route": "> filter [path|key|forged]\n> filter stats [path|key|forged]",
                  "content": "> filter [sender|text|sig|allow|malformed]\n> filter stats [sender|text|sig|allow|malformed]"}
 # ForgedHops.h and KeyRules.h, shared with the repeater.
@@ -483,7 +483,7 @@ class Radio:
 
     def reset_filter(self):
         # Sender and text rules map a pattern to (secs, probability).
-        self.filters = {"on": False, "malformed": False, "age": 0, "path": [], "sender": {}, "text": {}, "sig": [None] * 8,
+        self.filters = {"on": False, "malformed": False, "age": 0, "echo": 0, "path": [], "sender": {}, "text": {}, "sig": [None] * 8,
                         "first": 0, "allow": [], "key": {}, "forged": [], "run": 3, "dry": False}
 
     @staticmethod
@@ -613,6 +613,10 @@ class Radio:
         age = self.filters["age"]
         return f"> Message age: max {age}m, dropped 0" if age else "> Filter: message age limit off"
 
+    def filter_echo(self):
+        echo = self.filters["echo"]
+        return f"> Echo: max {echo}m, hidden 0" if echo else "> Filter: echo off"
+
     def filter(self, words):
         """CompanionFilter::handleCommand. Nothing is ever hidden here, so every count is zero."""
         rules = self.filters
@@ -633,6 +637,8 @@ class Radio:
                 return "> Filter: malformed text scan " + ("on" if rules["malformed"] else "off")
             if sub == "age":
                 return self.filter_age()
+            if sub == "echo":
+                return self.filter_echo()
             if sub == "rules":
                 return "> Rules: " + "".join(f"{kind} {len(rules[kind])}/{FILTER_PLACES} max {longest}, "
                                              for kind, longest in FILTER_LONGEST.items()) + "cut short 0"
@@ -645,6 +651,8 @@ class Radio:
                 return "> Filter: no malformed drops recorded"
             if arg == "age":
                 return self.filter_age()
+            if arg == "echo":
+                return self.filter_echo()
             if arg == "path":
                 return ",".join(f"{prefix}: 0" for prefix in rules["path"]) or "None"
             if arg in ("sender", "text"):
@@ -684,6 +692,11 @@ class Radio:
             if arg != "off" and not (arg.isdecimal() and int(arg) <= 10080):
                 return "> Filter: error <minutes> range is 1-10080, or off"
             rules["age"] = 0 if arg == "off" else int(arg)
+            return "> Filter: OK"
+        if sub == "echo":
+            if arg != "off" and not (arg.isdecimal() and int(arg) <= 1440):
+                return "> Filter: error <minutes> range is 1-1440, or off"
+            rules["echo"] = 0 if arg == "off" else int(arg)
             return "> Filter: OK"
         if sub == "path":
             if arg == "list":

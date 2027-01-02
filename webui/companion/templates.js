@@ -12,7 +12,7 @@ const templateText = (text, lang) => typeof text === "string" ? text : text[lang
 
 // The values of a filter, checked. need(ok) throws when one is not right. partly: some of them do not work here.
 function filterSettings(source, need) {
-  const {enabled, malformed = false, ageMins = 0, paths = [], pathFirst = 0, senders = [], texts = [], signatures = [], allows = [],
+  const {enabled, malformed = false, ageMins = 0, echoMins = 0, paths = [], pathFirst = 0, senders = [], texts = [], signatures = [], allows = [],
     keyRules = [], forgedHops = [], forgedRun = 3, ...others} = source;
 
   const number = (value, low, high) => {
@@ -49,7 +49,7 @@ function filterSettings(source, need) {
   };
 
   need(typeof enabled === "boolean" && typeof malformed === "boolean");
-  const settings = {enabled, malformed, ageMins:number(ageMins, 0, 10080), pathFirst:number(pathFirst, 0, 3),
+  const settings = {enabled, malformed, ageMins:number(ageMins, 0, 10080), echoMins:number(echoMins, 0, 1440), pathFirst:number(pathFirst, 0, 3),
     senders:list(senders, rule(48)), texts:list(texts, rule(64)),
     signatures:list(signatures, signature),
     // This filter has no channels: an exception for one of them would count everywhere.
@@ -69,8 +69,8 @@ function readTemplate(source) {
   need(data?.type === "dmc-filter-template" && data.version === 1 && data.settings && typeof data.settings === "object");
   for (const text of [data.name, data.description, data.author]) need(typeof templateText(text || "", "en") === "string");
   const {settings, partly} = filterSettings(data.settings, need);
-  const {malformed, ageMins, senders, texts, signatures, allows, paths, keyRules, forgedHops} = settings;
-  if (!malformed && !ageMins && ![senders, texts, signatures, allows, paths, keyRules, forgedHops].some(values => values.length)) {
+  const {malformed, ageMins, echoMins, senders, texts, signatures, allows, paths, keyRules, forgedHops} = settings;
+  if (!malformed && !ageMins && !echoMins && ![senders, texts, signatures, allows, paths, keyRules, forgedHops].some(values => values.length)) {
     throw Error(T`Nothing in this template works on a companion.`);
   }
   return {name:data.name, description:data.description || "", author:templateText(data.author || "", "en"), settings, partly};
@@ -88,6 +88,7 @@ function templateLines(settings, have) {
   };
   if (settings.malformed) lines.push("filter malformed on");
   if (settings.ageMins) lines.push("filter age " + settings.ageMins);
+  if (settings.echoMins) lines.push("filter echo " + settings.echoMins);
   if (settings.pathFirst) lines.push("filter path first " + settings.pathFirst);
   for (const [kind, label] of [["sender", T`Senders`], ["text", T`Text`]]) {
     for (const {pattern, secs, prob} of missing(kind, settings[kind + "s"], rule => rule.pattern, placesOf(kind), label)) {
@@ -110,11 +111,11 @@ function templateLines(settings, have) {
 }
 
 // What a template does, in words.
-function templateRows({malformed, ageMins, senders, texts, signatures, allows, paths, pathFirst, keyRules, forgedHops, forgedRun}) {
+function templateRows({malformed, ageMins, echoMins, senders, texts, signatures, allows, paths, pathFirst, keyRules, forgedHops, forgedRun}) {
   const patterns = rules => rules.map(rule => rule.pattern.replace(/\\s/g, " ")).join(", ");
   return [
     [T`Hide broken messages`, malformed && T`Yes`],
-    [T`Hide messages older than (minutes)`, ageMins],
+    [T`Hide messages older than (minutes)`, ageMins], [T`Hide repeated messages for (minutes)`, echoMins],
     [T`Senders`, patterns(senders)], [T`Text`, patterns(texts)], [T`My signatures`, signatures.join(", ").replace(/\\s/g, " ")], [T`Always show`, allows.join(", ")],
     [T`Repeaters`, paths.join(", ") + (paths.length && pathFirst ? " · " + T`only in the first hops: ${pathFirst}` : "")],
     [T`Adverts of a node`, keyRules.map(rule => rule.prefix).join(", ")],

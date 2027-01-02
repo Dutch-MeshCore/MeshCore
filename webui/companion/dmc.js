@@ -110,11 +110,15 @@ async function forgedHops(cli) {
   return {hashes, run};
 }
 
+// "Echo: max 60m, hidden 12", or that it is off.
+const echoCounts = text => text?.match(/max (\d+)m, hidden (\d+)/) || [];
+
 // The switches of the filter, as the radio has them.
 async function filterSwitches(cli) {
   const {on, dry, counts} = filterSummary(await cli("filter"));
   const malformed = await cli("filter malformed"), age = await cli("filter age"), first = await cli("filter path first");
-  return {on, dry, counts, malformed:/ on$/.test(malformed), age:Number(age.match(/max (\d+)m/)?.[1] || 0),
+  const [, echo = 0, echoes = 0] = echoCounts(await cli("filter echo"));
+  return {on, dry, counts, malformed:/ on$/.test(malformed), age:Number(age.match(/max (\d+)m/)?.[1] || 0), echo:Number(echo), echoes:Number(echoes),
     first:Number(first.match(/first (\d)/)?.[1] || 0)};
 }
 
@@ -125,9 +129,9 @@ async function readFilter(cli) {
   return wholeFilter(switches, rules, await forgedHops(cli));
 }
 
-function wholeFilter({on, dry, malformed, age, first}, rules, {hashes, run}) {
+function wholeFilter({on, dry, malformed, age, echo, first}, rules, {hashes, run}) {
   const pattern = rule => rule.pattern, timed = ({pattern, secs, share}) => ({pattern, secs, prob:share});
-  return {enabled:on, malformed, ageMins:age, pathFirst:first, senders:rules.sender.map(timed), texts:rules.text.map(timed),
+  return {enabled:on, malformed, ageMins:age, echoMins:echo, pathFirst:first, senders:rules.sender.map(timed), texts:rules.text.map(timed),
     signatures:rules.sig.map(pattern), allows:rules.allow.map(pattern), paths:rules.path.map(pattern), keyRules:rules.key.map(({pattern, secs}) => ({prefix:pattern, secs})),
     forgedHops:hashes, forgedRun:run, dry};
 }
@@ -142,7 +146,7 @@ const FILTER_CHOICES = {
 };
 
 // Equal for filters that do the same.
-const filterPrint = filter => JSON.stringify([!!filter.dry, filter.malformed, filter.ageMins, filter.pathFirst, filter.forgedHops.length && filter.forgedRun,
+const filterPrint = filter => JSON.stringify([!!filter.dry, filter.malformed, filter.ageMins, filter.echoMins, filter.pathFirst, filter.forgedHops.length && filter.forgedRun,
   ...["senders", "texts", "signatures", "allows", "paths", "keyRules", "forgedHops"].map(kind => filter[kind].map(rule => JSON.stringify(rule)).sort())]);
 const hasRules = filter => ["senders", "texts", "signatures", "allows", "paths", "keyRules", "forgedHops"].some(kind => filter[kind].length);
 // Which choice the radio has. last: {id, print} of the one that this browser set, for a list that changed since.
@@ -181,7 +185,7 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
     $("filterChoice").value = full.switches.on ? filterChoice(nowFilter(), lastChoice()) : "off";
     $("filterChoice").disabled = false;
     aboutChoice();
-    $("filterHidden").textContent = full.switches.on ? T`Hidden: ${full.switches.counts.reduce((sum, [, count]) => sum + Number(count), full.forged.hidden)}` : "";
+    $("filterHidden").textContent = full.switches.on ? T`Hidden: ${full.switches.counts.reduce((sum, [, count]) => sum + Number(count), full.forged.hidden + full.switches.echoes)}` : "";
   }
 
   function ruleRow(kind, rule) {
@@ -239,18 +243,19 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
   }
 
   async function loadFilter() {
-    const switches = await filterSwitches(cli), {on, dry, counts, malformed, age, first} = switches;
+    const switches = await filterSwitches(cli), {on, dry, counts, malformed, age, echo, echoes, first} = switches;
     full.switches = switches;
     const madeUp = await loadForged();
     if (!isCurrent()) return;
     $("filterOn").checked = on;
     $("filterMalformed").checked = malformed;
     $("filterAge").value = age || "";
+    $("filterEcho").value = echo || "";
     $("pathFirst").value = first;
     $("filterDry").checked = dry;
     $("filterDryNote").hidden = !$("filterDry").checked;
     const labels = {Malformed:T`Hidden as broken`, Age:T`Hidden by age`, Path:T`Hidden by repeater`, Sender:T`Hidden by sender`, Text:T`Hidden by text`};
-    readings($("filterCounts"), [...counts.map(([name, count]) => [labels[name] || name, count]), [T`Hidden by made-up hops`, madeUp]]);
+    readings($("filterCounts"), [...counts.map(([name, count]) => [labels[name] || name, count]), [T`Hidden by made-up hops`, madeUp], [T`Hidden as repeated`, echoes]]);
     for (const kind of RULE_KINDS) await loadRules(kind);
   }
 
@@ -293,6 +298,7 @@ async function setupDmc({link, read, bind, $, element, readings, confirmAction, 
       const age = $("filterAge").value;
       await cli("filter malformed " + ($("filterMalformed").checked ? "on" : "off"));
       await cli("filter age " + (age || "off"));
+      await cli("filter echo " + ($("filterEcho").value || "off"));
       await cli("filter path first " + (Number($("pathFirst").value) || "off"));
       await cli("filter forged run " + $("forgedRun").value);
       // Before the filter goes on, so that nothing is hidden in between.

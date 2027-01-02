@@ -28,20 +28,24 @@ const cases = {
     await page.check("#filterOn");
     await page.check("#filterMalformed");
     await page.fill("#filterAge", "60");
+    await page.fill("#filterEcho", "30");
+    for (const text of ["It helps only you, not the mesh.", "You can miss real messages"]) await page.locator("#filterMain").getByText(text).waitFor();
     await page.click("#filterMain button");
     await says(page, "messageFilter", "Filter saved.");
     const lines = await localLines(page);
-    for (const line of ["filter on", "filter malformed on", "filter age 60"]) assert(lines.includes(line), line);
+    for (const line of ["filter on", "filter malformed on", "filter age 60", "filter echo 30"]) assert(lines.includes(line), line);
     await page.reload();
     await page.getByText("Connected", {exact:true}).waitFor();
     await page.click("[data-view=device]");
     await until(() => page.isChecked("#filterOn"), "the filter is on");
     assert.equal(await page.isChecked("#filterMalformed"), true);
     assert.equal(await page.inputValue("#filterAge"), "60");
+    assert.equal(await page.inputValue("#filterEcho"), "30");
     await page.fill("#filterAge", "");
+    await page.fill("#filterEcho", "");
     await page.click("#filterMain button");
     await says(page, "messageFilter", "Filter saved.");
-    assert((await localLines(page)).includes("filter age off"));
+    for (const line of ["filter age off", "filter echo off"]) assert((await localLines(page)).includes(line), line);
   },
 
   async "rules for senders, text and repeaters"(page) {

@@ -34,6 +34,8 @@ assert.deepEqual(templateLines(all.settings, {sender:["Bot*"], text:["^!ping\\sm
 assert.deepEqual(templateLines(settings({enabled:false, malformed:false, ageMins:0, pathFirst:0, texts:[{pattern:"x"}]}), empty),
   ["filter text add x 0 100"]);
 
+assert.deepEqual(templateLines(settings({echoMins:60}), empty), ["filter echo 60", "filter on"]);
+
 // A signature goes over as the radio writes it.
 const signed = settings({signatures:["sender=Bot* text=a=b\\sc path=A1B2 hops=0-3", "hops=0"]});
 assert.deepEqual(templateLines(signed, {...empty, sig:["hops=0"]}), ["filter sig add sender=Bot* text=a=b\\sc path=A1B2 hops=0-3", "filter on"]);
@@ -67,7 +69,7 @@ assert.throws(() => readTemplate(file({perType:[{hops:24}]})), {message:"Nothing
 for (const wrong of [{senders:[{pattern:"a b"}]}, {senders:[{pattern:"a\nreboot"}]}, {senders:[{pattern:"x".repeat(49)}]}, {senders:[{pattern:""}]},
     {senders:[{pattern:"\u00e9".repeat(25)}]}, {senders:[{pattern:"a\u0000"}]}, {senders:[{pattern:"a\u007f"}]}, {senders:[{}]}, {senders:[null]}, {senders:"Bot*"}, {texts:[{pattern:"x".repeat(65)}]},
     {senders:[{pattern:"a", secs:-1}]}, {senders:[{pattern:"a", secs:"5 5"}]}, {senders:[{pattern:"a", prob:0}]}, {senders:[{pattern:"a", secs:1.5}]},
-    {ageMins:10081}, {ageMins:"60"}, {malformed:"on"}, {enabled:1}, {pathFirst:4}, {paths:["A1B"]}, {paths:["A1B2C3D4E5"]}, {paths:["A1\n"]}, {forgedHops:["01C"]}, {forgedHops:[7]},
+    {ageMins:10081}, {ageMins:"60"}, {echoMins:1441}, {echoMins:"60"}, {malformed:"on"}, {enabled:1}, {pathFirst:4}, {paths:["A1B"]}, {paths:["A1B2C3D4E5"]}, {paths:["A1\n"]}, {forgedHops:["01C"]}, {forgedHops:[7]},
     {forgedHops:["011E"], forgedRun:9}, {keyRules:[{prefix:"A1B2"}]}, {keyRules:[{prefix:"A1B2C3D4", secs:70000}]}, {allows:[{sender:"x y"}]}]) {
   assert.throws(() => readTemplate(file(wrong)), {message:"This is not a filter template, or it is damaged."}, JSON.stringify(wrong));
 }

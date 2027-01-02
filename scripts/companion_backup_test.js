@@ -14,7 +14,7 @@ const settings = {name:"Trailhead",
   tuning:{rx:0, airtime:9, auto:true}, region:"nl-ut",
   channels:[{name:"Public", secret:Companion.publicChannelKey}, {name:"The crew", secret}],
   contacts:[{key, name:"Caf\u00e9", type:2, flags:3, path:"a1b2,c3d4", lat:52.09, lon:-5.12, advert:1700000000}],
-  filter:{enabled:true, malformed:true, ageMins:60, pathFirst:1, senders:[{pattern:"spam*", secs:0, prob:100}], texts:[], signatures:["text=win hops=0-3"],
+  filter:{enabled:true, malformed:true, ageMins:60, echoMins:30, pathFirst:1, senders:[{pattern:"spam*", secs:0, prob:100}], texts:[], signatures:["text=win hops=0-3"],
     allows:["River"], paths:["A1"], keyRules:[{prefix:"A1B2C3D4", secs:60}], forgedHops:["011E"], forgedRun:3, dry:true}};
 
 // What goes in comes out, without anything about a key.
